@@ -690,8 +690,10 @@ fn load_messages(weak: slint::Weak<AppWindow>, env: Env, backup_code: Option<Str
                     Some(code) => finish_restore(&env, &code).await?,
                     None => String::new(),
                 };
-                let (items, note, complete) = finish_load_messages(env).await?;
-                Ok::<_, String>((items, format!("{restored}{note}"), complete))
+                match finish_load_messages(env).await {
+                    Ok((items, note, complete)) => Ok((items, format!("{restored}{note}"), complete)),
+                    Err(error) => Err(format!("{restored}{error}")),
+                }
             });
             let event = match task.await {
                 Ok(Ok((items, note, complete))) => UiEvent::Messages { items, note, complete },

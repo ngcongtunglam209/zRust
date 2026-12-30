@@ -48,6 +48,8 @@ const LANGUAGE: &str = "vi";
 const COUNTRY: &str = "VN";
 const TIME_ZONE: &str = "+07:00";
 const LOG_DISK: &str = r#"{"total_MB":60918,"free_MB":41200}"#;
+// shortcut: the file is held in memory, read it from disk when a real backup needs more.
+const MAX_BACKUP_BYTES: usize = 64 << 20;
 const MAX_PICTURE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_PICTURE_SIDE: u32 = 8192;
 const MESSAGE_ID_KEYS: &[&str] = &["id", "msgId", "globalMsgId", "gmi"];
@@ -784,7 +786,7 @@ impl MobileClient {
             .query_pairs()
             .map(|(key, value)| (key.into_owned(), json!(value)))
             .collect();
-        let response = self
+        let mut response = self
             .client
             .get(url)
             .timeout(std::time::Duration::from_secs(600))
@@ -804,11 +806,18 @@ impl MobileClient {
         if !response.status().is_success() {
             return Err(format!("Zalo returned HTTP {} for the backup.", response.status()));
         }
-        let file = response
-            .bytes()
+        let mut file = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|e| format!("Could not download the backup: {}", e.without_url()))?;
-        Ok(file.into())
+            .map_err(|e| format!("Could not download the backup: {}", e.without_url()))?
+        {
+            if file.len() + chunk.len() > MAX_BACKUP_BYTES {
+                return Err("The backup is too large for this version.".to_string());
+            }
+            file.extend_from_slice(&chunk);
+        }
+        Ok(file)
     }
 
     async fn chat_post(

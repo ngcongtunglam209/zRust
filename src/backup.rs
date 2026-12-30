@@ -18,6 +18,10 @@ use crate::history::loads_older;
 use crate::mobile::{ChatMessage, md5_hex, picture_url};
 use crate::socket::open;
 
+// shortcut: every chat is unpacked in memory, use a file on disk when a real backup needs more.
+const MAX_DATABASE_BYTES: u64 = 128 << 20;
+const MAX_UNPACKED_BYTES: u64 = 1 << 30;
+
 /// Key made from the user's data access code, which unlocks the backup key kept by Zalo.
 pub fn protection_key(code: &str, uid: i64) -> [u8; 32] {
     let salt = format!("{}_5b!B*2AX@", md5_hex(uid.to_string().as_bytes()));
@@ -97,6 +101,7 @@ pub fn read_messages(
     take(&mut rest, 8)?; // Size and xxHash; the xz stream has its own checksum.
     let count = take_u32(&mut rest)?;
     let mut entries = Vec::new();
+    let mut unpacked: u64 = 0;
     for _ in 0..count {
         let length = take_u32(&mut rest)?;
         let name = String::from_utf8_lossy(take(&mut rest, length as usize)?).into_owned();
@@ -105,6 +110,10 @@ pub fn read_messages(
         } else {
             u64::from(take_u32(&mut rest)?)
         };
+        unpacked = unpacked.saturating_add(size);
+        if size > MAX_DATABASE_BYTES || unpacked > MAX_UNPACKED_BYTES {
+            return Err("the backup is too large for this version".to_string());
+        }
         entries.push((name, size));
     }
 
@@ -242,6 +251,15 @@ mod tests {
         connection.serialize(MAIN_DB).unwrap().to_vec()
     }
 
+    fn encrypt(mut plain: Vec<u8>) -> Vec<u8> {
+        plain.resize(plain.len().next_multiple_of(16), 0);
+        let length = plain.len();
+        cbc::Encryptor::<aes::Aes256>::new(&KEY.into(), &[0; 16].into())
+            .encrypt_padded_mut::<NoPadding>(&mut plain, length)
+            .unwrap();
+        plain
+    }
+
     fn backup(signature: &[u8], files: &[(&str, Vec<u8>)]) -> Vec<u8> {
         let mut plain = [signature, &[0; 8], &(files.len() as u32).to_be_bytes()].concat();
         let mut xz = liblzma::write::XzEncoder::new(Vec::new(), 1);
@@ -256,13 +274,7 @@ mod tests {
             xz.write_all(data).unwrap();
         }
         plain.extend(xz.finish().unwrap());
-        plain.resize(plain.len().next_multiple_of(16), 0);
-        let length = plain.len();
-        cbc::Encryptor::<aes::Aes256>::new(&KEY.into(), &[0; 16].into())
-            .encrypt_padded_mut::<NoPadding>(&mut plain, length)
-            .unwrap();
-        plain.extend(b"note");
-        plain
+        [encrypt(plain), b"note".to_vec()].concat()
     }
 
     #[test]
@@ -315,6 +327,14 @@ mod tests {
         answer["secret_key_sha256"] = "00".into();
         assert_eq!(unlock_key(&answer, &code), None);
         assert_eq!(unlock_key(&Value::Null, &code), None);
+    }
+
+    #[test]
+    fn a_huge_size_is_refused_before_unpacking() {
+        let header = [&b"ZDB4.1"[..], &[0; 8], &1u32.to_be_bytes(), &6u32.to_be_bytes(), b"200.db"];
+        let file = encrypt([&header.concat()[..], &u64::MAX.to_le_bytes()].concat());
+        let error = read_messages(file, &KEY, UID, &HashSet::new()).unwrap_err();
+        assert!(error.contains("too large"));
     }
 
     #[test]
