@@ -830,7 +830,9 @@ export component AppWindow inherits Window {
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
-                ScrollView {
+                message-list := ScrollView {
+                    property <int> last-count;
+                    property <bool> unseen: false; // messages arrived while reading older ones
                     property <length> newest-y: min(0px, self.visible-height - self.content-height);
                     property <bool> at-newest: true;
                     property <length> last-height;
@@ -841,7 +843,10 @@ export component AppWindow inherits Window {
                         }
                     }
                     // No load here: the messages are not laid out yet, so every thread looks scrolled to its top.
-                    init => { self.last-height = self.content-height; }
+                    init => {
+                        self.last-height = self.content-height;
+                        self.last-count = root.open-thread.messages.length;
+                    }
                     changed content-height => {
                         // Older messages push everything down, so move with them to keep the reader's place.
                         if root.older-arrived {
@@ -849,8 +854,12 @@ export component AppWindow inherits Window {
                             if !self.at-newest {
                                 self.content-y -= self.content-height - self.last-height;
                             }
+                        } else if !self.at-newest && root.open-thread.messages.length > self.last-count
+                            && !root.open-thread.messages[root.open-thread.messages.length - 1].from-me {
+                            self.unseen = true;
                         }
                         self.last-height = self.content-height;
+                        self.last-count = root.open-thread.messages.length;
                         self.load-older-near-top();
                     }
                     vertical-stretch: 1;
@@ -860,6 +869,9 @@ export component AppWindow inherits Window {
                     // Not `scrolled`: that fires when a swipe starts, not while it glides to the top.
                     changed content-y => {
                         self.at-newest = self.content-y <= self.newest-y + 24px;
+                        if self.at-newest {
+                            self.unseen = false;
+                        }
                         self.load-older-near-top();
                     }
                     changed newest-y => {
@@ -970,6 +982,10 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+                if message-list.unseen : WrapButton {
+                    text: "New messages";
+                    clicked => { message-list.content-y = message-list.newest-y; }
                 }
                 if root.send-note != "" : Text {
                     text: root.send-note;
