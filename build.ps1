@@ -36,14 +36,14 @@ $env:CARGO_APK_RELEASE_KEYSTORE = $keystore
 $env:CARGO_APK_RELEASE_KEYSTORE_PASSWORD = 'android'
 $env:RUSTFLAGS = '-C link-arg=-Wl,-z,max-page-size=16384'
 
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+$started = Get-Date
 & cargo apk2 build --release --target aarch64-linux-android --lib
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$apk = Get-ChildItem (Join-Path $root 'target') -Recurse -Filter 'zrust.apk' |
-    Where-Object { $_.FullName -match '\\release\\' } |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-if (-not $apk) { throw 'release APK was not found under target\' }
+# Only this run's APK: other worktrees may build into folders under target\ at the same time.
+$apk = Get-Item (Join-Path $target 'release\apk\zrust.apk')
+if ($apk.LastWriteTime -le $started) { throw "this run did not write $($apk.FullName)" }
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 Copy-Item $apk.FullName (Join-Path $dist 'zrust.apk') -Force
