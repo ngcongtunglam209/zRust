@@ -1,4 +1,5 @@
 use crate::{
+    backup,
     history::{self, History},
     mobile::{
         self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Question,
@@ -251,7 +252,7 @@ pub fn run(app: slint::android::AndroidApp) {
     let attempt = Arc::new(Mutex::new(Attempt::default()));
     wire_callbacks(&ui, &env, &attempt);
     if ui.get_signed_in() {
-        load_messages(ui.as_weak(), env.clone());
+        load_messages(ui.as_weak(), env.clone(), None);
         LIVE.send_modify(|live| live.signed_in = true);
     }
     let live = RUNTIME
@@ -424,7 +425,14 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             if ui.get_busy() || !ui.get_signed_in() {
                 return;
             }
-            load_messages(ui.as_weak(), env.clone());
+            load_messages(ui.as_weak(), env.clone(), None);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let env = env.clone();
+        ui.on_restore_backup(move |code| {
+            load_messages(weak.clone(), env.clone(), Some(code.split_whitespace().collect()));
         });
     }
     {
@@ -648,7 +656,7 @@ fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: St
                 if let Some(ui) = weak.upgrade() {
                     apply_event(&ui, event);
                     if ui.get_signed_in() {
-                        load_messages(ui.as_weak(), env_for_ui);
+                        load_messages(ui.as_weak(), env_for_ui, None);
                     }
                 }
             });
@@ -661,7 +669,8 @@ fn crashed(task: &str, error: &tokio::task::JoinError) -> String {
     "Something went wrong in zrust. Try again.".to_string()
 }
 
-fn load_messages(weak: slint::Weak<AppWindow>, env: Env) {
+/// Restores the official app's backup first when there is a `backup_code`.
+fn load_messages(weak: slint::Weak<AppWindow>, env: Env, backup_code: Option<String>) {
     let Some(ui) = weak.upgrade() else {
         return;
     };
@@ -670,12 +679,21 @@ fn load_messages(weak: slint::Weak<AppWindow>, env: Env) {
     }
     ui.set_busy(true);
     ui.set_error(false);
-    ui.set_status("Loading messages...".into());
+    let restoring = backup_code.is_some();
+    ui.set_status(if restoring { "Restoring the backup..." } else { "Loading messages..." }.into());
     RUNTIME
         .get()
         .expect("runtime is initialized")
         .spawn(async move {
-            let event = match tokio::spawn(finish_load_messages(env)).await {
+            let task = tokio::spawn(async move {
+                let restored = match backup_code {
+                    Some(code) => finish_restore(&env, &code).await?,
+                    None => String::new(),
+                };
+                let (items, note, complete) = finish_load_messages(env).await?;
+                Ok::<_, String>((items, format!("{restored}{note}"), complete))
+            });
+            let event = match task.await {
                 Ok(Ok((items, note, complete))) => UiEvent::Messages { items, note, complete },
                 Ok(Err(message)) => UiEvent::MessagesFailed { message },
                 Err(error) => UiEvent::MessagesFailed { message: crashed("Inbox", &error) },
@@ -1128,6 +1146,54 @@ fn keep_pushed(
         save_history(env, &history);
     }
     Ok(history.newest_pushed())
+}
+
+/// Adds the one-to-one messages of the official app's last backup to the saved messages.
+async fn finish_restore(env: &Env, code: &str) -> Result<String, String> {
+    // Zalo offers a 6-digit PIN or a 64-character code. Anything else would only use up a try.
+    let encrypt_type = match code.len() {
+        6 if code.bytes().all(|byte| byte.is_ascii_digit()) => 2,
+        64 => 3,
+        _ => return Err("Enter the 6-digit PIN or the 64-character code from Zalo.".to_string()),
+    };
+    let chat = read_chat_session(env)?;
+    let client = MobileClient::new()?;
+    let info = client.chat_backup_info(&chat).await?["cross"].take();
+    let url = info["url"].as_str().filter(|url| !url.is_empty()).ok_or("Zalo has no backup.")?;
+    if mobile::value_to_i64(&info["uid"]) != Some(chat.uid) {
+        return Err("The backup belongs to another account.".to_string());
+    }
+    if mobile::value_to_i64(&info["encrypted_version"]) != Some(1) {
+        return Err("This kind of backup is not supported. Make a new one in Zalo.".to_string());
+    }
+    let details = match &info["db_info"] {
+        Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
+        details => details.clone(),
+    };
+    // Without this list, chats the user hid would be restored in plain sight.
+    let hidden = details["hidden_chat"]
+        .as_str()
+        .ok_or("The backup does not say which chats are hidden.")?;
+    let protection_key = backup::protection_key(code, chat.uid);
+    let answer = client
+        .chat_backup_key(&chat, &backup::sha256_hex(&protection_key), encrypt_type)
+        .await?;
+    let key = backup::unlock_key(&answer, &protection_key)
+        .ok_or("The backup key from Zalo could not be opened.")?;
+    let hidden = backup::hidden_chats(hidden, &key)?;
+    let file = client.chat_backup_file(&chat, url).await?;
+    let restored = backup::read_messages(file, &key, chat.uid, &hidden)?;
+
+    let mut history = lock(&HISTORY);
+    if !is_current_session(env, &chat) {
+        return Err("the account changed".to_string());
+    }
+    open_history(&mut history, env, chat.uid)?;
+    let found = restored.len();
+    let added = history.add_restored(restored);
+    log::info!("Backup: {found} one-to-one messages, {added} new, {} hidden chats", hidden.len());
+    save_history(env, &history);
+    Ok(format!("Restored {added} messages from the backup. "))
 }
 
 fn is_current_session(env: &Env, chat: &mobile::ChatSession) -> bool {

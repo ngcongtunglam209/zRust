@@ -401,7 +401,8 @@ fn aead_key(key: &[u8]) -> Result<LessSafeKey, String> {
         .map_err(|_| "invalid socket key".to_string())
 }
 
-fn open(key: &[u8], mut data: Vec<u8>) -> Result<Vec<u8>, String> {
+/// AES-256-GCM with the nonce after the ciphertext and tag.
+pub fn open(key: &[u8], mut data: Vec<u8>) -> Result<Vec<u8>, String> {
     let split = data
         .len()
         .checked_sub(NONCE_LEN)

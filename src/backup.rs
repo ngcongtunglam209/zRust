@@ -6,44 +6,68 @@
 
 use std::collections::HashSet;
 use std::io::{self, Read};
+use std::num::NonZeroU32;
 
-use aes::cipher::{BlockDecrypt, BlockDecryptMut, KeyInit, KeyIvInit, block_padding::NoPadding};
+use aes::cipher::{BlockDecryptMut, KeyIvInit, block_padding::NoPadding};
+use aws_lc_rs::{digest, pbkdf2};
 use base64::Engine as _;
 use rusqlite::{Connection, MAIN_DB};
 use serde_json::Value;
 
 use crate::history::loads_older;
 use crate::mobile::{ChatMessage, md5_hex, picture_url};
+use crate::socket::open;
 
-/// Key of a backup that was made without a password.
-pub fn key_without_password(uid: i64) -> [u8; 32] {
-    let digest = md5_hex(uid.to_string().as_bytes());
-    digest.as_bytes().try_into().expect("an MD5 digest is 32 hex digits")
+/// Key made from the user's data access code, which unlocks the backup key kept by Zalo.
+pub fn protection_key(code: &str, uid: i64) -> [u8; 32] {
+    let salt = format!("{}_5b!B*2AX@", md5_hex(uid.to_string().as_bytes()));
+    let mut key = [0; 32];
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        NonZeroU32::new(10_000).expect("not zero"),
+        salt.as_bytes(),
+        code.as_bytes(),
+        &mut key,
+    );
+    key
 }
 
-/// One-to-one chats the user hid behind a PIN in the official app, from `hidden_chat`.
+pub fn sha256_hex(data: &[u8]) -> String {
+    hex::encode(digest::digest(&digest::SHA256, data))
+}
+
+/// Opens the `backup_key` that Zalo returned. `encrypted_secret_key` is ciphertext, nonce, tag.
+pub fn unlock_key(backup_key: &Value, protection_key: &[u8; 32]) -> Option<[u8; 32]> {
+    let mut data = decode_base64(backup_key["encrypted_secret_key"].as_str()?)?;
+    let tail = data.len().checked_sub(12 + 16)?;
+    data[tail..].rotate_left(12);
+    let key = open(protection_key, data).ok()?;
+    let matches = backup_key["secret_key_sha256"]
+        .as_str()
+        .is_some_and(|sum| sum.eq_ignore_ascii_case(&sha256_hex(&key)));
+    key.try_into().ok().filter(|_| matches)
+}
+
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let text: String = text.split_whitespace().collect();
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+/// Chats and groups the user hid behind a PIN in the official app, from `hidden_chat`.
 pub fn hidden_chats(encoded: &str, key: &[u8; 32]) -> Result<HashSet<i64>, String> {
     if encoded.is_empty() {
         return Ok(HashSet::new());
     }
     let unreadable = || "the list of hidden chats could not be read".to_string();
-    let mut data = base64::engine::general_purpose::STANDARD
-        .decode(encoded.split_whitespace().collect::<String>())
-        .map_err(|_| unreadable())?;
-    let cipher = hex::decode(key)
-        .ok()
-        .and_then(|key| aes::Aes128::new_from_slice(&key).ok())
-        .ok_or_else(unreadable)?;
-    for block in data.chunks_exact_mut(16) {
-        cipher.decrypt_block(block.into());
-    }
+    let mut data = decode_base64(encoded).filter(|data| data.len() > 12).ok_or_else(unreadable)?;
+    data.rotate_left(12); // The nonce comes first here.
+    let data = open(key, data).map_err(|_| unreadable())?;
     let list: Value = serde_json::from_reader(flate2::read::GzDecoder::new(&data[..]))
         .map_err(|_| unreadable())?;
     list["threads"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|thread| thread["type"] == 1)
+        .ok_or_else(unreadable)?
+        .iter()
         .map(|thread| match &thread["id"] {
             Value::String(id) => id.parse().map_err(|_| unreadable()),
             id => id.as_i64().ok_or_else(unreadable),
@@ -134,20 +158,23 @@ fn read_conversation(
     connection.deserialize_read_exact(MAIN_DB, &database[..], database.len(), true)?;
     drop(database);
     let mut statement = connection.prepare(
-        "SELECT SenderId, CliMsgId, GlbMsgId, MsgType, TimeStamp, MsgContent FROM ChatContent",
+        // Some of these numbers are stored as text.
+        "SELECT CAST(SenderId AS INTEGER), CAST(CliMsgId AS INTEGER), CAST(GlbMsgId AS INTEGER),
+         CAST(MsgType AS INTEGER), CAST(TimeStamp AS INTEGER), CAST(MsgContent AS TEXT)
+         FROM ChatContent",
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let sender: i64 = row.get(0)?;
+        let number = |column| Ok::<i64, rusqlite::Error>(row.get::<_, Option<i64>>(column)?.unwrap_or(0));
         let text = row.get::<_, Option<String>>(5)?.unwrap_or_default();
-        let kind = kind(row.get(3)?);
+        let kind = kind(number(3)?);
         messages.push(ChatMessage {
-            id: row.get(2)?,
-            cli_id: row.get(1)?,
+            id: number(2)?,
+            cli_id: number(1)?,
             thread_id,
             is_group: false,
-            is_self: sender == uid,
-            ts_ms: row.get(4)?,
+            is_self: number(0)? == uid,
+            ts_ms: number(4)?,
             sender_name: String::new(),
             picture: picture_url(kind, &Value::from(text.as_str())),
             text,
@@ -175,18 +202,38 @@ fn kind(number: i64) -> &'static str {
 mod tests {
     use std::io::Write;
 
-    use aes::cipher::{BlockEncrypt, BlockEncryptMut};
+    use aes::cipher::BlockEncryptMut;
+    use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 
     use super::*;
 
     const UID: i64 = 100;
+    const KEY: [u8; 32] = [7; 32];
+    const NONCE: [u8; 12] = [9; 12];
+
+    /// Ciphertext followed by its tag.
+    fn seal(key: &[u8; 32], plain: &[u8]) -> Vec<u8> {
+        let mut data = plain.to_vec();
+        LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).unwrap())
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(NONCE),
+                Aad::empty(),
+                &mut data,
+            )
+            .unwrap();
+        data
+    }
+
+    fn base64(data: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(data)
+    }
 
     fn database(sender: i64, text: &str) -> Vec<u8> {
         let mut connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
                 "CREATE TABLE ChatContent (SenderId INTEGER, CliMsgId INTEGER, GlbMsgId INTEGER,
-                 MsgType INTEGER, TimeStamp INTEGER, MsgContent TEXT)",
+                 MsgType INTEGER, TimeStamp TEXT, MsgContent TEXT)",
             )
             .unwrap();
         connection
@@ -211,7 +258,7 @@ mod tests {
         plain.extend(xz.finish().unwrap());
         plain.resize(plain.len().next_multiple_of(16), 0);
         let length = plain.len();
-        cbc::Encryptor::<aes::Aes256>::new(&key_without_password(UID).into(), &[0; 16].into())
+        cbc::Encryptor::<aes::Aes256>::new(&KEY.into(), &[0; 16].into())
             .encrypt_padded_mut::<NoPadding>(&mut plain, length)
             .unwrap();
         plain.extend(b"note");
@@ -232,7 +279,7 @@ mod tests {
                 ],
             );
             let messages =
-                read_messages(file, &key_without_password(UID), UID, &HashSet::from([201])).unwrap();
+                read_messages(file, &KEY, UID, &HashSet::from([201])).unwrap();
             let found: Vec<_> = messages
                 .iter()
                 .map(|m| (m.thread_id, m.id, m.cli_id, m.ts_ms, m.is_self, m.text.as_str()))
@@ -246,17 +293,28 @@ mod tests {
         let list = br#"{"resetCount":1,"threads":[{"id":"201","type":1},{"id":"300","type":2}]}"#;
         let mut gzip = flate2::write::GzEncoder::new(Vec::new(), Default::default());
         gzip.write_all(list).unwrap();
-        let mut data = gzip.finish().unwrap();
-        data.resize(data.len().next_multiple_of(16), 0);
-        let key = key_without_password(UID);
-        let cipher = aes::Aes128::new_from_slice(&hex::decode(key).unwrap()).unwrap();
-        for block in data.chunks_exact_mut(16) {
-            cipher.encrypt_block(block.into());
-        }
-        let encoded = base64::engine::general_purpose::STANDARD.encode(data);
-        assert_eq!(hidden_chats(&encoded, &key).unwrap(), HashSet::from([201]));
-        assert_eq!(hidden_chats("", &key).unwrap(), HashSet::new());
-        assert!(hidden_chats(&encoded, &[b'0'; 32]).is_err());
+        let sealed = seal(&KEY, &gzip.finish().unwrap());
+        let encoded = base64(&[&NONCE[..], &sealed].concat());
+        assert_eq!(hidden_chats(&encoded, &KEY).unwrap(), HashSet::from([201, 300]));
+        assert_eq!(hidden_chats("", &KEY).unwrap(), HashSet::new());
+        assert!(hidden_chats(&encoded, &[0; 32]).is_err());
+        assert!(hidden_chats("AAAA", &KEY).is_err());
+    }
+
+    #[test]
+    fn backup_key_opens_only_with_the_right_code() {
+        let code = protection_key("123456", UID);
+        let sealed = seal(&code, &KEY);
+        let (text, tag) = sealed.split_at(32);
+        let mut answer = serde_json::json!({
+            "encrypted_secret_key": base64(&[text, &NONCE, tag].concat()),
+            "secret_key_sha256": sha256_hex(&KEY),
+        });
+        assert_eq!(unlock_key(&answer, &code), Some(KEY));
+        assert_eq!(unlock_key(&answer, &protection_key("123457", UID)), None);
+        answer["secret_key_sha256"] = "00".into();
+        assert_eq!(unlock_key(&answer, &code), None);
+        assert_eq!(unlock_key(&Value::Null, &code), None);
     }
 
     #[test]
@@ -265,7 +323,7 @@ mod tests {
         let none = HashSet::new();
         assert!(read_messages(file.clone(), &[b'0'; 32], UID, &none).is_err());
         let cut = file[..file.len() / 2].to_vec();
-        assert!(read_messages(cut, &key_without_password(UID), UID, &none).is_err());
-        assert!(read_messages(Vec::new(), &key_without_password(UID), UID, &none).is_err());
+        assert!(read_messages(cut, &KEY, UID, &none).is_err());
+        assert!(read_messages(Vec::new(), &KEY, UID, &none).is_err());
     }
 }

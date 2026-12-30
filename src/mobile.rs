@@ -28,6 +28,7 @@ const HOST_CHAT_PRELOAD: &str = "https://fe-gr-chat.zalo.me";
 const HOST_GROUP_API: &str = "https://group.api.zaloapp.com";
 const HOST_TAPI: &str = "https://tapi.api.zaloapp.com";
 const HOST_BACKUP: &str = "https://bkmsg-talk.zaloapp.com";
+const HOST_CLOUD: &str = "https://zcld.chat.zalo.me";
 const ZALO_API_KEY: &str = "3bb9d514148ca6dd16ba88d6bff387bf";
 const ZALO_API_SECRET: &str = "ab7df2c3573d7f5d3727126670aad414";
 const PWD_KEY_PREFIX: &str = "2c55197a0a52c30a16def06d5681b7b3";
@@ -718,12 +719,57 @@ impl MobileClient {
             .await
     }
 
+    /// Fetches the locked backup key. Zalo counts wrong codes and blocks after too many, so never
+    /// call this without a code the user just typed, and never retry.
+    pub async fn chat_backup_key(
+        &self,
+        chat: &ChatSession,
+        protection_key_sha256: &str,
+        encrypt_type: i64,
+    ) -> Result<Value, String> {
+        let mut params = Map::new();
+        params.insert("session_key".into(), json!(chat.session_key));
+        let secured = apply_api_security(params, &chat.zcid)?;
+        let data = json!({
+            "client_type": CLIENT_TYPE,
+            "client_version": ZALO_APP_VERSION,
+            "protection_key_sha256": protection_key_sha256,
+            "encrypt_type": encrypt_type,
+        });
+        // shortcut: free accounts only, add /keys/plus/v1 when a zCloud subscriber needs it.
+        let response = self
+            .client
+            .post(format!("{HOST_CLOUD}/cloudmedia/keys/basic/v1/fetch-key"))
+            .query(&secured)
+            .header("User-Agent", &chat.user_agent)
+            .header("Content-Type", "multipart/form-data; boundary=ZiNgMeMoBiLe")
+            .header("session_key", &chat.session_key)
+            .header(
+                "Cookie",
+                format!("session_key={}; api_key={};", chat.session_key, ZALO_API_KEY),
+            )
+            .body(format!(
+                "--ZiNgMeMoBiLe\r\nContent-Disposition: form-data; name=\"data\"; filename=\"\"\r\n\
+                 Content-Type: application/json\r\n\r\n{data}\r\n--ZiNgMeMoBiLe--\r\n"
+            ))
+            .send()
+            .await
+            .map_err(|e| format!("Backup key network error: {}", e.without_url()))?;
+        let status = response.status();
+        let answer: Value = response
+            .json()
+            .await
+            .map_err(|_| format!("Zalo returned HTTP {status} for the backup key."))?;
+        let answer = MobileResponse::from_json(answer);
+        let data = decode_chat_data(answer.data.clone().unwrap_or(Value::Null), &chat.zcid);
+        backup_key_answer(answer.code, &answer.error_text(), data)
+    }
+
     /// Downloads the backup file at the `url` from `chat_backup_info`.
     pub async fn chat_backup_file(
         &self,
         chat: &ChatSession,
         url: &str,
-        encrypt_type: i64,
     ) -> Result<Vec<u8>, String> {
         let mut url = reqwest::Url::parse(url).map_err(|_| "Zalo sent no backup address.")?;
         // The request carries the session key.
@@ -732,7 +778,7 @@ impl MobileClient {
         }
         url.query_pairs_mut()
             .append_pair("backup_type", "1")
-            .append_pair("encrypt_type", &encrypt_type.to_string())
+            .append_pair("encrypt_type", "0")
             .append_pair("imei_status", "2");
         let params = url
             .query_pairs()
@@ -1395,6 +1441,23 @@ fn zdk_signature(params: &[(&str, &str)]) -> String {
     md5_hex(raw.as_bytes())
 }
 
+fn backup_key_answer(
+    code: i64,
+    message: &str,
+    data: Result<Value, String>,
+) -> Result<Value, String> {
+    let left = || {
+        let left = data.as_ref().ok().and_then(|data| value_to_i64(data.get("attempt_left")?));
+        left.filter(|left| *left >= 0).map_or(String::new(), |left| format!(" Tries left: {left}."))
+    };
+    match code {
+        0 => Ok(data?["backup_key"].take()),
+        -210 => Err(format!("The data access code is wrong.{}", left())),
+        -212 => Err("Too many wrong codes. Zalo has blocked more tries for now.".to_string()),
+        _ => Err(format!("Zalo did not return the backup key ({code}): {message}")),
+    }
+}
+
 pub fn md5_hex(data: &[u8]) -> String {
     let mut digest = Md5::new();
     digest.update(data);
@@ -1414,7 +1477,7 @@ fn int_field(value: &Value, keys: &[&str]) -> Option<usize> {
         .and_then(|value| value_to_i64(value).and_then(|n| usize::try_from(n).ok()))
 }
 
-fn value_to_i64(value: &Value) -> Option<i64> {
+pub fn value_to_i64(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| {
         value
             .as_str()
@@ -2566,6 +2629,15 @@ mod tests {
         let encrypted = encrypt_params(&params, &zcid).unwrap();
         let decoded = decode_chat_data(Value::String(encrypted), &zcid).unwrap();
         assert_eq!(decoded.pointer("/msg/0/hello").and_then(Value::as_str), Some("world"));
+    }
+
+    #[test]
+    fn wrong_backup_code_shows_the_tries_left() {
+        let answer = |code, data| backup_key_answer(code, "", Ok(data));
+        assert_eq!(answer(0, json!({"backup_key": {"version": 1}})).unwrap()["version"], 1);
+        assert!(answer(-210, json!({"attempt_left": 4})).unwrap_err().contains("left: 4"));
+        assert!(answer(-210, Value::Null).unwrap_err().ends_with("wrong."));
+        assert!(answer(-212, Value::Null).is_err());
     }
 
     #[test]

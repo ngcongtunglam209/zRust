@@ -237,3 +237,23 @@ In a live run Zalo answered command 113 with message type 4, code 0, the same
 sequence number and no body. A My Cloud message was in `femc` right after; for
 one-to-one messages command 102 (delivery update) followed. Command 201 to
 a group was answered the same way.
+
+### Backup of the official app (read from the APK, 2026-12-31)
+
+The info request was tested live. The key request, the download and a real file were not.
+
+- `GET bkmsg-talk.zaloapp.com/api/msgbackup/info` answers `{cross, other, server_time}`.
+  The APK restores `cross` (`c21`). Its `db_info` is a JSON string. `/api/msgbackup/remove`
+  deletes the backup; never call it.
+- `encrypted_version` 1 means a random AES-256 key that Zalo keeps, locked with the user's data
+  access code. The protection key is PBKDF2-HMAC-SHA256 of the code, salt
+  `md5hex(uid) + "_5b!B*2AX@"`, 10000 rounds (`l430.a`). `encrypt_type` is 2 for the 6-digit PIN
+  and 3 for the 64-character code. Older backups (version 0) are not supported.
+- `POST zcld.chat.zalo.me/cloudmedia/keys/basic/v1/fetch-key` (`plus` for zCloud subscribers) has
+  one multipart field, `data`, with the SHA-256 of the protection key. `encrypted_secret_key` is
+  AES-256-GCM as ciphertext, 12-byte nonce, tag (`br20.f`). Errors: -209 no key, -210 wrong code
+  (`attempt_left`), -212 too many tries.
+- The file is AES-256-CBC with a zero IV: `ZDB4.0` or `ZDB4.1`, a file list, then one xz stream with
+  a SQLite database per conversation (`ChatContent`). `TimeStamp` is stored as text.
+- `hidden_chat` is AES-256-GCM with the same key and the nonce first, then gzip, then JSON (`pyz.h`).
+- Attachment data seems to be in the `BinNet` column, which is not decoded yet.

@@ -118,6 +118,15 @@ Near the top of a group or My Cloud thread, the thread view calls `load-older`, 
 - `finish_load_messages` runs on every push, so do not page from it. It saves only when every request succeeded: without the group list, group messages can be filed under their sender.
 - Prepending moves the view, so set `older-arrived` when adding older messages; the ScrollView then corrects `content-y`.
 
+### Restoring a backup (`src/backup.rs` + `finish_restore` in `src/android.rs`)
+
+Zalo's server gives no older one-to-one messages, so they come from the official app's last backup. The user types the data access code, `finish_restore` fetches and unlocks the backup key, and `History::add_restored` adds what is missing.
+
+- Zalo counts wrong codes and blocks after too many. Send `chat_backup_key` only for a code the user just typed, and never retry it.
+- Only read: never call the backup `remove`, submit-key or change-key requests.
+- Hidden chats are left out. If their list cannot be read, stop; do not restore without it.
+- Groups and My Cloud are left out because paging already loads them.
+
 ## Constraints
 
 - Never add trackers: no ads, analytics, crash-reporting or telemetry SDKs, and no calls to Zalo's logging hosts (such as `log.api.zaloapp.com` and `qos-talk.zaloapp.com`). Device fields sent to Zalo stay random or fixed, never read from the phone.

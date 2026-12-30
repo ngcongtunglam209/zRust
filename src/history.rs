@@ -1,6 +1,6 @@
 //! Messages kept on this phone, because Zalo only returns the latest few on each load.
 
-use std::{collections::HashMap, fs, io, path::Path};
+use std::{collections::{HashMap, HashSet}, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +108,25 @@ impl History {
                 None => self.messages.push(message),
             }
         }
+    }
+
+    /// Adds one-to-one messages from a backup and returns how many were new. Held messages stay.
+    pub fn add_restored(&mut self, restored: Vec<ChatMessage>) -> usize {
+        let mut ids = HashSet::new();
+        // A message sent from this phone can be held without its server ID.
+        let mut cli_ids = HashSet::new();
+        let mut is_new = |message: &ChatMessage| {
+            let id = message.id <= 0 || ids.insert((message.thread_id, message.id));
+            let cli_id = message.cli_id == 0
+                || cli_ids.insert((message.thread_id, message.cli_id, message.is_self));
+            id && cli_id
+        };
+        for held in &self.messages {
+            is_new(held);
+        }
+        let before = self.messages.len();
+        self.messages.extend(restored.into_iter().filter(|message| is_new(message)));
+        self.messages.len() - before
     }
 
     /// Newest message ID that `add_pushed` keeps, to ask for what came after it.
@@ -377,6 +396,19 @@ mod tests {
         assert!(!unread(&history, 9));
 
         assert!(!History::default().mark_opened(9)); // after "Log out and delete saved messages"
+    }
+
+    #[test]
+    fn restored_messages_fill_in_what_is_missing_once() {
+        let mut history = History::default();
+        history.add_pushed(messages(9, 5..=6));
+        let mut sent = messages(9, 7..=7);
+        sent[0].id = 0;
+        history.add_pushed(sent);
+
+        assert_eq!(history.add_restored(messages(9, 1..=7)), 4);
+        assert_eq!(shown(&history, 9), [1, 2, 3, 4, 5, 6, 0]);
+        assert_eq!(history.add_restored(messages(9, 1..=7)), 0);
     }
 
     #[test]

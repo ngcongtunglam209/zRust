@@ -331,6 +331,7 @@ export component AppWindow inherits Window {
     in-out property <bool> older-done: false; // Zalo has nothing older for the open thread
     in-out property <bool> older-arrived: false; // set when older messages were added above
     in-out property <string> draft;
+    property <bool> restore-open: false;
     in-out property <bool> sending: false;
     in-out property <string> send-note; // why the draft was not sent
     property <bool> members-open: false;
@@ -348,6 +349,7 @@ export component AppWindow inherits Window {
     in property <bool> live-down; // new messages do not arrive by themselves
     in property <bool> load-failed;
     callback thread-opened(); // also when messages arrive in the open thread
+    callback restore-backup(string); // data access code
     callback load-members(string);
     callback load-older(string, bool); // thread ID, is a group
     callback send-message(string, bool, string); // thread ID, is a group, text
@@ -834,6 +836,39 @@ export component AppWindow inherits Window {
                         background: Theme.line;
                     }
                 }
+            }
+            if root.restore-open : VerticalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: "Enter your Zalo data access code: the 6-digit PIN or the 64-character code. Zalo blocks more tries after too many wrong codes. Only one-to-one messages are restored; hidden chats are skipped.";
+                    font-size: 13px;
+                    color: #334155;
+                    wrap: word-wrap;
+                }
+                backup-code := LineEdit {
+                    placeholder-text: "Data access code";
+                    input-type: InputType.password;
+                    enabled: !root.busy;
+                    height: 46px;
+                }
+                Button {
+                    text: "Restore";
+                    primary: true;
+                    enabled: !root.busy;
+                    height: 48px;
+                    clicked => {
+                        backup-code.clear-focus();
+                        root.restore-backup(backup-code.text);
+                        root.restore-open = false;
+                    }
+                }
+            }
+            Button {
+                text: root.restore-open ? "Cancel restore" : "Restore Zalo backup";
+                enabled: !root.busy;
+                height: 48px;
+                clicked => { root.restore-open = !root.restore-open; }
             }
             if !inbox.confirm-log-out : Button {
                 text: root.logging-out ? "Logging out..." : "Log out";
