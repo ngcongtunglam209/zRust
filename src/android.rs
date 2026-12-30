@@ -5,6 +5,7 @@ use crate::{
     },
     socket::{self, ChatSocket, Event, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
+    times,
 };
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -845,7 +846,18 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
                             && let Some(messages) =
                                 open.messages.as_any().downcast_ref::<VecModel<ThreadMessage>>()
                         {
+                            let now = chrono::Local::now();
+                            let sent_at = now.timestamp_millis();
+                            let day = times::day(sent_at, &now);
+                            let last_day =
+                                messages.iter().map(|row| row.day).filter(|day| !day.is_empty()).last();
                             messages.push(ThreadMessage {
+                                time: times::clock(sent_at, &now).into(),
+                                day: if last_day.is_some_and(|last| last == day) {
+                                    SharedString::default()
+                                } else {
+                                    day.into()
+                                },
                                 sender: SharedString::default(),
                                 text: text.into(),
                                 from_me: true,
@@ -1798,9 +1810,21 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
 }
 
 fn thread_messages(messages: &[ChatMessage]) -> ModelRc<ThreadMessage> {
+    let now = chrono::Local::now();
+    let mut last_day = String::new();
     let messages: Vec<ThreadMessage> = messages
         .iter()
         .map(|message| ThreadMessage {
+            time: times::clock(message.ts_ms, &now).into(),
+            day: {
+                let day = times::day(message.ts_ms, &now);
+                if day == last_day {
+                    SharedString::default()
+                } else {
+                    last_day.clone_from(&day);
+                    day.into()
+                }
+            },
             sender: if message.is_group && !message.is_self {
                 message.sender_name.trim().into()
             } else {
@@ -1815,6 +1839,7 @@ fn thread_messages(messages: &[ChatMessage]) -> ModelRc<ThreadMessage> {
 }
 
 fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
+    let now = chrono::Local::now();
     let items: Vec<MessageItem> = items
         .into_iter()
         .map(|item| {
@@ -1827,6 +1852,7 @@ fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
                     SharedString::default()
                 },
                 title: item.title.into(),
+                time: times::inbox(item.last_ts_ms, &now).into(),
                 preview: item.preview.into(),
                 messages: thread_messages(&item.messages),
             }

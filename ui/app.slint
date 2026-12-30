@@ -5,6 +5,8 @@ export struct ThreadMessage {
     text: string,
     from-me: bool,
     picture: string, // address of the photo or sticker
+    time: string,
+    day: string, // only set for the first message of a day
 }
 
 export struct MemberItem {
@@ -17,6 +19,7 @@ export struct MessageItem {
     group-id: string, // empty for one-to-one conversations
     title: string,
     preview: string,
+    time: string, // of the last message
     loads-older: bool,
     messages: [ThreadMessage],
 }
@@ -523,7 +526,7 @@ export component AppWindow inherits Window {
                     border-radius: 10px;
                     background: row-touch.pressed ? #eff6ff : #ffffff;
                     accessible-role: button;
-                    accessible-label: item.title + ", " + item.preview;
+                    accessible-label: item.title + ", " + item.preview + ", " + item.time;
                     accessible-action-default => { row-touch.clicked(); }
 
                     row-touch := TouchArea {
@@ -545,13 +548,25 @@ export component AppWindow inherits Window {
                         spacing: 2px;
                         alignment: center;
 
-                        Text {
-                            text: item.title;
-                            overflow: elide;
-                            font-size: 15px;
-                            font-weight: 600;
-                            color: #0f172a;
-                            accessible-role: none;
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Text {
+                                text: item.title;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                                font-size: 15px;
+                                font-weight: 600;
+                                color: #0f172a;
+                                accessible-role: none;
+                            }
+                            Text {
+                                text: item.time;
+                                font-size: 12px;
+                                color: #475569;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
                         }
                         Text {
                             text: item.preview;
@@ -771,11 +786,22 @@ export component AppWindow inherits Window {
                         }
 
                         for message in root.open-thread.messages : Rectangle {
-                            height: bubble.height;
+                            height: bubble.y + bubble.height;
+
+                            if message.day != "" : Text {
+                                y: 0px;
+                                height: bubble.y;
+                                text: message.day;
+                                font-size: 12px;
+                                color: #475569;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
 
                             // Sized explicitly: an aligned layout here makes the scroll height ignore wrapped lines.
                             bubble := Rectangle {
                                 x: message.from-me ? parent.width - self.width : 0px;
+                                y: message.day != "" ? 32px : 0px;
                                 width: min(self.preferred-width, parent.width - 48px);
                                 height: self.preferred-height;
                                 border-radius: 12px;
@@ -824,6 +850,12 @@ export component AppWindow inherits Window {
                                         color: #0f172a;
                                         wrap: word-wrap;
                                         accessible-label: message.from-me ? "You: " + message.text : message.text;
+                                    }
+                                    if message.time != "" : Text {
+                                        text: message.time;
+                                        font-size: 11px;
+                                        color: #475569;
+                                        horizontal-alignment: right;
                                     }
                                 }
                             }

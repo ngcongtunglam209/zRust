@@ -3,6 +3,7 @@ mod history;
 mod mobile;
 mod socket;
 mod store;
+mod times;
 
 #[cfg(target_os = "android")]
 mod android;
