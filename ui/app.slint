@@ -47,8 +47,8 @@ component ChoiceRow inherits Rectangle {
     min-height: 56px;
     border-radius: 10px;
     border-width: root.item.selected || focus.has-focus ? 2px : 1px;
-    border-color: root.item.selected || focus.has-focus ? #2563eb : #cbd5e1;
-    background: root.item.selected ? #eff6ff : #ffffff;
+    border-color: root.item.selected || focus.has-focus ? Palette.accent-background : #cbd5e1;
+    background: root.item.selected ? Palette.control-background : #ffffff;
     opacity: root.enabled ? 1 : 0.6;
 
     HorizontalLayout {
@@ -101,7 +101,7 @@ component ChoiceRow inherits Rectangle {
                 border-radius: 12px;
                 border-width: root.item.selected ? 0px : 2px;
                 border-color: #64748b;
-                background: root.item.selected ? #2563eb : transparent;
+                background: root.item.selected ? Palette.accent-background : transparent;
 
                 if root.item.selected : Path {
                     width: 24px;
@@ -109,7 +109,7 @@ component ChoiceRow inherits Rectangle {
                     viewbox-width: 24;
                     viewbox-height: 24;
                     commands: "M 7 12.5 L 10.5 16 L 17 9";
-                    stroke: #ffffff;
+                    stroke: Palette.accent-foreground;
                     stroke-width: 2px;
                 }
             }
@@ -338,7 +338,7 @@ export component AppWindow inherits Window {
                             Text {
                                 text: "Security verification";
                                 font-size: 13px;
-                                color: #2563eb;
+                                color: Palette.accent-background;
                             }
                             Text {
                                 text: root.question-title;
@@ -366,7 +366,7 @@ export component AppWindow inherits Window {
                             Text {
                                 text: "Security check";
                                 font-size: 13px;
-                                color: #2563eb;
+                                color: Palette.accent-background;
                             }
                             Text {
                                 text: "Type the characters shown in the image.";
@@ -525,7 +525,7 @@ export component AppWindow inherits Window {
                     border-width: 1px;
                     border-color: #e2e8f0;
                     border-radius: 10px;
-                    background: row-touch.pressed ? #eff6ff : #ffffff;
+                    background: row-touch.pressed ? Palette.control-background : #ffffff;
                     accessible-role: button;
                     accessible-label: item.title + ", " + item.preview + ", " + item.time;
                     accessible-action-default => { row-touch.clicked(); }
@@ -662,7 +662,7 @@ export component AppWindow inherits Window {
                             text: member.role;
                             font-size: 12px;
                             font-weight: 600;
-                            color: #2563eb;
+                            color: Palette.accent-background;
                             vertical-alignment: center;
                         }
                     }
@@ -810,7 +810,7 @@ export component AppWindow inherits Window {
                                 width: min(self.preferred-width, parent.width - 48px);
                                 height: self.preferred-height;
                                 border-radius: 12px;
-                                background: message.from-me ? #dbeafe : #ffffff;
+                                background: message.from-me ? Palette.control-background : #ffffff;
 
                                 VerticalLayout {
                                     padding: 10px;
@@ -820,7 +820,7 @@ export component AppWindow inherits Window {
                                         text: message.sender;
                                         font-size: 12px;
                                         font-weight: 600;
-                                        color: #2563eb;
+                                        color: Palette.accent-background;
                                         overflow: elide;
                                     }
                                     if message.picture != "" : Rectangle {
