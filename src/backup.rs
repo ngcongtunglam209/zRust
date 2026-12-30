@@ -1,6 +1,6 @@
 //! Reads the message backup made by the official Zalo Android app.
 //!
-//! The file is AES-256-CBC with a zero IV. Inside are a signature (`ZDB4.0` or `ZDB4.1`), a small
+//! The file is AES-256-CBC with a zero IV, which starts again every 64 KiB. Inside are a signature (`ZDB4.0` or `ZDB4.1`), a small
 //! list of files, and one xz stream holding those files one after another: a SQLite database per
 //! conversation.
 
@@ -21,6 +21,8 @@ use crate::socket::open;
 // shortcut: every chat is unpacked in memory, use a file on disk when a real backup needs more.
 const MAX_DATABASE_BYTES: u64 = 128 << 20;
 const MAX_UNPACKED_BYTES: u64 = 1 << 30;
+/// Zalo encrypts each piece of this size on its own.
+const CIPHER_CHUNK: usize = 64 << 10;
 
 /// The code Zalo's app uses for people who let their Zalo account protect the backup.
 pub fn account_code(uid: i64) -> String {
@@ -110,10 +112,12 @@ pub fn read_messages(
 ) -> Result<Vec<ChatMessage>, String> {
     // Zalo adds an unencrypted note after the last block.
     file.truncate(file.len() / 16 * 16);
-    let plain = cbc::Decryptor::<aes::Aes256>::new(key.into(), &[0; 16].into())
-        .decrypt_padded_mut::<NoPadding>(&mut file)
-        .map_err(|_| "the backup file could not be decrypted")?;
-    let mut rest = plain;
+    for chunk in file.chunks_mut(CIPHER_CHUNK) {
+        cbc::Decryptor::<aes::Aes256>::new(key.into(), &[0; 16].into())
+            .decrypt_padded_mut::<NoPadding>(chunk)
+            .map_err(|_| "the backup file could not be decrypted")?;
+    }
+    let mut rest = &file[..];
     let signature = take(&mut rest, 6)?;
     let wide_sizes = match signature {
         b"ZDB4.0" => false,
@@ -275,10 +279,12 @@ mod tests {
 
     fn encrypt(mut plain: Vec<u8>) -> Vec<u8> {
         plain.resize(plain.len().next_multiple_of(16), 0);
-        let length = plain.len();
-        cbc::Encryptor::<aes::Aes256>::new(&KEY.into(), &[0; 16].into())
-            .encrypt_padded_mut::<NoPadding>(&mut plain, length)
-            .unwrap();
+        for chunk in plain.chunks_mut(CIPHER_CHUNK) {
+            let length = chunk.len();
+            cbc::Encryptor::<aes::Aes256>::new(&KEY.into(), &[0; 16].into())
+                .encrypt_padded_mut::<NoPadding>(chunk, length)
+                .unwrap();
+        }
         plain
     }
 
@@ -301,17 +307,20 @@ mod tests {
 
     #[test]
     fn reads_only_visible_one_to_one_conversations() {
+        // Hashes do not compress, so the file is longer than one encrypted piece.
+        let group = (0..5000).flat_map(|n: u32| sha256_hex(&n.to_be_bytes()).into_bytes()).collect();
         for signature in [b"ZDB4.0", b"ZDB4.1"] {
             let file = backup(
                 signature,
                 &[
-                    ("group_300.db", database(200, "group")),
+                    ("group_300.db", Vec::clone(&group)),
                     ("200.db", database(200, "hello")),
                     ("201.db", database(UID, "hidden")),
                     ("204278670.db", database(UID, "cloud")),
                     ("202.db", database(UID, "mine")),
                 ],
             );
+            assert!(file.len() > 2 * CIPHER_CHUNK);
             let messages =
                 read_messages(file, &KEY, UID, &HashSet::from([201])).unwrap();
             let found: Vec<_> = messages

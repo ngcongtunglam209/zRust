@@ -256,7 +256,7 @@ The info request was tested live. The key request, the download and a real file 
   one multipart field, `data`, with the SHA-256 of the protection key. `encrypted_secret_key` is
   AES-256-GCM as ciphertext, 12-byte nonce, tag (`br20.f`). Errors: -209 no key, -210 wrong code
   (`attempt_left`), -212 too many tries.
-- The file is AES-256-CBC with a zero IV: `ZDB4.0` or `ZDB4.1`, a file list, then one xz stream with
-  a SQLite database per conversation (`ChatContent`). `TimeStamp` is stored as text.
+- The file is AES-256-CBC with a zero IV that starts again every 64 KiB (`CipherStrategy.cpp` in
+  `libzalosqlite.so`): `ZDB4.0` or `ZDB4.1`, a file list, then one xz stream with a SQLite database per conversation (`ChatContent`). `TimeStamp` is stored as text.
 - `hidden_chat` is AES-256-GCM with the same key and the nonce first, then gzip, then JSON (`pyz.h`).
 - Attachment data seems to be in the `BinNet` column, which is not decoded yet.
