@@ -36,6 +36,7 @@ Works today:
 - Recent conversations, message threads with message times, photos and stickers, and group member lists.
 - Unread markers in the inbox, tracked only on the phone and never reported to Zalo.
 - Live updates while the app is on screen. Only when they are down or loading fails, the inbox shows a Refresh button and an open chat says so.
+- Copying a message, and showing the full address of a link in it. Links are not opened.
 - Sending text. A message counts as sent only when Zalo confirms it; otherwise the draft stays and the app never resends by itself.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 

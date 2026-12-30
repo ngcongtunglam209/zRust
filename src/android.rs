@@ -1925,6 +1925,7 @@ fn push_sending(rows: &VecModel<ThreadMessage>, text: SharedString) {
             day.into()
         },
         sender: SharedString::default(),
+        link: mobile::first_link(&text).into(),
         text,
         from_me: true,
         picture: SharedString::default(),
@@ -1956,6 +1957,7 @@ fn thread_messages(thread_id: &str, messages: &[ChatMessage]) -> ModelRc<ThreadM
     let messages: Vec<ThreadMessage> = messages
         .iter()
         .map(|message| ThreadMessage {
+            link: mobile::message_link(message).into(),
             time: times::clock(message.ts_ms, &now).into(),
             day: {
                 let day = times::day(message.ts_ms, &now);

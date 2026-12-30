@@ -2077,6 +2077,38 @@ pub fn chat_message_text(message: &ChatMessage) -> String {
     .to_string()
 }
 
+/// The address a message links to, or empty.
+pub fn message_link(message: &ChatMessage) -> String {
+    let kind = message.kind.to_ascii_lowercase();
+    if message.text.trim().starts_with('{') && (kind.contains("link") || kind.contains("recommend")) {
+        let card: Value = serde_json::from_str(message.text.trim()).unwrap_or_default();
+        return first_link(card["href"].as_str().unwrap_or("")).to_string();
+    }
+    first_link(&chat_message_text(message)).to_string()
+}
+
+/// First web address in a text, or empty.
+// shortcut: only the first address of a message, show them all if people miss the others.
+pub fn first_link(text: &str) -> &str {
+    let lower = text.to_ascii_lowercase();
+    let Some(start) = ["https://", "http://"].iter().filter_map(|scheme| lower.find(scheme)).min() else {
+        return "";
+    };
+    let link = &text[start..];
+    // Invisible and direction-changing characters could make the shown address differ from the copied one.
+    let end = link
+        .find(|c: char| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '<' | '>' | '"' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}')
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+        })
+        .unwrap_or(link.len());
+    let link = link[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', '\'']);
+    let link = if link.contains('(') { link } else { link.trim_end_matches(')') };
+    if link.ends_with("//") { "" } else { link }
+}
+
 fn map_i64(object: &Map<String, Value>, keys: &[&str]) -> Option<i64> {
     keys.iter()
         .find_map(|key| object.get(*key))
@@ -2431,7 +2463,20 @@ mod tests {
         assert_eq!(chat_message_text(&message("webchat", "{x}")), "{x}");
         assert_eq!(chat_message_text(&message("chat.photo", "{\"href\":1}")), "[Photo]");
         assert_eq!(chat_message_text(&message("chat.sticker", "")), "[Sticker]");
+        let data = "{\"href\":\"https:\\/\\/a.vn\"}";
+        assert_eq!(message_link(&message("chat.link", data)), "https://a.vn");
+        assert_eq!(message_link(&message("chat.photo", data)), "");
+        assert_eq!(message_link(&message("webchat", "xem https://a.vn")), "https://a.vn");
         assert_eq!(chat_message_text(&message("chat.voice", "{}")), "[Voice message] Can't be played here yet");
+    }
+
+    #[test]
+    fn first_link_ends_where_the_address_does() {
+        assert_eq!(first_link("no link, http:// alone"), "");
+        assert_eq!(first_link("Xem (HTTPS://a.vn/b?c=1&d=ế). Rồi http://b.vn"), "HTTPS://a.vn/b?c=1&d=ế");
+        assert_eq!(first_link("http://a.vn/x_(y)"), "http://a.vn/x_(y)");
+        assert_eq!(first_link("http://a.vn\nhttps://b.vn"), "http://a.vn");
+        assert_eq!(first_link("https://a.vn/\u{202e}nv.b"), "https://a.vn/");
     }
 
     #[tokio::test]

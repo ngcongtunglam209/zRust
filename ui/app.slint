@@ -16,6 +16,7 @@ global Theme {
 export struct ThreadMessage {
     sender: string, // only set for other people's messages in a group
     text: string,
+    link: string, // first web address in it
     from-me: bool,
     picture: string, // address of the photo or sticker
     time: string,
@@ -931,15 +932,56 @@ export component AppWindow inherits Window {
                 thread-scope.focus(); // keeps the word still being composed in the draft
                 root.thread-open = false;
             }
+            function copy(text: string) {
+                clipboard.text = text;
+                clipboard.select-all();
+                clipboard.copy();
+            }
+            function show-link(link: string) {
+                self.link-copied = false;
+                self.shown-link = link;
+            }
+
+            property <int> held-row: -1; // message being pressed
+            property <string> held-text; // kept, because new messages can move the rows
+            property <int> copied-row: -1;
+            property <string> shown-link;
+            property <bool> link-copied;
 
             vertical-stretch: 1;
             init => { self.focus(); } // so the Android back button reaches key-pressed
             key-pressed(event) => {
                 if event.text == Key.Back {
-                    self.leave();
+                    if self.shown-link != "" {
+                        self.shown-link = "";
+                    } else {
+                        self.leave();
+                    }
                     return accept;
                 }
                 return reject;
+            }
+
+            Timer {
+                interval: 500ms;
+                running: thread-scope.held-row >= 0;
+                triggered => {
+                    thread-scope.copy(thread-scope.held-text);
+                    thread-scope.copied-row = thread-scope.held-row;
+                    thread-scope.held-row = -1;
+                }
+            }
+            Timer {
+                interval: 2s;
+                running: thread-scope.copied-row >= 0;
+                triggered => { thread-scope.copied-row = -1; }
+            }
+            // Slint reaches the clipboard only through a text field, so this one is never shown.
+            clipboard := TextInput {
+                visible: false;
+                enabled: false;
+                single-line: false;
+                accessible-role: none;
             }
 
             VerticalLayout {
@@ -1072,7 +1114,7 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        for message in root.open-thread.messages : Rectangle {
+                        for message[row] in root.open-thread.messages : Rectangle {
                             height: bubble.y + bubble.height;
 
                             if message.day != "" : Text {
@@ -1094,6 +1136,22 @@ export component AppWindow inherits Window {
                                 border-radius: 12px;
                                 background: message.from-me ? Palette.control-background : Theme.surface;
 
+                                TouchArea {
+                                    enabled: message.text != "[Photo]" && message.text != "[Sticker]";
+                                    changed pressed => {
+                                        if self.pressed {
+                                            thread-scope.held-text = message.text;
+                                            thread-scope.held-row = row;
+                                        } else {
+                                            thread-scope.held-row = -1;
+                                        }
+                                    }
+                                    clicked => {
+                                        if message.link != "" && thread-scope.copied-row != row {
+                                            thread-scope.show-link(message.link);
+                                        }
+                                    }
+                                }
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 2px;
@@ -1149,8 +1207,23 @@ export component AppWindow inherits Window {
                                         wrap: word-wrap;
                                         accessible-label: message.from-me ? "You: " + message.text : message.text;
                                     }
+                                    if message.link != "" : Rectangle {
+                                        VerticalLayout {
+                                            Text {
+                                                text: "Show link";
+                                                font-size: 1rem;
+                                                font-weight: 600;
+                                                color: Palette.accent-background;
+                                                accessible-role: none;
+                                            }
+                                        }
+                                        TapArea {
+                                            label: "Show link " + message.link;
+                                            clicked => { thread-scope.show-link(message.link); }
+                                        }
+                                    }
                                     if message.time != "" : Text {
-                                        text: message.time;
+                                        text: thread-scope.copied-row == row ? "Copied" : message.time;
                                         font-size: 0.8rem;
                                         color: Theme.secondary;
                                         horizontal-alignment: right;
@@ -1163,6 +1236,43 @@ export component AppWindow inherits Window {
                 if message-list.unseen : WrapButton {
                     text: "New messages";
                     clicked => { message-list.content-y = message-list.newest-y; }
+                }
+                // shortcut: only shows the address; to open it, send an ACTION_VIEW intent through jni once the user agrees.
+                if thread-scope.shown-link != "" : VerticalLayout {
+                    vertical-stretch: 0;
+                    spacing: 8px;
+
+                    ScrollView {
+                        height: min(address.preferred-height + 12px, 10rem); // 12px is its own padding
+
+                        VerticalLayout {
+                            address := Text {
+                                text: thread-scope.shown-link;
+                                font-size: 1rem;
+                                min-width: 0px; // lets a long address break
+                                color: Theme.text;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        spacing: 8px;
+
+                        WrapButton {
+                            text: thread-scope.link-copied ? "Copied" : "Copy";
+                            horizontal-stretch: 1;
+                            clicked => {
+                                thread-scope.copy(thread-scope.shown-link);
+                                thread-scope.link-copied = true;
+                            }
+                        }
+                        WrapButton {
+                            text: "Close";
+                            horizontal-stretch: 1;
+                            clicked => { thread-scope.shown-link = ""; }
+                        }
+                    }
                 }
                 if root.send-note != "" : Text {
                     text: root.send-note;
