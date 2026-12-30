@@ -1,5 +1,19 @@
 import { Button, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
 
+// The app's own colours. Accents and tints come from the widgets' `Palette`.
+global Theme {
+    property <bool> dark: Palette.color-scheme == ColorScheme.dark; // follows the phone
+    out property <color> status-bar: #0f172a;
+    out property <color> page: dark ? #111418 : #f4f7fb;
+    out property <color> surface: dark ? #1d2228 : #ffffff;
+    out property <color> line: dark ? #3b4552 : #dbe4f0;
+    out property <color> text: dark ? #e6eaf0 : #0f172a;
+    out property <color> label: dark ? #cbd3de : #334155;
+    out property <color> secondary: dark ? #b4bfcd : #475569;
+    out property <color> muted: dark ? #a3afbf : #64748b;
+    out property <color> error: dark ? #ffb4ab : #b42318;
+}
+
 export struct ThreadMessage {
     sender: string, // only set for other people's messages in a group
     text: string,
@@ -47,8 +61,8 @@ component ChoiceRow inherits Rectangle {
     min-height: 56px;
     border-radius: 10px;
     border-width: root.item.selected || focus.has-focus ? 2px : 1px;
-    border-color: root.item.selected || focus.has-focus ? Palette.accent-background : #cbd5e1;
-    background: root.item.selected ? Palette.control-background : #ffffff;
+    border-color: root.item.selected || focus.has-focus ? Palette.accent-background : Theme.line;
+    background: root.item.selected ? Palette.control-background : Theme.surface;
     opacity: root.enabled ? 1 : 0.6;
 
     HorizontalLayout {
@@ -66,13 +80,13 @@ component ChoiceRow inherits Rectangle {
                 height: 40px;
                 border-radius: 20px;
                 clip: true;
-                background: #dbe4f0;
+                background: Theme.line;
 
                 Text {
                     text: root.item.initial;
                     font-size: 17px;
                     font-weight: 600;
-                    color: #334155;
+                    color: Theme.label;
                     accessible-role: none;
                 }
                 Image {
@@ -86,7 +100,7 @@ component ChoiceRow inherits Rectangle {
         }
         Text {
             text: root.item.label;
-            color: #0f172a;
+            color: Theme.text;
             wrap: word-wrap;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -100,7 +114,7 @@ component ChoiceRow inherits Rectangle {
                 height: 24px;
                 border-radius: 12px;
                 border-width: root.item.selected ? 0px : 2px;
-                border-color: #64748b;
+                border-color: Theme.muted;
                 background: root.item.selected ? Palette.accent-background : transparent;
 
                 if root.item.selected : Path {
@@ -148,7 +162,7 @@ component ConfirmPanel inherits VerticalLayout {
     Text {
         text: root.text;
         font-size: 14px;
-        color: #0f172a;
+        color: Theme.text;
         wrap: word-wrap;
     }
     Button {
@@ -173,12 +187,8 @@ export component AppWindow inherits Window {
     title: "zrust";
     preferred-width: 360px;
     preferred-height: 720px;
-    background: #f4f7fb;
+    background: Theme.page;
     default-font-size: 15px;
-
-    init => {
-        Palette.color-scheme = ColorScheme.light;
-    }
 
     in-out property <string> status: "";
     in-out property <bool> busy: false;
@@ -232,7 +242,7 @@ export component AppWindow inherits Window {
         // Android draws white status-bar icons over the app, so they need a dark strip behind them.
         Rectangle {
             height: root.safe-area-insets.top;
-            background: #0f172a;
+            background: Theme.status-bar;
         }
 
         if !root.signed-in : login := FocusScope {
@@ -272,16 +282,16 @@ export component AppWindow inherits Window {
                             text: "zrust";
                             font-size: 36px;
                             font-weight: 700;
-                            color: #0f172a;
+                            color: Theme.text;
                         }
                         Text {
                             text: "Unofficial Zalo client";
                             font-size: 14px;
-                            color: #64748b;
+                            color: Theme.muted;
                         }
                         Rectangle {
                             height: 1px;
-                            background: #dbe4f0;
+                            background: Theme.line;
                         }
 
                         if !root.show-question && !root.show-captcha : sign-in-form := VerticalLayout {
@@ -296,7 +306,7 @@ export component AppWindow inherits Window {
                             Text {
                                 text: "Phone number (abroad: 00 + country code)";
                                 font-size: 13px;
-                                color: #334155;
+                                color: Theme.label;
                             }
                             phone-input := LineEdit {
                                 text <=> root.phone;
@@ -308,7 +318,7 @@ export component AppWindow inherits Window {
                             Text {
                                 text: "Password";
                                 font-size: 13px;
-                                color: #334155;
+                                color: Theme.label;
                             }
                             password-input := LineEdit {
                                 text <=> root.password;
@@ -320,7 +330,7 @@ export component AppWindow inherits Window {
                             Text {
                                 text: "Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.";
                                 font-size: 14px;
-                                color: #334155;
+                                color: Theme.label;
                                 wrap: word-wrap;
                             }
                             Button {
@@ -344,13 +354,13 @@ export component AppWindow inherits Window {
                                 text: root.question-title;
                                 font-size: 19px;
                                 font-weight: 600;
-                                color: #0f172a;
+                                color: Theme.text;
                                 wrap: word-wrap;
                             }
                             if root.question-message != "" : Text {
                                 text: root.question-message;
                                 font-size: 14px;
-                                color: #475569;
+                                color: Theme.secondary;
                                 wrap: word-wrap;
                             }
                             for choice[idx] in root.choices : ChoiceRow {
@@ -371,13 +381,19 @@ export component AppWindow inherits Window {
                             Text {
                                 text: "Type the characters shown in the image.";
                                 font-size: 16px;
-                                color: #0f172a;
+                                color: Theme.text;
                                 wrap: word-wrap;
                             }
-                            Image {
-                                source: root.captcha-image;
+                            Rectangle {
                                 height: 96px;
-                                image-fit: contain;
+                                background: white; // dark characters on a transparent picture stay readable
+
+                                Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: root.captcha-image;
+                                    image-fit: contain;
+                                }
                             }
                             captcha-input := LineEdit {
                                 text <=> root.captcha-answer;
@@ -410,14 +426,14 @@ export component AppWindow inherits Window {
                         if root.show-question || root.show-captcha : Text {
                             text: "Your password stays in memory only for this sign-in attempt.";
                             font-size: 12px;
-                            color: #64748b;
+                            color: Theme.muted;
                             wrap: word-wrap;
                         }
 
                         if root.status != "" && !root.show-question : Text {
                             text: root.status;
                             font-size: 14px;
-                            color: root.error ? #b42318 : #334155;
+                            color: root.error ? Theme.error : Theme.label;
                             wrap: word-wrap;
                         }
                     }
@@ -426,7 +442,7 @@ export component AppWindow inherits Window {
                 // Outside the ScrollView so errors and Submit stay visible however long the list is.
                 if root.show-question && !login.confirm-start-over : Rectangle {
                     vertical-stretch: 0;
-                    background: #ffffff;
+                    background: Theme.surface;
 
                     VerticalLayout {
                         padding-top: 12px;
@@ -438,7 +454,7 @@ export component AppWindow inherits Window {
                         if root.status != "" : Text {
                             text: root.status;
                             font-size: 14px;
-                            color: root.error ? #b42318 : #334155;
+                            color: root.error ? Theme.error : Theme.label;
                             wrap: word-wrap;
                         }
                         Button {
@@ -458,7 +474,7 @@ export component AppWindow inherits Window {
                 }
                 if login.confirm-start-over : Rectangle {
                     vertical-stretch: 0;
-                    background: #ffffff;
+                    background: Theme.surface;
 
                     ConfirmPanel {
                         padding-top: 12px;
@@ -492,12 +508,12 @@ export component AppWindow inherits Window {
                 text: "Messages";
                 font-size: 28px;
                 font-weight: 700;
-                color: #0f172a;
+                color: Theme.text;
             }
             Text {
                 text: "Signed in as " + root.account-id;
                 font-size: 12px;
-                color: #64748b;
+                color: Theme.muted;
             }
             if root.status != "" || root.live-down || root.load-failed : HorizontalLayout {
                 spacing: 8px;
@@ -505,7 +521,7 @@ export component AppWindow inherits Window {
                 Text {
                     text: root.status;
                     font-size: 14px;
-                    color: root.error ? #b42318 : #334155;
+                    color: root.error ? Theme.error : Theme.label;
                     horizontal-stretch: 1;
                     vertical-alignment: center;
                     wrap: word-wrap;
@@ -523,9 +539,9 @@ export component AppWindow inherits Window {
                 for item in root.messages : Rectangle {
                     height: 66px;
                     border-width: 1px;
-                    border-color: #e2e8f0;
+                    border-color: Theme.line;
                     border-radius: 10px;
-                    background: row-touch.pressed ? Palette.control-background : #ffffff;
+                    background: row-touch.pressed ? Palette.control-background : Theme.surface;
                     accessible-role: button;
                     accessible-label: item.title + ", " + item.preview + ", " + item.time;
                     accessible-action-default => { row-touch.clicked(); }
@@ -558,13 +574,13 @@ export component AppWindow inherits Window {
                                 overflow: elide;
                                 font-size: 15px;
                                 font-weight: 600;
-                                color: #0f172a;
+                                color: Theme.text;
                                 accessible-role: none;
                             }
                             Text {
                                 text: item.time;
                                 font-size: 12px;
-                                color: #475569;
+                                color: Theme.secondary;
                                 vertical-alignment: center;
                                 accessible-role: none;
                             }
@@ -573,7 +589,7 @@ export component AppWindow inherits Window {
                             text: item.preview;
                             overflow: elide;
                             font-size: 13px;
-                            color: #475569;
+                            color: Theme.secondary;
                             accessible-role: none;
                         }
                     }
@@ -632,7 +648,7 @@ export component AppWindow inherits Window {
                         text: "Members";
                         font-size: 19px;
                         font-weight: 600;
-                        color: #0f172a;
+                        color: Theme.text;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                     }
@@ -640,7 +656,7 @@ export component AppWindow inherits Window {
                 Text {
                     text: root.members-note;
                     font-size: 14px;
-                    color: root.members-error ? #b42318 : #334155;
+                    color: root.members-error ? Theme.error : Theme.label;
                     wrap: word-wrap;
                 }
                 ListView {
@@ -653,7 +669,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: member.name;
                             font-size: 15px;
-                            color: #0f172a;
+                            color: Theme.text;
                             overflow: elide;
                             horizontal-stretch: 1;
                             vertical-alignment: center;
@@ -711,7 +727,7 @@ export component AppWindow inherits Window {
                         text: root.open-thread.title;
                         font-size: 19px;
                         font-weight: 600;
-                        color: #0f172a;
+                        color: Theme.text;
                         overflow: elide;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
@@ -783,7 +799,7 @@ export component AppWindow inherits Window {
                                     : root.older-loading ? "Loading older messages..."
                                     : root.older-done ? "No older messages on Zalo's server" : "";
                                 font-size: 12px;
-                                color: #64748b;
+                                color: Theme.muted;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                                 overflow: elide;
@@ -798,7 +814,7 @@ export component AppWindow inherits Window {
                                 height: bubble.y;
                                 text: message.day;
                                 font-size: 12px;
-                                color: #475569;
+                                color: Theme.secondary;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -810,7 +826,7 @@ export component AppWindow inherits Window {
                                 width: min(self.preferred-width, parent.width - 48px);
                                 height: self.preferred-height;
                                 border-radius: 12px;
-                                background: message.from-me ? Palette.control-background : #ffffff;
+                                background: message.from-me ? Palette.control-background : Theme.surface;
 
                                 VerticalLayout {
                                     padding: 10px;
@@ -837,7 +853,7 @@ export component AppWindow inherits Window {
                                             Text {
                                                 text: loaded.source.width == 0 ? "Picture not loaded yet" : "";
                                                 font-size: 12px;
-                                                color: #64748b;
+                                                color: Theme.muted;
                                                 accessible-role: none;
                                             }
                                             loaded := Image {
@@ -852,14 +868,14 @@ export component AppWindow inherits Window {
                                     if message.picture == "" || (message.text != "[Photo]" && message.text != "[Sticker]") : Text {
                                         text: message.text;
                                         min-width: 0px; // lets long links break instead of widening the bubble
-                                        color: #0f172a;
+                                        color: Theme.text;
                                         wrap: word-wrap;
                                         accessible-label: message.from-me ? "You: " + message.text : message.text;
                                     }
                                     if message.time != "" : Text {
                                         text: message.time;
                                         font-size: 11px;
-                                        color: #475569;
+                                        color: Theme.secondary;
                                         horizontal-alignment: right;
                                     }
                                 }
@@ -870,7 +886,7 @@ export component AppWindow inherits Window {
                 if root.send-note != "" : Text {
                     text: root.send-note;
                     font-size: 13px;
-                    color: #b91c1c;
+                    color: Theme.error;
                     wrap: word-wrap;
                 }
                 HorizontalLayout {

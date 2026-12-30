@@ -63,7 +63,7 @@ allow_backup = false
 [[package.metadata.android.application.activity]]
 name = "android.app.NativeActivity"
 exported = true
-config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize"
+config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
 window_soft_input_mode = "adjustResize"
 
 [[package.metadata.android.application.activity.meta_data]]
