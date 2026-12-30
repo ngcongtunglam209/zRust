@@ -227,6 +227,12 @@ impl ChatSocket {
         Ok(self.seq)
     }
 
+    /// Asks Zalo something about the account; the answer carries the returned sequence number.
+    pub async fn request(&mut self, request: &OutgoingBody) -> Result<u32, SocketError> {
+        self.send(request.cmd, request.sub_cmd, 0, None, &request.body).await?;
+        Ok(self.seq)
+    }
+
     async fn send(
         &mut self,
         cmd: u16,

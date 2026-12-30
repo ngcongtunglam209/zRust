@@ -1721,6 +1721,113 @@ pub fn outgoing_text(text: &str, is_group: bool, crypt_key: &[u8]) -> Result<Out
     Ok(OutgoingBody { cmd: 113, sub_cmd, body })
 }
 
+/// A sticker the user can send. Pack 0 is the built-in one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sticker {
+    pub id: i32,
+    pub pack: i32,
+    pub kind: u8,
+}
+
+impl Sticker {
+    pub fn picture_url(&self) -> String {
+        picture_url("chat.sticker", &json!({"id": self.id, "catId": self.pack}))
+    }
+}
+
+/// The socket body for a sticker. Unlike text, it is not encrypted with the session's `CrypKey`.
+pub fn outgoing_sticker(sticker: &Sticker, is_group: bool) -> OutgoingBody {
+    let mut body = if is_group { Vec::new() } else { vec![36, 0, 0] }; // as in `outgoing_text`
+    body.extend(sticker.id.to_le_bytes());
+    body.extend(sticker.pack.to_le_bytes());
+    body.push(sticker.kind);
+    body.extend([0; 4]); // the length of Zalo's usage tracking, which zrust does not send
+    OutgoingBody { cmd: if is_group { 201 } else { 113 }, sub_cmd: 36, body }
+}
+
+/// The built-in pack is part of the official app, so Zalo is not asked for it.
+pub fn built_in_stickers() -> Vec<Sticker> {
+    (1..=30).map(|id| Sticker { id, pack: 0, kind: 2 }).collect()
+}
+
+/// Asks for the user's packs; the answer is for `parse_sticker_packs`.
+pub fn sticker_packs_request() -> OutgoingBody {
+    let mut body = vec![1];
+    body.extend((ZALO_APP_VERSION as i32).to_le_bytes());
+    OutgoingBody { cmd: 1411, sub_cmd: 0, body }
+}
+
+/// Asks for one pack's stickers; the answer is for `parse_stickers`.
+pub fn stickers_request(pack: i32) -> OutgoingBody {
+    // 12 is the APK's reason for only reading a pack. A position other than -1 may add the pack to the account.
+    let body = [pack, 12, -1].into_iter().flat_map(i32::to_le_bytes).collect();
+    OutgoingBody { cmd: 172, sub_cmd: 4, body }
+}
+
+/// Asks for one pack's details; the answer is for `parse_sticker_pack_name`.
+pub fn sticker_pack_request(pack: i32) -> OutgoingBody {
+    OutgoingBody { cmd: 175, sub_cmd: 0, body: pack.to_le_bytes().to_vec() }
+}
+
+fn answer_code(answer: &Frame) -> i64 {
+    match answer.code {
+        0 => i64_field(&answer.body, &["error_code"]).unwrap_or(0),
+        code => code as i64,
+    }
+}
+
+fn sticker_data<'a>(name: &str, answer: &'a Frame) -> Result<&'a Value, String> {
+    match answer_code(answer) {
+        0 => Ok(answer.body.get("data").unwrap_or(&answer.body)),
+        code => Err(bad_answer(name, format!("Zalo error {code}"))),
+    }
+}
+
+/// The IDs of the user's packs, in their order.
+pub fn parse_sticker_packs(answer: &Frame) -> Result<Vec<i32>, String> {
+    // Zalo has no list for this account yet. The APK then uploads its own; zrust changes nothing there.
+    if answer_code(answer) == 252 {
+        return Ok(vec![0]);
+    }
+    let name = "sticker packs";
+    let ids = sticker_data(name, answer)?["stickerCates"]
+        .as_array()
+        .ok_or_else(|| bad_answer(name, "no list"))?;
+    let mut packs = Vec::new();
+    for id in ids.iter().filter_map(value_to_i64).filter_map(|id| i32::try_from(id).ok()) {
+        if id >= 0 && !packs.contains(&id) {
+            packs.push(id);
+        }
+    }
+    Ok(packs)
+}
+
+pub fn parse_stickers(answer: &Frame, pack: i32) -> Result<Vec<Sticker>, String> {
+    let name = "stickers";
+    let list = sticker_data(name, answer)?["list"]
+        .as_array()
+        .ok_or_else(|| bad_answer(name, "no list"))?;
+    Ok(list
+        .iter()
+        .filter_map(|item| {
+            Some(Sticker {
+                id: i64_field(item, &["id"])?.try_into().ok().filter(|id| *id > 0)?,
+                pack: i64_field(item, &["cateId"]).map_or(Some(pack), |id| id.try_into().ok())?,
+                kind: i64_field(item, &["type"])?.try_into().ok()?,
+            })
+        })
+        .collect())
+}
+
+pub fn parse_sticker_pack_name(answer: &Frame) -> Result<String, String> {
+    let name = "sticker pack";
+    sticker_data(name, answer)?["cate"]["name"]
+        .as_str()
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| bad_answer(name, "no name"))
+}
+
 /// Reads the one-to-one messages in a pushed frame. A lone message can leave its sender,
 /// recipient and ID to the frame header.
 pub fn parse_pushed_messages(frame: &Frame, self_uid: i64, crypt_key: &[u8]) -> Vec<ChatMessage> {
@@ -2261,6 +2368,76 @@ mod tests {
 
         let group = outgoing_text("hi", true, key).unwrap();
         assert_eq!((group.cmd, group.sub_cmd, group.body), (201, 1, b"hi".to_vec()));
+    }
+
+    #[test]
+    fn sticker_bodies_match_the_apk() {
+        let sticker = Sticker { id: 0x0102_0304, pack: 10_425, kind: 7 };
+        let fields = [4, 3, 2, 1, 0xB9, 0x28, 0, 0, 7, 0, 0, 0, 0];
+        let single = outgoing_sticker(&sticker, false);
+        assert_eq!((single.cmd, single.sub_cmd), (113, 36));
+        assert_eq!(single.body, [&[36, 0, 0][..], &fields].concat());
+        let group = outgoing_sticker(&sticker, true);
+        assert_eq!((group.cmd, group.sub_cmd, group.body), (201, 36, fields.to_vec()));
+
+        let packs = sticker_packs_request();
+        assert_eq!((packs.cmd, packs.sub_cmd, packs.body), (1411, 0, vec![1, 0xDF, 0xA3, 0x91, 0x0F]));
+        let stickers = stickers_request(10_425);
+        assert_eq!((stickers.cmd, stickers.sub_cmd), (172, 4));
+        assert_eq!(stickers.body, [0xB9, 0x28, 0, 0, 12, 0, 0, 0, 255, 255, 255, 255]);
+        let pack = sticker_pack_request(10_425);
+        assert_eq!((pack.cmd, pack.sub_cmd, pack.body), (175, 0, vec![0xB9, 0x28, 0, 0]));
+    }
+
+    #[test]
+    fn sticker_answers_are_read() {
+        let answer = |code, body| Frame {
+            cmd: 1411,
+            seq: 2,
+            code,
+            is_answer: true,
+            is_receipt: false,
+            from: 0,
+            to: 0,
+            id: 0,
+            body,
+        };
+        let packs = json!({"stickerCates": [50, 0, "7", 50, -3]});
+        assert_eq!(parse_sticker_packs(&answer(0, packs.clone())), Ok(vec![50, 0, 7]));
+        assert_eq!(parse_sticker_packs(&answer(0, json!({"data": packs}))), Ok(vec![50, 0, 7]));
+        for no_list_yet in [answer(252, Value::Null), answer(0, json!({"error_code": 252}))] {
+            assert_eq!(parse_sticker_packs(&no_list_yet), Ok(vec![0]));
+        }
+        assert!(parse_sticker_packs(&answer(5, packs)).is_err());
+        assert!(parse_sticker_packs(&answer(0, Value::Null)).is_err());
+
+        let list = json!({"data": {"list": [
+            {"id": "900", "cateId": 50, "type": "7"},
+            {"id": 901, "type": 3},
+            {"id": "x", "type": 3},
+            {"id": 902},
+            {"id": 903, "type": 300},
+        ]}});
+        let stickers = parse_stickers(&answer(0, list), 50).unwrap();
+        assert_eq!(
+            stickers,
+            [Sticker { id: 900, pack: 50, kind: 7 }, Sticker { id: 901, pack: 50, kind: 3 }]
+        );
+        assert!(parse_stickers(&answer(0, json!({})), 50).is_err());
+        assert_eq!(
+            stickers[0].picture_url(),
+            "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=900&size=130"
+        );
+        let built_in = built_in_stickers();
+        assert_eq!(built_in.len(), 30);
+        assert_eq!(
+            built_in[29].picture_url(),
+            "https://stc-chat.zdn.vn/images/stickers/default/thumb/30.png"
+        );
+
+        let name = json!({"data": {"cate": {"name": " Cat "}}});
+        assert_eq!(parse_sticker_pack_name(&answer(0, name)), Ok("Cat".to_string()));
+        assert!(parse_sticker_pack_name(&answer(0, json!({"cate": {}}))).is_err());
     }
 
     #[test]

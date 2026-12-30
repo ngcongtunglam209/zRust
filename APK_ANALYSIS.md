@@ -238,6 +238,45 @@ sequence number and no body. A My Cloud message was in `femc` right after; for
 one-to-one messages command 102 (delivery update) followed. Command 201 to
 a group was answered the same way.
 
+### Stickers (read from the APK, 2026-12-31)
+
+Nothing here has been tried against Zalo yet. zrust has the request builders and
+the parsers in `src/mobile.rs`, but nothing calls them.
+
+Sending uses the chat socket, like text. The fields are the sticker ID (i32), the
+pack ID (i32), the type (one byte) and the length of a JSON text (i32), all
+little-endian. The JSON holds usage tracking, and size data for one other kind of
+sticker; zrust sends length 0.
+
+- One-to-one, from `oxv.B3` and `szg.g` in the APK, and the same in ZolaKit:
+  command 113, sub-command 36, with the same prefix as text (sub-command u16,
+  property count). The APK encrypts the fields only in end-to-end encrypted chats,
+  never with `CrypKey`.
+- Group, from ZolaKit only: command 201, sub-command 36, without the prefix.
+- My Cloud, from ZolaKit only: the same as one-to-one.
+- What counts as sent, from ZolaKit only: the same answer as for text.
+
+The user's packs also come over the chat socket. The requests and field names are
+from the APK only:
+
+- Command 1411 (`iep.H`): `1`, then the client version (i32). `stickerCates` holds
+  the pack IDs in the user's order; 0 is the built-in pack. The APK treats error
+  252 separately and, when the version in it is 0, uploads its own list with
+  command 1412. That probably means Zalo has no list yet. zrust then shows only the
+  built-in pack. Never send 1412: it changes the account's packs.
+- Command 172, sub-command 4 (`oxv.C0`): pack ID, a reason and a position, all i32.
+  `list` holds `id`, `type`, `cateId` and `thumbUrl`. When the APK adds a pack it
+  sends the number of packs plus one as the position, so another position than -1
+  may add the pack to the account. zrust sends reason 12 and position -1, as
+  `m22` in the APK does when it only needs the stickers, and only for packs the
+  user already has.
+- Command 175 (`oxv.B0`): pack ID (i32). `cate` holds the pack's `name`.
+- The built-in pack is never requested: `iep.M` has stickers 1 to 30, type 2.
+
+Pictures use the same addresses as received stickers. The APK adds the session key
+to its sticker addresses; zrust does not. Recent stickers seem to stay on the phone:
+no request for them was found.
+
 ### Backup of the official app (read from the APK, 2026-12-31)
 
 A restore of a real backup worked on the phone (`encrypted_version` 1, `encrypt_type` 4, no hidden
