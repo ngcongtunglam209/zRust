@@ -90,6 +90,7 @@ The UI calls `send_message`, which hands the text to `run_live` through `OUTBOX`
 
 - Only an answer of message type 4 with code 0 and the same `seq` means sent. Anything else is shown as refused or unconfirmed, and the draft stays; never resend automatically.
 - A confirmed one-to-one message is saved with `id` 0, because `femc` does not return it; `add_pushed` fills in the ID by `cli_id` when Zalo sends it back. Group and My Cloud messages come back with the reload instead.
+- The open conversation's draft is the `draft` property; the others are in `DRAFTS`, in memory only. A failed message goes back to the draft of its own conversation.
 - `LineEdit.text` leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
 
@@ -99,6 +100,7 @@ The UI calls `send_message`, which hands the text to `run_live` through `OUTBOX`
 
 - The sender controls the address, so `picture_url` accepts only Zalo hosts. Keep that check: any other server would learn this phone's IP address and when a message is read.
 - The picture box has a fixed size, so loading does not move the scroll position.
+- `MobileClient` follows redirects only to Zalo hosts, for the same reason.
 - Files saved before pictures existed have no addresses; `History::refetch_for_pictures` makes paging fetch group and My Cloud messages again.
 
 ### Older messages (`src/history.rs` + `load_older` in `src/android.rs`)
@@ -107,6 +109,7 @@ Near the top of a group or My Cloud thread, the thread view calls `load-older`, 
 
 - `History.starts` holds, per conversation, the message ID from which nothing is missing up to the newest. Held messages below it stay hidden until paging reaches them, because time away leaves a hole. Page back from `History::cursor`, not from the oldest held message.
 - In `mfetch`, `fGmi`/`fCmi` are the newer end and the optional `tGmi`/`tCmi` the older end. ZolaKit has this reversed; see APK_ANALYSIS.md.
+- `History::read` renames a `messages.json` that does not parse to `messages.bad`. If the text could not be read or decrypted, return an error instead, so the good file is not set aside.
 - `finish_load_messages` runs on every push, so do not page from it. It saves only when every request succeeded: without the group list, group messages can be filed under their sender.
 - Prepending moves the view, so set `older-arrived` when adding older messages; the ScrollView then corrects `content-y`.
 

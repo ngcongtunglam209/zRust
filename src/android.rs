@@ -777,6 +777,7 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
     ui.set_sending(true);
     ui.set_draft(SharedString::default());
     ui.set_send_note(SharedString::default());
+    let title = ui.get_open_thread().title;
     let weak = ui.as_weak();
     RUNTIME
         .get()
@@ -814,12 +815,22 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
                     }
                     Err(error) => {
                         log::warn!("Message not sent: {error}");
+                        // Put it back in front of anything typed meanwhile.
+                        let put_back = |draft: SharedString| -> SharedString {
+                            format!("{text} {draft}").trim_end().into()
+                        };
+                        let named = format!("Message to {title}: {error}");
                         if still_open {
-                            // Put it back in front of anything typed meanwhile.
-                            ui.set_draft(format!("{text} {}", ui.get_draft()).trim_end().into());
-                            ui.set_send_note(error.as_str().into());
+                            ui.set_draft(put_back(ui.get_draft()));
+                            ui.set_send_note(error.into());
+                        } else if ui.get_signed_in() {
+                            DRAFTS.with_borrow_mut(|drafts| {
+                                let draft = drafts.remove(&thread_id).unwrap_or_default();
+                                drafts.insert(thread_id, put_back(draft));
+                            });
+                            ui.set_send_note(named.as_str().into());
                         }
-                        ui.set_status(error.into());
+                        ui.set_status(named.into());
                         ui.set_error(true);
                     }
                 }
