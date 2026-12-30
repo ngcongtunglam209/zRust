@@ -331,6 +331,7 @@ export component AppWindow inherits Window {
     in-out property <bool> older-done: false; // Zalo has nothing older for the open thread
     in-out property <bool> older-arrived: false; // set when older messages were added above
     in-out property <string> draft;
+    in-out property <int> draft-returns; // raised when a message that failed was put back in the draft
     property <bool> restore-open: false;
     property <bool> restore-needs-code: true;
     property <string> restore-code;
@@ -1361,6 +1362,10 @@ export component AppWindow inherits Window {
                             placeholder-text: "Message";
                             font-size: 1.05rem;
                             text <=> root.draft;
+                            property <int> returns: root.draft-returns;
+                            changed returns => {
+                                self.set-selection-offsets(1000000, 1000000); // to the end; it stops at the last letter
+                            }
                             // It scrolls to the cursor before the box has grown, and does not scroll back.
                             changed visible-height => {
                                 self.content-y = max(self.content-y, self.visible-height - self.content-height);

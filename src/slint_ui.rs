@@ -6,6 +6,7 @@ use crate::{
     times,
 };
 use slint::{
+    platform::WindowEvent,
     ComponentHandle, FilterModel, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
     VecModel,
 };
@@ -461,7 +462,13 @@ fn show_sent(ui: &AppWindow, thread_id: i64, text: &str, error: Option<String>) 
         |draft: SharedString| -> SharedString { format!("{text} {draft}").trim_end().into() };
     let named = SharedString::from(format!("Message to {}: {error}", item.title));
     if ui.get_open_thread().thread_id == thread_id {
+        // Slint would put the word being composed at the old cursor, in the middle of the new text.
+        // Without the focus that word is part of the draft.
+        let focus = |on| ui.window().dispatch_event(WindowEvent::WindowActiveChanged(on));
+        focus(false);
         ui.set_draft(put_back(ui.get_draft()));
+        focus(true);
+        ui.set_draft_returns(ui.get_draft_returns() + 1);
         ui.set_send_note(error.into());
     } else {
         DRAFTS.with_borrow_mut(|drafts| {

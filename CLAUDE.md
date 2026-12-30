@@ -97,7 +97,7 @@ The UI calls `Core::send_text`, which calls `deliver`: it hands the message and 
 
 - Only an answer of message type 4 with code 0 and the same `seq` means sent. Anything else is shown as refused or unconfirmed, and the draft stays; never resend automatically.
 - A confirmed one-to-one message is saved with `id` 0, because `femc` does not return it; `add_pushed` fills in the ID by `cli_id` when Zalo sends it back. Group and My Cloud messages come back with the reload instead.
-- The open conversation's draft is the `draft` property; the others are in `DRAFTS` in `src/slint_ui.rs`, in memory only. A failed message goes back to the draft of its own conversation.
+- The open conversation's draft is the `draft` property; the others are in `DRAFTS` in `src/slint_ui.rs`, in memory only. A failed message goes back to the draft of its own conversation. If that one is open, take the focus from the box before changing `draft` (`show_sent`): Slint puts the word being composed at the old cursor, in the middle of the new text.
 - The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `Flags::sending_in` adds it again to every `Inbox` and `Older` event. If the message fails, the bubble goes and the text returns to the draft.
 - `TextEdit.text` (and `LineEdit.text`) leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
