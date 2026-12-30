@@ -94,6 +94,16 @@ struct SavedSession {
     data: Value,
 }
 
+impl SavedSession {
+    /// The name for "Signed in as", or the phone number the user typed if Zalo sent no name.
+    fn account_name(&self) -> &str {
+        match self.display_name.trim() {
+            "" => &self.phone_num,
+            name => name,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Mode {
     #[default]
@@ -170,7 +180,7 @@ enum UiEvent {
         rgba: Vec<u8>,
     },
     SignedIn {
-        uid: String,
+        account: String,
         note: String,
     },
     Messages {
@@ -290,13 +300,8 @@ fn restore_session(ui: &AppWindow, data_dir: &Path) {
             describe_object(servers)
         );
     }
-    let account = if session.uid.is_empty() {
-        session.phone_num
-    } else {
-        session.uid
-    };
     ui.set_signed_in(true);
-    ui.set_account_id(account.into());
+    ui.set_account_id(session.account_name().into());
     ui.set_status("Restored the mobile session saved on this phone.".into());
 }
 
@@ -1244,7 +1249,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
         if resolved >= 10 {
             break;
         }
-        if !preview.is_group && preview.title.starts_with("UID ") {
+        if !preview.is_group && preview.title == mobile::UNKNOWN_CONTACT {
             resolved += 1;
             match client.chat_profile_name(&chat, preview.thread_id).await {
                 Ok(name) if !name.trim().is_empty() => preview.title = name.trim().to_string(),
@@ -1705,13 +1710,8 @@ fn save_signed_in(data: &Value, phone_num: &str, env: &Env, zcid: &str) -> UiEve
     let uid = mobile::extract_text(data, &["user_id", "userId", "uid"]).unwrap_or_default();
     let display_name =
         mobile::extract_text(data, &["display_name", "displayName", "zaloName"]).unwrap_or_default();
-    let account = if uid.is_empty() {
-        phone_num.to_string()
-    } else {
-        uid.clone()
-    };
     let saved = SavedSession {
-        uid: account.clone(),
+        uid: if uid.is_empty() { phone_num.to_string() } else { uid },
         display_name,
         phone_num: phone_num.to_string(),
         session_key,
@@ -1726,7 +1726,7 @@ fn save_signed_in(data: &Value, phone_num: &str, env: &Env, zcid: &str) -> UiEve
         Err(error) => format!("Signed in, but the session could not be encoded: {error}"),
     };
     log::info!("Mobile sign-in succeeded");
-    UiEvent::SignedIn { uid: account, note }
+    UiEvent::SignedIn { account: saved.account_name().to_string(), note }
 }
 
 fn apply_event(ui: &AppWindow, event: UiEvent) {
@@ -1768,12 +1768,12 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_error(false);
             ui.set_status("Zalo needs a captcha before this sign-in can continue.".into());
         }
-        UiEvent::SignedIn { uid, note } => {
+        UiEvent::SignedIn { account, note } => {
             clear_challenges(ui);
             ui.set_messages(ModelRc::new(VecModel::from(Vec::<MessageItem>::new())));
             ui.set_signed_in(true);
             ui.set_load_failed(false);
-            ui.set_account_id(uid.into());
+            ui.set_account_id(account.into());
             ui.set_status(note.into());
             ui.set_error(false);
             ui.set_phone(SharedString::default());

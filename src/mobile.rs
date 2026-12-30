@@ -38,6 +38,9 @@ pub const CLIENT_TYPE: i64 = 1;
 pub const ZALO_APP_VERSION: i64 = 261202911;
 const DISTRIBUTOR: &str = "GOO";
 pub const ANDROID_MODEL: &str = "SM-G998U";
+/// Title of a one-to-one conversation, or name of a group member, that Zalo sent no name for.
+pub const UNKNOWN_CONTACT: &str = "Unknown contact";
+const UNNAMED_GROUP: &str = "Unnamed group";
 const ANDROID_NAME: &str = "Samsung SM-G998U";
 const ANDROID_OS: &str = "15";
 const LANGUAGE: &str = "vi";
@@ -1568,7 +1571,7 @@ fn parse_group_infos(data: &Value) -> Vec<GroupInfo> {
         .filter_map(|item| {
             let id = i64_field(item, &["groupId", "group_id", "grid", "id"])?;
             let name = text_field(item, &["name", "groupName", "displayName"])
-                .unwrap_or_else(|| format!("Group {id}"));
+                .unwrap_or_else(|| UNNAMED_GROUP.to_string());
             (id > 0).then_some(GroupInfo { id, name })
         })
         .collect()
@@ -1600,7 +1603,7 @@ fn parse_group_members(data: &Value, self_uid: i64) -> Option<GroupMembers> {
             let name = ["dName", "displayName", "zaloName"]
                 .iter()
                 .find_map(|key| text_field(item, &[key]))
-                .unwrap_or_else(|| format!("UID {id}"));
+                .unwrap_or_else(|| UNKNOWN_CONTACT.to_string());
             let role = if id == owner {
                 "Owner"
             } else if admins.contains(&id) {
@@ -2052,14 +2055,14 @@ pub fn build_chat_previews(
             group_names
                 .get(&thread_id)
                 .cloned()
-                .unwrap_or_else(|| format!("Group {thread_id}"))
+                .unwrap_or_else(|| UNNAMED_GROUP.to_string())
         } else {
             messages
                 .iter()
                 .rev()
                 .find(|message| !message.is_self && !message.sender_name.trim().is_empty())
                 .map(|message| message.sender_name.trim().to_string())
-                .unwrap_or_else(|| format!("UID {thread_id}"))
+                .unwrap_or_else(|| UNKNOWN_CONTACT.to_string())
         };
         previews.push(ChatPreview {
             title,
@@ -2350,6 +2353,10 @@ mod tests {
         assert!(messages.iter().any(|message| message.thread_id == 900 && message.is_group));
         assert!(messages.iter().any(|message| message.thread_id == 200 && message.is_self));
 
+        let unnamed = messages.iter().filter(|message| message.is_group || message.is_self);
+        let unnamed = build_chat_previews(unnamed.cloned().collect(), &[], 50);
+        assert_eq!([&unnamed[0].title, &unnamed[1].title], [UNKNOWN_CONTACT, UNNAMED_GROUP]);
+
         let previews = build_chat_previews(
             messages,
             &[GroupInfo {
@@ -2542,7 +2549,7 @@ mod tests {
         let open = parse_group_members(&group(json!({"lockViewMember": 0})), 1).unwrap();
         assert_eq!(rows(&open), [(3, "Owner"), (2, "Admin"), (1, ""), (4, "")]);
         assert_eq!((open.received, open.total, open.hidden), (4, 5, false));
-        assert_eq!(open.members[3].name, "UID 4");
+        assert_eq!(open.members[3].name, "Unknown contact");
 
         for lock in [json!({"lockViewMember": 1}), json!("{\"lockViewMember\":1}")] {
             let member = parse_group_members(&group(lock.clone()), 1).unwrap();
