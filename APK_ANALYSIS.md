@@ -175,19 +175,27 @@ socket. Command 121 with the newest known message ID (8 bytes) and a page size
 `lastMsgId` and `msg[]{text,ts}`. The first answer ignores the given ID: it repeats
 every message that was never confirmed as delivered, and zrust confirms none.
 
-### Log out (read from the APK, 2026-12-31, not tried live)
+### Log out (read from the APK, 2026-12-31)
 
 - `oxv.a0`, called by the settings screens, sends `POST
   register.zaloapp.com/api/login/doLogout` (`TAPI_REGISTER_LOGOUT_URL`) with
   `phone_num`, `token`, `login_type` (0 phone, 1 e-mail) and `login_type_id`.
   For a phone account the ID is the phone number too.
-- `kos.p` adds `session_key`, `sign`, `clientType` and `clientVersion`. The
-  parameters are then encrypted and signed like the sign-in requests.
-- `token` and `sign` come from the sign-in response (`gk00`). It is not yet known
-  whether zrust's saved session holds them. Without `token`, zrust logs out on the
-  phone only and says that Zalo did not confirm it.
+- `kos.p` adds `api_key`, `session_key`, `sign`, `ts` (seconds), `clientType` and
+  `clientVersion`, all as text. `RequestBase.r` encrypts them into `data` and sends
+  a form of only `api_key`, `data` and `sig`.
+- It sends no device fields. `u0s.b`, which adds `device_identifier` and the others
+  to sign-in requests, is not used here.
+- Headers: `zcid`, `v: v2`, `session_key`, `nretry`, and from `h4d.b` `platform: 1`,
+  `clientVersion`, `networktype`, `operator` and `viewerkey`. zrust leaves out
+  `viewerkey` and sends fixed values for the network and operator.
+- `token` and `sign` come from the sign-in response (`gk00`).
 - Clearing local data (`kdf`, "LogOutUseCase") is separate and sends no other
   log-out request that was found.
+- First live try, 2026-12-31: Zalo answered `Invalid client`. That request had no
+  `session_key` header, client headers or `ts`, and carried sign-in fields such as
+  `client_type`, `call_id` and `encryptParams`. The request now follows the list
+  above and has not been tried live.
 
 ### Older messages (read from the APK, 2026-12-30)
 

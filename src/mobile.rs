@@ -417,21 +417,24 @@ impl MobileClient {
         phone: &str,
         token: &str,
         sign: &str,
-    ) -> Result<(), String> {
-        let device = MobileDevice {
-            advertising_id: String::new(),
-            device_identifier: String::new(),
-            zcid: chat.zcid.clone(),
-            user_agent: chat.user_agent.clone(),
-        };
-        let params = log_out_params(&chat.session_key, phone, token, sign);
-        let response = self
-            .send(&device, "/api/login/doLogout", params, Method::Post)
-            .await?;
-        if response.code != 0 {
-            return Err(response.error_text());
-        }
-        Ok(())
+    ) -> Result<MobileResponse, String> {
+        let ts = unix_ms() / 1000;
+        let form = log_out_form(&chat.session_key, phone, token, sign, ts, &chat.zcid)?;
+        let request = self
+            .client
+            .post(format!("{HOST_REGISTER}/api/login/doLogout"))
+            .form(&form)
+            .header("User-Agent", &chat.user_agent)
+            .header("zcid", zcid_without_prefix(&chat.zcid))
+            .header("v", "v2")
+            .header("session_key", &chat.session_key)
+            .header("nretry", "0")
+            .header("platform", "1")
+            .header("clientVersion", ZALO_APP_VERSION)
+            // Fixed, not read from the phone: Wi-Fi, no SIM.
+            .header("networktype", "0")
+            .header("operator", "-1");
+        read_response(request).await
     }
 
     pub async fn h5_question(
@@ -918,28 +921,33 @@ impl MobileClient {
             Method::Get => self.client.get(url).query(&secured),
             Method::Post => self.client.post(url).form(&secured),
         };
-        let response = request
+        let request = request
             .header("User-Agent", &device.user_agent)
             .header("Accept", "*/*")
             .header("Accept-Language", "vi-VN,vi;q=0.9")
             .header("zcid", zcid_without_prefix(&device.zcid))
             .header("v", "v2")
-            .header("retry", "0")
-            .send()
-            .await
-            .map_err(|e| format!("Network error while contacting Zalo: {e}"))?;
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|e| format!("Could not read Zalo response: {e}"))?;
-        if !status.is_success() {
-            return Err(format!("Zalo returned HTTP {status}."));
-        }
-        let parsed: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("Zalo returned invalid JSON: {e}"))?;
-        Ok(MobileResponse::from_json(parsed))
+            .header("retry", "0");
+        read_response(request).await
     }
+}
+
+async fn read_response(request: reqwest::RequestBuilder) -> Result<MobileResponse, String> {
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("Network error while contacting Zalo: {e}"))?;
+    let status = response.status();
+    let text = response
+        .text()
+        .await
+        .map_err(|e| format!("Could not read Zalo response: {e}"))?;
+    if !status.is_success() {
+        return Err(format!("Zalo returned HTTP {status}."));
+    }
+    let parsed: Value =
+        serde_json::from_str(&text).map_err(|e| format!("Zalo returned invalid JSON: {e}"))?;
+    Ok(MobileResponse::from_json(parsed))
 }
 
 impl MobileResponse {
@@ -948,6 +956,7 @@ impl MobileResponse {
             .get("error_code")
             .or_else(|| value.get("errorCode"))
             .or_else(|| value.get("e"))
+            .or_else(|| value.get("error"))
             .and_then(value_to_i64)
             .unwrap_or(-1);
         let message = value
@@ -1241,18 +1250,32 @@ fn base_params(device: &MobileDevice) -> Map<String, Value> {
     params
 }
 
-fn log_out_params(session_key: &str, phone: &str, token: &str, sign: &str) -> Map<String, Value> {
+/// The app builds this request differently from sign-in: no device fields, and only text values.
+fn log_out_form(
+    session_key: &str,
+    phone: &str,
+    token: &str,
+    sign: &str,
+    ts: u64,
+    zcid: &str,
+) -> Result<Map<String, Value>, String> {
     let mut params = Map::new();
     params.insert("phone_num".into(), json!(phone));
     params.insert("token".into(), json!(token));
     params.insert("login_type".into(), json!("0")); // signed in by phone number, not e-mail
     params.insert("login_type_id".into(), json!(phone));
+    params.insert("api_key".into(), json!(ZALO_API_KEY));
     params.insert("session_key".into(), json!(session_key));
     params.insert("sign".into(), json!(sign));
-    params.insert("clientType".into(), json!(CLIENT_TYPE));
-    params.insert("clientVersion".into(), json!(ZALO_APP_VERSION));
-    params.insert("encryptParams".into(), json!(true));
-    params
+    params.insert("ts".into(), json!(ts.to_string()));
+    params.insert("clientType".into(), json!(CLIENT_TYPE.to_string()));
+    params.insert("clientVersion".into(), json!(ZALO_APP_VERSION.to_string()));
+    let mut form = Map::new();
+    form.insert("api_key".into(), json!(ZALO_API_KEY));
+    form.insert("data".into(), json!(encrypt_params(&params, zcid)?));
+    let signature = generate_sig(&form);
+    form.insert("sig".into(), json!(signature));
+    Ok(form)
 }
 
 fn apply_api_security(
@@ -2172,26 +2195,30 @@ mod tests {
     #[test]
     fn log_out_request_is_encrypted_and_names_the_session() {
         let zcid = "1_48F06647EA10C2611DF3344EAA0DACDF075467D531DEC28F5039F47DE0242D5CD0CCD5BAB38FA9F44D4F6D92ABB857359BE74C6F4DBE23F21427255004881D01";
-        let secured =
-            apply_api_security(log_out_params("session", "+84912345678", "token", "sign"), zcid)
-                .unwrap();
-        let mut names: Vec<_> = secured.keys().map(String::as_str).collect();
+        let form = log_out_form("session", "+84912345678", "token", "sign", 1_767_000_000, zcid)
+            .unwrap();
+        let mut names: Vec<_> = form.keys().map(String::as_str).collect();
         names.sort_unstable();
-        assert_eq!(names, ["api_key", "data", "encryptParams", "sig"]);
+        assert_eq!(names, ["api_key", "data", "sig"]);
 
-        let data = hex::decode(secured["data"].as_str().unwrap()).unwrap();
+        let data = hex::decode(form["data"].as_str().unwrap()).unwrap();
         let plain = aes256_cbc_decrypt(&data, &derive_params_aes256_key(zcid)).unwrap();
         let sent: Value = serde_json::from_slice(&plain).unwrap();
-        for (name, value) in [
-            ("phone_num", "+84912345678"),
-            ("token", "token"),
-            ("login_type", "0"),
-            ("login_type_id", "+84912345678"),
-            ("session_key", "session"),
-            ("sign", "sign"),
-        ] {
-            assert_eq!(sent[name], value, "{name}");
-        }
+        assert_eq!(
+            sent,
+            json!({
+                "phone_num": "+84912345678",
+                "token": "token",
+                "login_type": "0",
+                "login_type_id": "+84912345678",
+                "api_key": ZALO_API_KEY,
+                "session_key": "session",
+                "sign": "sign",
+                "ts": "1767000000",
+                "clientType": "1",
+                "clientVersion": "261202911",
+            })
+        );
     }
 
     #[test]

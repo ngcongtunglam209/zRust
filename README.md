@@ -52,7 +52,8 @@ as your account, IP address and messages.
   next launch (not revalidated against Zalo until a future feature uses it).
 - "Log out" asks Zalo to end the session and removes it from the phone, even if Zalo
   does not confirm. You choose whether to keep or delete the saved messages; kept
-  ones stay until another account signs in. Not yet tried against a real session.
+  ones stay until another account signs in. Zalo refused the
+  first live try; the corrected request has not been tried yet.
 
 The current build does not support QR fallback, SMS OTP, password reset,
 registration, enterprise login, older one-to-one history, sending anything

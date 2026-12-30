@@ -501,7 +501,15 @@ async fn end_session(env: Env) -> Result<(), String> {
     let token = mobile::extract_text(&saved.data, &["token"])
         .ok_or("The saved session has no log-out token.")?;
     let sign = mobile::extract_text(&saved.data, &["sign"]).unwrap_or_default();
-    MobileClient::new()?.log_out(&chat, &saved.phone_num, &token, &sign).await
+    let response = MobileClient::new()?
+        .log_out(&chat, &saved.phone_num, &token, &sign)
+        .await?;
+    if response.code != 0 {
+        let data = response.data.as_ref().map_or("none".to_string(), describe_object);
+        log::warn!("Log-out response: code {}, data: {data}", response.code);
+        return Err(response.error_text());
+    }
+    Ok(())
 }
 
 fn finish_log_out(
