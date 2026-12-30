@@ -504,7 +504,7 @@ export component AppWindow inherits Window {
                         WrapButton {
                             text: root.busy ? "Checking..." : root.required-count > 0 ? "Submit answer (" + root.selected-count + " of " + root.required-count + " selected)" : "Submit answer (" + root.selected-count + " selected)";
                             primary: true;
-                            enabled: !root.busy && (root.required-count > 0 ? root.selected-count == root.required-count : root.selected-count > 0);
+                            enabled: !root.busy && root.selected-count >= max(1, root.required-count);
                             clicked => { root.submit-question(); }
                         }
                         Button {
