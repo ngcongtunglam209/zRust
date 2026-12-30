@@ -33,6 +33,7 @@ Reading:
 - Unread conversations have a bold title and a dot. zrust keeps track of this only on the phone: opening a chat here does not mark it as read in Zalo's own apps, and reading it there does not clear the dot here, but answering there does.
 - Messages with times and day separators. Photos and stickers are shown, and a tap opens a photo full screen; files, voice and video are only labelled. Hold a message to copy its text; tap a link to see its full address and copy it.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
+- Older one-to-one messages, restored from a message backup made in Zalo's own app. Backups protected by your Zalo account need no code; a 6-digit PIN or 64-character code is asked for. Their photos are only labelled, and hidden chats are skipped.
 - Group members, with the owner and admins marked.
 - Live updates while the app is on screen. When they stop working, the inbox shows a Refresh button and an open chat says so.
 
@@ -51,7 +52,7 @@ Display:
 - Notifications, or anything else while the app is in the background.
 - Sending photos, files, stickers or voice.
 - Opening links, files, voice and video.
-- Older one-to-one messages from before you started using zrust. Zalo's servers do not hand these out; restoring them from the official app's backup is in progress.
+- Older one-to-one messages without a backup, because Zalo's servers do not hand these out. A backup protected by a Google account cannot be restored.
 - Sign-in by QR code or SMS code, registration and password reset.
 - Vietnamese interface text and TalkBack support.
 

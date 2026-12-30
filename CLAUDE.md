@@ -71,7 +71,7 @@ A restored session is only read from disk, not revalidated with Zalo.
 
 ### Inbox flow (`src/android.rs` + `src/mobile.rs`)
 
-After sign-in or session restore, `load_messages` reads the saved session and calls `mobile::MobileClient` to load the group list, recent one-to-one messages (`femc`), and preload previews. Group names and message sender names become conversation titles; a profile lookup fills unresolved one-to-one titles. Message text with `mcrypt=1` is decrypted with the session's `CrypKey`. The UI gets `UiEvent::Messages` and renders `MessageItem` previews. Each `MessageItem` also carries its thread's messages, so opening a conversation is UI-only state in `ui/app.slint` (`thread-open`, `open-thread`).
+After sign-in or session restore, `load_messages` reads the saved session and calls `mobile::MobileClient` to load the group list, recent one-to-one messages (`femc`), and preload previews. Group names and message sender names become conversation titles; a profile lookup fills unresolved one-to-one titles, and `History.names` keeps the result. Message text with `mcrypt=1` is decrypted with the session's `CrypKey`. The UI gets `UiEvent::Messages` and renders `MessageItem` previews. Each `MessageItem` also carries its thread's messages, so opening a conversation is UI-only state in `ui/app.slint` (`thread-open`, `open-thread`).
 
 The Members button on a group calls `load_members`, which requests `/group/info` with `filterType=3` (members + admins) and merges `admins` with `currentMems`. Its noised reply uses the key `md5(uid + group ID + public key)`; `/group/list` leaves out the group ID. When `setting.lockViewMember` is 1, `parse_group_members` drops ordinary members unless the user is the owner or an admin; keep that filter.
 
