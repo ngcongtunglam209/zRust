@@ -240,7 +240,9 @@ a group was answered the same way.
 
 ### Backup of the official app (read from the APK, 2026-12-31)
 
-The info request was tested live. The key request, the download and a real file were not.
+A restore of a real backup worked on the phone (`encrypted_version` 1, `encrypt_type` 4, no hidden
+chats): info, key request, download, decryption and reading. Still unproven: a 6-digit PIN, a
+64-character code, the wrong-code answers, a backup with hidden chats, and a Google-protected one.
 
 - `GET bkmsg-talk.zaloapp.com/api/msgbackup/info` answers `{cross, other, server_time}`.
   The APK restores `cross` (`c21`). Its `db_info` is a JSON string. `/api/msgbackup/remove`

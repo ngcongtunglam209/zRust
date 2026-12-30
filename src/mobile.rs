@@ -763,7 +763,7 @@ impl MobileClient {
             .map_err(|_| bad_answer("backup key", format!("HTTP {status}")))?;
         let answer = MobileResponse::from_json(answer);
         let data = decode_chat_data(answer.data.clone().unwrap_or(Value::Null), &chat.zcid);
-        backup_key_answer(answer.code, &answer.error_text(), data)
+        backup_key_answer(&answer, data)
     }
 
     /// Downloads the backup file at the `url` from `chat_backup_info`.
@@ -1455,19 +1455,18 @@ fn profile_name(data: &Value) -> String {
 }
 
 fn backup_key_answer(
-    code: i64,
-    message: &str,
+    answer: &MobileResponse,
     data: Result<Value, String>,
 ) -> Result<Value, String> {
     let left = || {
         let left = data.as_ref().ok().and_then(|data| value_to_i64(data.get("attempt_left")?));
         left.filter(|left| *left >= 0).map_or(String::new(), |left| format!(" Tries left: {left}."))
     };
-    match code {
-        0 => Ok(data?["backup_key"].take()),
+    match answer.code {
+        0 => Ok(data.map_err(|error| bad_answer("backup key", error))?["backup_key"].take()),
         -210 => Err(format!("The data access code is wrong.{}", left())),
         -212 => Err("Too many wrong codes. Zalo has blocked more tries for now.".to_string()),
-        _ => Err(format!("Zalo did not return the backup key ({code}): {message}")),
+        _ => Err(refused("backup key", answer)),
     }
 }
 
@@ -2647,11 +2646,15 @@ mod tests {
     #[test]
     fn wrong_backup_code_shows_the_tries_left() {
         assert_eq!(profile_name(&json!({"uid": 7, "dpn": "Friend"})), "Friend");
-        let answer = |code, data| backup_key_answer(code, "", Ok(data));
+        let answer = |code, data| {
+            let answer = MobileResponse { code, message: String::new(), data: None };
+            backup_key_answer(&answer, Ok(data))
+        };
         assert_eq!(answer(0, json!({"backup_key": {"version": 1}})).unwrap()["version"], 1);
         assert!(answer(-210, json!({"attempt_left": 4})).unwrap_err().contains("left: 4"));
         assert!(answer(-210, Value::Null).unwrap_err().ends_with("wrong."));
         assert!(answer(-212, Value::Null).is_err());
+        assert!(!answer(-999, Value::Null).unwrap_err().contains("999"));
     }
 
     #[test]
