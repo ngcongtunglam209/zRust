@@ -453,6 +453,15 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             mobile::title_matches(&item.title, &search)
         }))
     });
+    {
+        let weak = ui.as_weak();
+        let env = env.clone();
+        ui.on_thread_opened(move || {
+            if let Some(ui) = weak.upgrade() {
+                mark_opened(&ui, env.clone());
+            }
+        });
+    }
     match MobileClient::new() {
         Ok(client) => {
             let weak = ui.as_weak();
@@ -931,6 +940,27 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
         });
 }
 
+/// Remembers on this phone that the open conversation was read. Zalo is not told.
+fn mark_opened(ui: &AppWindow, env: Env) {
+    let open = ui.get_open_thread();
+    let (true, Ok(id)) = (open.unread, open.thread_id.parse::<i64>()) else {
+        return;
+    };
+    let rows = ui.get_messages();
+    if let Some((row, mut item)) =
+        rows.iter().enumerate().find(|(_, item)| item.thread_id == open.thread_id)
+    {
+        item.unread = false;
+        rows.set_row_data(row, item);
+    }
+    RUNTIME.get().expect("runtime is initialized").spawn_blocking(move || {
+        let mut history = lock(&HISTORY);
+        if history.mark_opened(id) {
+            save_history(&env, &history);
+        }
+    });
+}
+
 fn load_members(weak: slint::Weak<AppWindow>, env: Env, group_id: &str) {
     let (Some(ui), Ok(group_id)) = (weak.upgrade(), group_id.parse::<i64>()) else {
         return;
@@ -1253,6 +1283,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
             let mut next = history.clone();
             next.note_latest(&latest);
             next.messages = items.iter().flat_map(|item| item.messages.clone()).collect();
+            next.start_unread();
             if next != *history {
                 *history = next;
                 save_history(&env, &history);
@@ -1939,11 +1970,13 @@ fn thread_messages(thread_id: &str, messages: &[ChatMessage]) -> ModelRc<ThreadM
 
 fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
     let now = chrono::Local::now();
+    let history = lock(&HISTORY);
     let items: Vec<MessageItem> = items
         .into_iter()
         .map(|item| {
             MessageItem {
                 loads_older: history::loads_older(item.thread_id, item.is_group),
+                unread: item.messages.last().is_some_and(|last| history.is_unread(last)),
                 thread_id: item.thread_id.to_string().into(),
                 group_id: if item.is_group {
                     item.thread_id.to_string().into()
@@ -1958,11 +1991,15 @@ fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
             }
         })
         .collect();
+    drop(history);
     let open = ui.get_open_thread().thread_id;
     if let Some(item) = items.iter().find(|item| item.thread_id == open) {
         ui.set_open_thread(item.clone());
     }
     ui.set_messages(ModelRc::new(VecModel::from(items)));
+    if ui.get_thread_open() {
+        ui.invoke_thread_opened();
+    }
     ui.set_status(note.into());
     ui.set_error(false);
 }
