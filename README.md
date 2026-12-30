@@ -96,7 +96,7 @@ Install it on a phone with USB debugging turned on:
 
 ### Kotlin interface (in progress)
 
-`android/` holds a new interface for zrust, written in Kotlin with Jetpack Compose on top of the same Rust core. So far it has only the conversation list, so it cannot sign in or open a conversation yet. The build above still makes the app with the Slint interface.
+`android/` holds a new interface for zrust, written in Kotlin with Jetpack Compose on top of the same Rust core. So far it has the conversation list, the sign-in, group members, restoring a backup and logging out, but it cannot open a conversation yet. The build above still makes the app with the Slint interface.
 
 It needs the same tools and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
 
