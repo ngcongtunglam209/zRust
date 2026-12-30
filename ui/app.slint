@@ -35,6 +35,7 @@ export struct MessageItem {
     preview: string,
     time: string, // of the last message
     loads-older: bool,
+    unread: bool,
     messages: [ThreadMessage],
 }
 
@@ -286,7 +287,12 @@ export component AppWindow inherits Window {
     in-out property <bool> logging-out: false;
     in-out property <string> account-id;
     in-out property <[MessageItem]> messages: [];
-    property <bool> thread-open: false;
+    out property <bool> thread-open: false;
+    changed thread-open => {
+        if root.thread-open {
+            root.thread-opened();
+        }
+    }
     in-out property <MessageItem> open-thread; // replaced when live updates arrive
     in-out property <bool> older-loading: false;
     in-out property <bool> older-failed: false;
@@ -309,6 +315,7 @@ export component AppWindow inherits Window {
     callback refresh-messages();
     in property <bool> live-down; // new messages do not arrive by themselves
     in property <bool> load-failed;
+    callback thread-opened(); // also when messages arrive in the open thread
     callback load-members(string);
     callback load-older(string, bool); // thread ID, is a group
     callback send-message(string, bool, string); // thread ID, is a group, text
@@ -695,7 +702,7 @@ export component AppWindow inherits Window {
                     border-color: Palette.accent-background;
                     background: row-touch.pressed ? Palette.control-background : transparent;
                     accessible-role: button;
-                    accessible-label: item.title + ", " + item.preview + ", " + item.time;
+                    accessible-label: item.title + (item.unread ? ", unread, " : ", ") + item.preview + ", " + item.time;
                     accessible-action-default => { row-touch.clicked(); }
 
                     row-touch := TouchArea {
@@ -753,9 +760,19 @@ export component AppWindow inherits Window {
                                     horizontal-stretch: 1;
                                     overflow: elide;
                                     font-size: 1.05rem;
-                                    font-weight: 600;
+                                    font-weight: item.unread ? 700 : 400;
                                     color: Theme.text;
                                     accessible-role: none;
+                                }
+                                if item.unread : VerticalLayout {
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 8px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: Palette.accent-background;
+                                    }
                                 }
                                 Text {
                                     text: item.time;

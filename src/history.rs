@@ -19,6 +19,12 @@ pub struct History {
     /// Whether the messages were saved by a version that keeps picture addresses.
     #[serde(default)]
     pub pictures: bool,
+    /// By conversation: time of the newest message the user has opened. Stays on this phone.
+    #[serde(default)]
+    pub opened: HashMap<i64, i64>,
+    /// Messages up to this time never count as unread; 0 until the first complete load.
+    #[serde(default)]
+    pub unread_since: i64,
 }
 
 /// Zalo's app pages back only in groups and My Cloud.
@@ -112,6 +118,28 @@ impl History {
             .map(|message| message.id)
             .max()
             .unwrap_or(0)
+    }
+
+    /// Without this, every conversation would be unread the first time.
+    pub fn start_unread(&mut self) {
+        if self.unread_since == 0 {
+            self.unread_since = self.messages.iter().map(|message| message.ts_ms).max().unwrap_or(0);
+        }
+    }
+
+    /// Whether a conversation ending in `last` is unread. Answering from another device counts as reading.
+    pub fn is_unread(&self, last: &ChatMessage) -> bool {
+        let opened = self.opened.get(&last.thread_id).copied().unwrap_or(0);
+        !last.is_self && self.unread_since > 0 && last.ts_ms > opened.max(self.unread_since)
+    }
+
+    /// Returns whether anything changed.
+    pub fn mark_opened(&mut self, thread_id: i64) -> bool {
+        let held = self.messages.iter().filter(|message| message.thread_id == thread_id);
+        let Some(newest) = held.map(|message| message.ts_ms).max() else {
+            return false;
+        };
+        self.opened.insert(thread_id, newest) != Some(newest)
     }
 
     pub fn shows(&self, message: &ChatMessage) -> bool {
@@ -317,6 +345,38 @@ mod tests {
         history.add_pushed(sent);
         history.add_pushed(messages(9, 4..=4)); // Zalo sends it back with its ID
         assert_eq!(shown(&history, 9), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn only_messages_newer_than_the_last_opened_one_are_unread() {
+        let mut history = History { uid: 1, ..History::default() };
+        let unread = |history: &History, thread_id| {
+            history.is_unread(history.thread(thread_id).last().unwrap())
+        };
+        load_latest(&mut history, messages(9, 1..=2));
+        assert!(!unread(&history, 9));
+        history.start_unread();
+        assert!(!unread(&history, 9));
+
+        load_latest(&mut history, messages(9, 3..=4));
+        load_latest(&mut history, messages(GROUP, 5..=5));
+        history.start_unread(); // every load calls it, only the first one counts
+        assert!(unread(&history, 9) && unread(&history, GROUP));
+        assert!(history.mark_opened(9));
+        assert!(!history.mark_opened(9));
+
+        let saved = serde_json::to_vec(&history).unwrap();
+        let mut history: History = serde_json::from_slice(&saved).unwrap();
+        assert!(!unread(&history, 9) && unread(&history, GROUP));
+
+        load_latest(&mut history, messages(9, 6..=6));
+        assert!(unread(&history, 9));
+        let mut answer = messages(9, 7..=7);
+        answer[0].is_self = true;
+        load_latest(&mut history, answer);
+        assert!(!unread(&history, 9));
+
+        assert!(!History::default().mark_opened(9)); // after "Log out and delete saved messages"
     }
 
     #[test]

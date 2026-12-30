@@ -30,6 +30,7 @@ Signing in:
 Reading:
 
 - Recent conversations: one-to-one chats, groups and My Cloud, with the time of the last message. You can search them by name.
+- Unread conversations have a bold title and a dot. zrust keeps track of this only on the phone: opening a chat here does not mark it as read in Zalo's own apps, and reading it there does not clear the dot here, but answering there does.
 - Messages with times and day separators. Photos and stickers are shown; files, voice and video are only labelled.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 - Group members, with the owner and admins marked.
