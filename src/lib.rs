@@ -7,10 +7,10 @@ mod store;
 mod times;
 
 #[cfg(target_os = "android")]
-mod android;
+mod app_core;
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
-    android::run(app);
+    app_core::slint_ui::run(app);
 }

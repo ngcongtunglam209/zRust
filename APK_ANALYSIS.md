@@ -148,7 +148,7 @@ active threads. Group names came from the group list; one 1-1 title remained a
 `UID` because no name was available. Message text with `mcrypt=1` is an
 AES-128-CBC envelope decrypted with `CrypKey`; plain messages are used directly.
 
-The Rust port is in `src/mobile.rs`; `src/android.rs` drives the UI state
+The Rust port is in `src/mobile.rs`; `src/app_core.rs` drives the UI state
 machine. Host tests cover the APK password-padding vector, ZAID signature,
 request signature, ZCID key derivation, phone normalization, and challenge
 parsing, plus chat request-data decryption, message parsing, and conversation
@@ -241,7 +241,7 @@ a group was answered the same way.
 ### Stickers (read from the APK, 2026-12-31)
 
 Nothing here has been tried against Zalo yet. `sticker_packs`, `sticker_pack` and
-`send_sticker` in `src/android.rs` use it, but no screen calls them. They expect
+`send_sticker` in `src/app_core.rs` use it, but no screen calls them. They expect
 the answer to a request to be message type 3 or 4 with the same sequence number.
 
 Sending uses the chat socket, like text. The fields are the sticker ID (i32), the
@@ -281,7 +281,7 @@ no request for them was found.
 ### Sending photos and files (read from the APK, 2026-12-31)
 
 Nothing here has been tried against Zalo yet. `src/media.rs` and `send_media` in
-`src/android.rs` hold the code, but nothing calls it.
+`src/app_core.rs` hold the code, but nothing calls it.
 
 The APK uploads over a second chat-type socket or over HTTP; zrust uses only HTTP. A
 photo takes three steps: ask for upload addresses, upload, send the message.

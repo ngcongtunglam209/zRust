@@ -105,7 +105,7 @@ cargo test
 
 They cover the password cipher, request signing and encryption, challenge and message parsing, saved messages and paging, message times, and a chat-socket sign-in against a local fake server.
 
-They do not cover `src/android.rs`, which connects the UI to the protocol code and is only compiled for Android. That part is checked by building the APK and by hand on a phone.
+They do not cover `src/app_core.rs` and `src/slint_ui.rs`, which connect the UI to the protocol code and are only compiled for Android. That part is checked by building the APK and by hand on a phone.
 
 ## How it works
 
@@ -116,7 +116,8 @@ zrust is one native library with no Java or Kotlin code of its own.
 | `src/mobile.rs` | Zalo's mobile protocol: device registration, request signing and encryption, sign-in and its checks, the chat requests |
 | `src/socket.rs` | The chat socket used for live updates and sending |
 | `src/history.rs` | Messages kept on the phone |
-| `src/android.rs` | The Android state machine between the UI and the protocol code |
+| `src/app_core.rs` | The Android state machine on top of the protocol code |
+| `src/slint_ui.rs` | The Slint side: the window, its callbacks and its lists |
 | `ui/app.slint` | The interface |
 
 The protocol was read from Zalo's Android app, version 26.12.02 (version code `261202911`). zrust presents itself to Zalo as that app. The findings, request details and what was seen on a real account are in [APK_ANALYSIS.md](APK_ANALYSIS.md).

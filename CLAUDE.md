@@ -36,8 +36,8 @@ cargo test                          # app crate
 cargo test password_encryption      # APK password-padding vector
 ```
 
-- Host `cargo test` compiles `src/mobile.rs`, `src/store.rs`, and `ui/app.slint` (through `build.rs`), but not `src/android.rs`, which is `cfg(target_os = "android")`. Only the APK build type-checks the Android state machine, and behaviour needs a physical device.
-- The host build's ~33 dead-code warnings are expected: the only caller of most of `src/mobile.rs` is `src/android.rs`. Do not delete "unused" items there on the strength of those warnings.
+- Host `cargo test` compiles `src/mobile.rs`, `src/store.rs`, and `ui/app.slint` (through `build.rs`), but not `src/app_core.rs` and `src/slint_ui.rs`, which are `cfg(target_os = "android")`. Only the APK build type-checks the Android state machine, and behaviour needs a physical device.
+- The host build's ~33 dead-code warnings are expected: the only caller of most of `src/mobile.rs` is `src/app_core.rs`. Do not delete "unused" items there on the strength of those warnings.
 - `analysis/`, `tools/`, `signing/`, `dist/` and `target/` are git-ignored, so a root search skips them. To search the decompiled APK, pass `analysis/` as the path.
 
 ## Architecture
@@ -49,11 +49,12 @@ cargo test password_encryption      # APK password-padding vector
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
 - `src/media.rs`: host-testable photo and file sending: what leaves the phone, the upload over HTTP, and the message body.
 - `src/times.rs`: host-testable times and day labels, in the phone's own time zone (`chrono::Local`).
-- `src/android.rs`: Android-only state machine connecting the UI to `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence.
+- `src/app_core.rs`: Android-only state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. It is being split from Slint, so put no new Slint types in it.
+- `src/slint_ui.rs`: the Slint side: the window, its callbacks, and turning messages, choices and pictures into models.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
 - `APK_ANALYSIS.md`: protocol findings behind `src/mobile.rs` (request fields, Zalo error codes, live-login observations). Read it before changing a request or challenge.
 
-### Login flow (`src/android.rs`)
+### Login flow (`src/app_core.rs`)
 
 UI callback -> `start_attempt(Step)` -> Tokio `RUNTIME` -> `finish_attempt` -> `handle_response` -> `UiEvent` -> `slint::invoke_from_event_loop` -> `apply_event`. Async code never touches the UI directly; it returns a `UiEvent`.
 
@@ -70,7 +71,7 @@ The app is a **mobile** client, not desktop/web: `type=2`, `client_type=1`, dist
 
 A restored session is only read from disk, not revalidated with Zalo.
 
-### Inbox flow (`src/android.rs` + `src/mobile.rs`)
+### Inbox flow (`src/app_core.rs` + `src/mobile.rs`)
 
 After sign-in or session restore, `load_messages` reads the saved session and calls `mobile::MobileClient` to load the group list, recent one-to-one messages (`femc`), and preload previews. Group names and message sender names become conversation titles; a profile lookup fills unresolved one-to-one titles, and `History.names` keeps the result. Message text with `mcrypt=1` is decrypted with the session's `CrypKey`. The UI gets `UiEvent::Messages` and renders `MessageItem` previews. Each `MessageItem` also carries its thread's messages, so opening a conversation is UI-only state in `ui/app.slint` (`thread-open`, `open-thread`).
 
@@ -78,7 +79,7 @@ The Members button on a group calls `load_members`, which requests `/group/info`
 
 Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop web cookie/session path. The login response does not include `zcid`, so `zcid` is now persisted with `SavedSession` on sign-in; an older saved session gets a generated `zcid` for chat. Do not log session tokens, `CrypKey`, message text, or friend names.
 
-### Live updates (`src/socket.rs` + `keep_live` in `src/android.rs`)
+### Live updates (`src/socket.rs` + `keep_live` in `src/app_core.rs`)
 
 `keep_live` holds one chat socket open while `LIVE` says the app is visible (Android `Start`/`Stop`) and signed in, and reconnects with backoff. A pushed message command only triggers `finish_load_messages`; `show_messages` then replaces the inbox and the open thread. Zalo returns only the latest messages, so `HISTORY` keeps everything loaded so far.
 
@@ -87,7 +88,7 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 - Refresh shows only while `live-down` (from a failed connection until the next one works) or `load-failed` is set. Closing the socket with the screen is not a failure.
 - The socket sends no delivered or seen receipts.
 
-### Sending (`send_message` + `run_live` in `src/android.rs`)
+### Sending (`send_message` + `run_live` in `src/app_core.rs`)
 
 The UI calls `send_message`, which calls `deliver`: it hands the message and a function that builds its body to `run_live` through `OUTBOX` and waits 20 seconds. Anything else to send goes through `deliver` too. One-to-one text and My Cloud use command 113 with a `CrypKey`-encrypted body, groups use command 201 with plain UTF-8 (`mobile::outgoing_text`).
 
@@ -98,7 +99,7 @@ The UI calls `send_message`, which calls `deliver`: it hands the message and a f
 - `TextEdit.text` (and `LineEdit.text`) leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
 
-### Sending stickers (`sticker_packs`, `sticker_pack`, `send_sticker` in `src/android.rs`)
+### Sending stickers (`sticker_packs`, `sticker_pack`, `send_sticker` in `src/app_core.rs`)
 
 Pack requests go over the chat socket through `ask`; a sticker goes through `deliver` like text. No screen calls them yet and nothing has been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
 
@@ -107,7 +108,7 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 - The extra JSON of a sticker is Zalo's usage tracking. Keep its length 0.
 - No sticker pictures, pack names or icons in the repository or the APK; they load from Zalo hosts at run time.
 
-### Sending photos and files (`src/media.rs` + `send_media` in `src/android.rs`)
+### Sending photos and files (`src/media.rs` + `send_media` in `src/app_core.rs`)
 
 `send_media` takes a path, `SendAs::Photo` or `SendAs::File`, and a chat, reports the uploaded bytes, and returns `Ok` only when Zalo confirmed the message. No screen calls it yet, and it has not been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
 
@@ -116,7 +117,7 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 - A failed upload sends no message. The only automatic retry is the next address in Zalo's own list. An unconfirmed message is reported and neither the upload nor the message is repeated.
 - Log no file name, address or chat.
 
-### Photos and stickers (`mobile::picture_url` + `picture` in `src/android.rs`)
+### Photos and stickers (`mobile::picture_url` + `picture` in `src/slint_ui.rs`)
 
 `ChatMessage.picture` holds the picture's address. The thread view creates a picture only near the visible area and asks for it through the `picture` callback, which returns it from `PICTURES` or starts loading it and raises `picture-version` when it is there.
 
@@ -127,7 +128,7 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 - `MobileClient` follows redirects only to Zalo hosts, for the same reason.
 - Files saved before pictures existed have no addresses; `History::refetch_for_pictures` makes paging fetch group and My Cloud messages again.
 
-### Older messages (`src/history.rs` + `load_older` in `src/android.rs`)
+### Older messages (`src/history.rs` + `load_older` in `src/app_core.rs`)
 
 Near the top of a group or My Cloud thread, the thread view calls `load-older`, which fetches one page (`mfetch` for groups, `femc` for My Cloud) and adds it to `HISTORY`. `HISTORY` is saved as `messages.json` and deleted by "Log out and delete saved messages".
 
@@ -137,7 +138,7 @@ Near the top of a group or My Cloud thread, the thread view calls `load-older`, 
 - `finish_load_messages` runs on every push, so do not page from it. It saves only when every request succeeded: without the group list, group messages can be filed under their sender.
 - Prepending moves the view, so set `older-arrived` when adding older messages; the ScrollView then corrects `content-y`.
 
-### Restoring a backup (`src/backup.rs` + `finish_restore` in `src/android.rs`)
+### Restoring a backup (`src/backup.rs` + `finish_restore` in `src/app_core.rs`)
 
 Zalo's server gives no older one-to-one messages, so they come from the official app's last backup. The user types the data access code (`backup::access_code`; none is needed when the Zalo account itself protects the backup), `finish_restore` fetches and unlocks the backup key, and `History::add_restored` adds what is missing.
 
