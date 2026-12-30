@@ -582,10 +582,7 @@ export component AppWindow inherits Window {
 
                 for item in root.messages : Rectangle {
                     height: max(66px, self.preferred-height);
-                    border-width: 1px;
-                    border-color: Theme.line;
-                    border-radius: 10px;
-                    background: row-touch.pressed ? Palette.control-background : Theme.surface;
+                    background: row-touch.pressed ? Palette.control-background : transparent;
                     accessible-role: button;
                     accessible-label: item.title + ", " + item.preview + ", " + item.time;
                     accessible-action-default => { row-touch.clicked(); }
@@ -636,6 +633,11 @@ export component AppWindow inherits Window {
                             color: Theme.secondary;
                             accessible-role: none;
                         }
+                    }
+                    Rectangle {
+                        y: parent.height - self.height;
+                        height: 1px;
+                        background: Theme.line;
                     }
                 }
             }
