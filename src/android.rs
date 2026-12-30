@@ -447,17 +447,17 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             ui.set_send_note(SharedString::default());
         });
     }
+    // A FilterModel, not a copy, so older messages added to a row reach the filtered list.
+    ui.on_filtered(|messages, search| {
+        ModelRc::new(FilterModel::new(messages, move |item: &MessageItem| {
+            mobile::title_matches(&item.title, &search)
+        }))
+    });
     match MobileClient::new() {
         Ok(client) => {
             let weak = ui.as_weak();
             let client = Arc::new(client);
             ui.on_picture(move |url, _version| picture(&weak, &client, url));
-            // A FilterModel, not a copy, so older messages added to a row reach the filtered list.
-            ui.on_filtered(|messages, search| {
-                ModelRc::new(FilterModel::new(messages, move |item: &MessageItem| {
-                    mobile::title_matches(&item.title, &search)
-                }))
-            });
         }
         Err(error) => log::warn!("Could not start the picture client: {error}"),
     }
