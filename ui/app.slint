@@ -31,6 +31,7 @@ export struct MessageItem {
     thread-id: string,
     group-id: string, // empty for one-to-one conversations
     title: string,
+    initial: string,
     preview: string,
     time: string, // of the last message
     loads-older: bool,
@@ -43,6 +44,46 @@ export struct ChoiceItem {
     avatar: image,
     avatar-url: string,
     selected: bool,
+}
+
+component Avatar inherits VerticalLayout {
+    in property <string> initial;
+    in property <string> symbol; // drawn instead of the initial, on a 24 x 24 grid
+    in property <image> picture;
+
+    alignment: center;
+
+    Rectangle {
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        clip: true;
+        background: Theme.line;
+
+        if root.symbol == "" : Text {
+            text: root.initial;
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: Theme.label;
+            accessible-role: none;
+        }
+        if root.symbol != "" : Path {
+            width: 24px;
+            height: 24px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.symbol;
+            stroke: Theme.label;
+            stroke-width: 2px;
+        }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.picture;
+            image-fit: cover;
+            accessible-role: none;
+        }
+    }
 }
 
 component ChoiceRow inherits Rectangle {
@@ -71,31 +112,9 @@ component ChoiceRow inherits Rectangle {
         padding-right: 12px;
         spacing: 12px;
 
-        VerticalLayout {
-            alignment: center;
-
-            Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 20px;
-                clip: true;
-                background: Theme.line;
-
-                Text {
-                    text: root.item.initial;
-                    font-size: 1.2rem;
-                    font-weight: 600;
-                    color: Theme.label;
-                    accessible-role: none;
-                }
-                Image {
-                    width: 100%;
-                    height: 100%;
-                    source: root.item.avatar;
-                    image-fit: cover;
-                    accessible-role: none;
-                }
-            }
+        Avatar {
+            initial: root.item.initial;
+            picture: root.item.avatar;
         }
         Text {
             text: root.item.label;
@@ -598,40 +617,52 @@ export component AppWindow inherits Window {
                             root.thread-open = true;
                         }
                     }
-                    VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
                         padding-top: 8px;
                         padding-bottom: 8px;
-                        spacing: 2px;
-                        alignment: center;
+                        spacing: 12px;
 
-                        HorizontalLayout {
-                            spacing: 8px;
-
-                            Text {
-                                text: item.title;
-                                horizontal-stretch: 1;
-                                overflow: elide;
-                                font-size: 1.05rem;
-                                font-weight: 600;
-                                color: Theme.text;
-                                accessible-role: none;
-                            }
-                            Text {
-                                text: item.time;
-                                font-size: 0.85rem;
-                                color: Theme.secondary;
-                                vertical-alignment: center;
-                                accessible-role: none;
-                            }
+                        Avatar {
+                            initial: item.initial;
+                            // Of the chats that are not groups, only My Cloud loads older messages.
+                            symbol: item.group-id != "" ? "M 9 11 A 3 3 0 1 0 9 5 A 3 3 0 1 0 9 11 M 3 19 A 6 5 0 0 1 15 19 M 15.5 5.5 A 3 3 0 0 1 15.5 10.5 M 17.5 14 A 6 5 0 0 1 21 19"
+                                : item.loads-older ? "M 7 18 A 4 4 0 0 1 7 10 A 5 5 0 0 1 16.5 9 A 4.5 4.5 0 0 1 17 18 Z"
+                                : item.initial == "" ? "M 12 11 A 3.5 3.5 0 1 0 12 4 A 3.5 3.5 0 1 0 12 11 M 5 20 A 7 6 0 0 1 19 20" : "";
                         }
-                        Text {
-                            text: item.preview;
-                            overflow: elide;
-                            font-size: 0.95rem;
-                            color: Theme.secondary;
-                            accessible-role: none;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            alignment: center;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                Text {
+                                    text: item.title;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                    font-size: 1.05rem;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    accessible-role: none;
+                                }
+                                Text {
+                                    text: item.time;
+                                    font-size: 0.85rem;
+                                    color: Theme.secondary;
+                                    vertical-alignment: center;
+                                    accessible-role: none;
+                                }
+                            }
+                            Text {
+                                text: item.preview;
+                                overflow: elide;
+                                font-size: 0.95rem;
+                                color: Theme.secondary;
+                                accessible-role: none;
+                            }
                         }
                     }
                     Rectangle {

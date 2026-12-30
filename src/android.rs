@@ -1943,6 +1943,7 @@ fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
                 } else {
                     SharedString::default()
                 },
+                initial: initial(&item.title),
                 title: item.title.into(),
                 time: times::inbox(item.last_ts_ms, &now).into(),
                 preview: item.preview.into(),
@@ -1968,19 +1969,19 @@ fn clear_challenges(ui: &AppWindow) {
     ui.set_captcha_answer(SharedString::default());
 }
 
+fn initial(name: &str) -> SharedString {
+    if name == mobile::UNKNOWN_CONTACT {
+        return SharedString::default();
+    }
+    name.trim().chars().take(1).flat_map(char::to_uppercase).collect::<String>().into()
+}
+
 fn set_choices(ui: &AppWindow, choices: &[Choice]) {
     let items: Vec<ChoiceItem> = choices
         .iter()
         .map(|choice| ChoiceItem {
             label: choice.label.as_str().into(),
-            initial: choice
-                .label
-                .trim()
-                .chars()
-                .take(1)
-                .flat_map(char::to_uppercase)
-                .collect::<String>()
-                .into(),
+            initial: initial(&choice.label),
             avatar: Image::default(),
             avatar_url: choice.avatar_url.as_str().into(),
             selected: false,
