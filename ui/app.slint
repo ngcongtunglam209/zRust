@@ -130,6 +130,35 @@ component ChoiceRow inherits Rectangle {
     }
 }
 
+// The safe choice comes first, where the button that opened this was, so a double tap changes nothing.
+component ConfirmPanel inherits VerticalLayout {
+    in property <string> text;
+    in property <string> keep-text;
+    in property <string> confirm-text;
+    callback keep();
+    callback confirm();
+
+    spacing: 8px;
+
+    Text {
+        text: root.text;
+        font-size: 14px;
+        color: #0f172a;
+        wrap: word-wrap;
+    }
+    Button {
+        text: root.keep-text;
+        primary: true;
+        height: 48px;
+        clicked => { root.keep(); }
+    }
+    Button {
+        text: root.confirm-text;
+        height: 48px;
+        clicked => { root.confirm(); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "zrust";
     preferred-width: 360px;
@@ -396,7 +425,9 @@ export component AppWindow inherits Window {
             }
         }
 
-        if root.signed-in && !root.thread-open : VerticalLayout {
+        if root.signed-in && !root.thread-open : inbox := VerticalLayout {
+            property <bool> confirm-forget: false;
+
             vertical-stretch: 1;
             padding-top: 16px;
             padding-bottom: 16px + root.safe-area-insets.bottom;
@@ -482,16 +513,26 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            Button {
+            if !inbox.confirm-forget : Button {
                 text: "Forget local session";
                 height: 42px;
-                clicked => { root.forget-session(); }
+                clicked => { inbox.confirm-forget = true; }
             }
-            Text {
+            if !inbox.confirm-forget : Text {
                 text: "This removes the saved session and saved messages from this phone; it does not log out the Zalo server session.";
                 font-size: 12px;
                 color: #64748b;
                 wrap: word-wrap;
+            }
+            if inbox.confirm-forget : ConfirmPanel {
+                text: "Delete the saved session and all saved messages from this phone? Zalo cannot give back one-to-one messages. This does not log out the Zalo server session.";
+                keep-text: "Keep them";
+                confirm-text: "Delete from this phone";
+                keep => { inbox.confirm-forget = false; }
+                confirm => {
+                    inbox.confirm-forget = false;
+                    root.forget-session();
+                }
             }
         }
 
