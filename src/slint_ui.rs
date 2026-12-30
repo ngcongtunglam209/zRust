@@ -1,11 +1,19 @@
 //! The Slint window on top of `app_core`: callbacks in, events out.
 
-use super::*;
+use crate::{
+    app_core::{Conversation, Core, Message, UiEvent, set_visible},
+    mobile::{self, Choice},
+    times,
+};
 use slint::{
     ComponentHandle, FilterModel, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
     VecModel,
 };
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+};
 
 slint::include_modules!();
 

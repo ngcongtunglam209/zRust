@@ -36,8 +36,9 @@ cargo test                          # app crate
 cargo test password_encryption      # APK password-padding vector
 ```
 
-- Host `cargo test` compiles `src/mobile.rs`, `src/store.rs`, and `ui/app.slint` (through `build.rs`), but not `src/app_core.rs` and `src/slint_ui.rs`, which are `cfg(target_os = "android")`. Only the APK build type-checks the Android state machine, and behaviour needs a physical device.
-- The host build's ~33 dead-code warnings are expected: the only caller of most of `src/mobile.rs` is `src/app_core.rs`. Do not delete "unused" items there on the strength of those warnings.
+- Host `cargo test` compiles everything except `src/slint_ui.rs`, which is `cfg(target_os = "android")`. Only the APK build type-checks that file. The chat socket loop, the answers of the real Zalo and the interface need a physical device.
+- Tests of `src/app_core.rs` must not reach Zalo: a session without a user ID stops every request before the network.
+- The host build's ~11 dead-code warnings are expected: no screen uses those items yet, or only `src/slint_ui.rs` does. Do not delete "unused" items there on the strength of those warnings.
 - `analysis/`, `tools/`, `signing/`, `dist/` and `target/` are git-ignored, so a root search skips them. To search the decompiled APK, pass `analysis/` as the path.
 
 ## Architecture
@@ -49,8 +50,8 @@ cargo test password_encryption      # APK password-padding vector
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
 - `src/media.rs`: host-testable photo, video and file sending: what leaves the phone, the upload over HTTP, and the message body.
 - `src/times.rs`: host-testable times and day labels, in the phone's own time zone (`chrono::Local`).
-- `src/app_core.rs`: Android-only state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. It is being split from Slint, so put no new Slint types in it.
-- `src/slint_ui.rs`: the Slint side: the window, its callbacks, and turning messages, choices and pictures into models.
+- `src/app_core.rs`: host-testable state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. Any interface can drive it, so keep Slint and Android types out of it.
+- `src/slint_ui.rs`: Android-only Slint side: the window, its callbacks, and turning messages, choices and pictures into models.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
 - `APK_ANALYSIS.md`: protocol findings behind `src/mobile.rs` (request fields, Zalo error codes, live-login observations). Read it before changing a request or challenge.
 

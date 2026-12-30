@@ -8,7 +8,6 @@ use crate::{
     },
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
-    times,
 };
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -26,9 +25,6 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout},
 };
 
-// shortcut: a child module, so it can use what is private here; move it to lib.rs once the core has no Slint.
-#[path = "slint_ui.rs"]
-pub mod slint_ui;
 
 const INTERRUPTED: &str = "This sign-in was interrupted. Start over.";
 const SESSION_FILE: &str = "zalo-session.json";
@@ -2105,4 +2101,160 @@ fn question_metadata_key(key: &str) -> bool {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::Receiver;
+
+    /// A core with its own folder, and what it says. Nothing here may reach Zalo.
+    fn start(name: &str) -> (Arc<Core>, Receiver<UiEvent>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("zrust-core-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (sender, events) = std::sync::mpsc::channel();
+        let core = Core::start(&dir, move |_, event| {
+            let _ = sender.send(event);
+        })
+        .unwrap();
+        (core, events, dir)
+    }
+
+    fn wait<T>(events: &Receiver<UiEvent>, pick: impl Fn(UiEvent) -> Option<T>) -> T {
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(10)).expect("the event never came");
+            if let Some(found) = pick(event) {
+                return found;
+            }
+        }
+    }
+
+    fn status(event: UiEvent) -> Option<(String, bool)> {
+        match event {
+            UiEvent::Status { text, error } => Some((text, error)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_saved_session_is_restored_and_removed_by_logging_out() {
+        for delete_messages in [false, true] {
+            let (core, events, dir) = start(&format!("session-{delete_messages}"));
+            assert_eq!(core.restore_session(), None);
+            // Without a user ID every request stops before the network.
+            let session = r#"{"session_key":"k","display_name":" Test ","data":{}}"#;
+            write_private(&dir.join(SESSION_FILE), session.as_bytes()).unwrap();
+            write_private(&dir.join(HISTORY_FILE), b"{}").unwrap();
+            assert_eq!(core.restore_session().as_deref(), Some("Test"));
+            assert_eq!(wait(&events, status), ("Loading messages...".to_string(), false));
+            assert!(wait(&events, status).1);
+
+            core.log_out(delete_messages);
+            wait(&events, |event| matches!(event, UiEvent::SignedOut).then_some(()));
+            assert!(wait(&events, status).0.starts_with("Logged out on this phone, but"));
+            assert!(!dir.join(SESSION_FILE).exists());
+            assert_eq!(dir.join(HISTORY_FILE).exists(), !delete_messages);
+            assert!(!core.send_text(1, false, "hi"));
+            core.stop();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn commands_are_refused_when_signed_out_or_busy() {
+        let (core, events, dir) = start("refused");
+        while events.try_recv().is_ok() {}
+        core.load_messages();
+        core.log_out(true);
+        assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "hi"));
+        assert!(events.try_recv().is_err());
+
+        core.sign_in("0900000000", "");
+        assert_eq!(status(events.try_recv().unwrap()).unwrap().0, "Enter your phone number and password.");
+        assert!(!lock(&core.flags).busy);
+
+        *lock(&core.flags) = Flags { busy: true, signed_in: true, older_loading: true, ..Flags::default() };
+        core.sign_in("0900000000", "password");
+        core.cancel_sign_in();
+        core.toggle_choice(0);
+        core.load_messages();
+        assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "  "));
+        assert!(events.try_recv().is_err());
+        core.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_message_being_sent_survives_a_reload_and_comes_back_when_it_fails() {
+        let (core, events, dir) = start("send");
+        lock(&core.flags).signed_in = true;
+        assert!(core.send_text(7, false, " hi "));
+        let sent = wait(&events, |event| match event {
+            UiEvent::Sending { thread_id: 7, message } => Some(message),
+            _ => None,
+        });
+        assert!(sent.sending && sent.text == "hi");
+        // There is no socket, so it is not sent.
+        let error = wait(&events, |event| match event {
+            UiEvent::SendDone { thread_id: 7, text, error } if text == "hi" => error,
+            _ => None,
+        });
+        assert!(error.starts_with("Not connected to Zalo"));
+
+        let mut flags = lock(&core.flags);
+        assert!(flags.sending.is_none());
+        flags.sending = Some((7, "again".to_string()));
+        let preview = |thread_id| ChatPreview {
+            title: String::new(),
+            preview: String::new(),
+            last_ts_ms: 0,
+            thread_id,
+            is_group: false,
+            messages: Vec::new(),
+        };
+        core.emit_inbox(&flags, conversations(vec![preview(7), preview(8)]));
+        drop(flags);
+        assert!(!core.send_text(8, false, "second"));
+        let items = wait(&events, |event| match event {
+            UiEvent::Inbox(items) => Some(items),
+            _ => None,
+        });
+        assert!(items[0].messages[0].sending && items[0].messages[0].text == "again");
+        assert!(items[1].messages.is_empty());
+        core.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn choices_follow_the_question() {
+        let choice = |id: &str| Choice {
+            id: id.to_string(),
+            label: String::new(),
+            avatar_url: String::new(),
+        };
+        let mut attempt = Attempt {
+            question: Some(Question {
+                content: String::new(),
+                note: String::new(),
+                question_type: String::new(),
+                answer_type: 1,
+                choices: vec![choice("a"), choice("b")],
+            }),
+            selected: vec![false; 2],
+            mode: Mode::VerifyAccount,
+            verification_token: "accepted".to_string(),
+            ..Attempt::default()
+        };
+        assert_eq!(attempt.toggle(2), None);
+        assert!(attempt.mode == Mode::VerifyAccount);
+        assert_eq!(attempt.toggle(0), Some(vec![true, false]));
+        // The accepted answer no longer counts.
+        assert!(attempt.mode == Mode::H5 && attempt.verification_token.is_empty());
+        assert_eq!(attempt.toggle(1), Some(vec![false, true]));
+        assert_eq!(attempt.toggle(1), Some(vec![false, false]));
+        attempt.question.as_mut().unwrap().answer_type = 2;
+        attempt.toggle(0);
+        attempt.toggle(1);
+        assert_eq!(attempt.answer_value(), "a,b");
+    }
 }

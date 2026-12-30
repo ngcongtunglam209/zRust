@@ -103,9 +103,9 @@ $t="$PWD\tools"; $env:TEMP=$env:TMP=$env:TMPDIR="$PWD\.tmp"; $env:CARGO_HOME="$t
 cargo test
 ```
 
-They cover the password cipher, request signing and encryption, challenge and message parsing, saved messages and paging, message times, and a chat-socket sign-in against a local fake server.
+They cover the password cipher, request signing and encryption, challenge and message parsing, saved messages and paging, message times, a chat-socket sign-in against a local fake server, and which actions the app refuses while it is busy or signed out.
 
-They do not cover `src/app_core.rs` and `src/slint_ui.rs`, which connect the UI to the protocol code and are only compiled for Android. That part is checked by building the APK and by hand on a phone.
+They do not cover `src/slint_ui.rs`, which is only compiled for Android, or anything that needs the real Zalo. That part is checked by building the APK and by hand on a phone.
 
 ## How it works
 
@@ -116,7 +116,7 @@ zrust is one native library with no Java or Kotlin code of its own.
 | `src/mobile.rs` | Zalo's mobile protocol: device registration, request signing and encryption, sign-in and its checks, the chat requests |
 | `src/socket.rs` | The chat socket used for live updates and sending |
 | `src/history.rs` | Messages kept on the phone |
-| `src/app_core.rs` | The Android state machine on top of the protocol code |
+| `src/app_core.rs` | The state machine on top of the protocol code |
 | `src/slint_ui.rs` | The Slint side: the window, its callbacks and its lists |
 | `ui/app.slint` | The interface |
 
