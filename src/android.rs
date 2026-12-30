@@ -962,14 +962,8 @@ fn open_history(history: &mut History, env: &Env, uid: i64) -> Result<(), String
     if history.uid == uid {
         return Ok(());
     }
-    let text = read_text(&env.data_dir.join(HISTORY_FILE))
-        .map_err(|e| format!("saved messages: {e}"))?
-        .unwrap_or_default();
-    *history = serde_json::from_str(&text)
-        .ok()
-        .filter(|saved: &History| saved.uid == uid)
-        .unwrap_or_else(|| History { uid, ..History::default() });
-    history.refetch_for_pictures();
+    *history = History::read(&env.data_dir.join(HISTORY_FILE), uid)
+        .map_err(|e| format!("saved messages: {e}"))?;
     log::info!("Opened {} saved messages", history.messages.len());
     Ok(())
 }
@@ -992,7 +986,7 @@ fn clear_history(data_dir: &Path) -> std::io::Result<()> {
     let mut history = lock(&HISTORY);
     *history = History::default();
     let path = data_dir.join(HISTORY_FILE);
-    for path in [path.with_extension("tmp"), path] {
+    for path in [path.with_extension("tmp"), path.with_extension("bad"), path] {
         match std::fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
             _ => {}

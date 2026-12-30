@@ -1,10 +1,10 @@
 //! Messages kept on this phone, because Zalo only returns the latest few on each load.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::mobile::ChatMessage;
+use crate::{mobile::ChatMessage, store::read_text};
 
 /// Zalo's fixed account ID for the My Cloud conversation.
 pub const MY_CLOUD: i64 = 204_278_670;
@@ -27,9 +27,30 @@ pub fn loads_older(thread_id: i64, is_group: bool) -> bool {
 }
 
 impl History {
+    /// This account's saved messages. An error means the file could not be read, so do not replace it.
+    // shortcut: keeps one unreadable file, number them if that ever happens twice.
+    pub fn read(path: &Path, uid: i64) -> io::Result<Self> {
+        let saved = match read_text(path)? {
+            None => None,
+            Some(text) => match serde_json::from_str::<Self>(&text) {
+                Ok(saved) => Some(saved),
+                // Set aside, because Zalo no longer has the one-to-one messages in it.
+                Err(_) => {
+                    fs::rename(path, path.with_extension("bad"))?;
+                    None
+                }
+            },
+        };
+        let mut history = saved
+            .filter(|saved| saved.uid == uid)
+            .unwrap_or_else(|| Self { uid, ..Self::default() });
+        history.refetch_for_pictures();
+        Ok(history)
+    }
+
     /// Messages saved by an older version have no picture addresses. Forgetting `starts` makes
     /// paging fetch them again; the held messages stay.
-    pub fn refetch_for_pictures(&mut self) {
+    fn refetch_for_pictures(&mut self) {
         if !self.pictures {
             self.starts.clear();
             self.pictures = true;
@@ -199,6 +220,28 @@ mod tests {
                 history.messages.push(message);
             }
         }
+    }
+
+    #[test]
+    fn unreadable_file_is_set_aside_instead_of_replaced() {
+        let dir = std::env::current_dir()
+            .unwrap()
+            .join(format!("target/test-tmp/history-{}", std::process::id()));
+        let path = dir.join("messages.json");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(History::read(&path, 1).unwrap().messages.is_empty());
+
+        let saved = History { uid: 1, messages: messages(5, 1..=2), ..History::default() };
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(History::read(&path, 1).unwrap().messages.len(), 2);
+
+        fs::write(&path, "{\"uid\":1,\"mess").unwrap();
+        let history = History::read(&path, 1).unwrap();
+        assert_eq!((history.uid, history.messages.len()), (1, 0));
+        assert_eq!(fs::read_to_string(dir.join("messages.bad")).unwrap(), "{\"uid\":1,\"mess");
+        assert!(!path.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
