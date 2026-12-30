@@ -43,7 +43,7 @@ Exports cover things like `zproto_sync2_encrypt_message`, `zproto_trust_verify_d
 ## Local build environment
 
 - Rust 1.101.0, with `aarch64-linux-android` and `x86_64-linux-android` targets installed
-- Android NDK 27.2.12479018 under `C:\Users\Administrator\AppData\Local\Android\Sdk\ndk`
+- Android NDK 27.2.12479018 under `%LOCALAPPDATA%\Android\Sdk\ndk`
 - No Android `platforms` or `build-tools` installed, no Gradle, no `cargo-ndk`/`cargo-apk`, no `adb`
 - NDK exists, but a runnable Rust APK will need SDK platform/build-tools plus a packaging path (cargo-ndk + Gradle, or a generated APK pipeline)
 
