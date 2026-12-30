@@ -596,7 +596,38 @@ export component AppWindow inherits Window {
                     clicked => { root.refresh-messages(); }
                 }
             }
-            ListView {
+            // Grey rows while the first load runs, so the page is not blank.
+            if root.busy && root.messages.length == 0 : VerticalLayout {
+                vertical-stretch: 1;
+                alignment: start;
+
+                for _ in 6 : HorizontalLayout {
+                    height: 66px;
+                    padding-left: 4px;
+                    spacing: 12px;
+
+                    Avatar { }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+
+                        Rectangle {
+                            width: 140px;
+                            height: 12px;
+                            border-radius: 6px;
+                            background: Theme.line;
+                        }
+                        Rectangle {
+                            width: 200px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: Theme.line;
+                        }
+                    }
+                    Rectangle { } // takes the rest of the width
+                }
+            }
+            if !(root.busy && root.messages.length == 0) : list := ListView {
                 vertical-stretch: 1;
 
                 for item in root.messages : Rectangle {
