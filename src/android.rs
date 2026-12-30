@@ -1,7 +1,7 @@
 use crate::{
     backup,
     history::{self, History},
-    media,
+    media::{self, Kind, SendAs},
     mobile::{
         self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Question,
         Sticker,
@@ -992,27 +992,33 @@ pub async fn send_sticker(thread_id: i64, is_group: bool, sticker: Sticker) -> R
     deliver(message, Box::new(move |_| Ok(mobile::outgoing_sticker(&sticker, is_group)))).await
 }
 
-/// Uploads a photo from the phone, then sends its message to the chat. `progress` gets the bytes
-/// uploaded so far and the total; at the total only Zalo's confirmation is missing. To cancel, drop
-/// the future before that. `Ok` only when Zalo confirmed the message; an error is for the user, and
-/// nothing is sent again by itself.
-#[expect(dead_code, reason = "the app has no photo picker yet")]
-async fn send_photo(
+/// Uploads a photo or file from the phone, then sends its message to the chat. A file goes
+/// unchanged, so the caller must show `media::FILE_NOTE` and the name before calling this.
+/// `progress` gets the bytes uploaded so far and the total; at the total only Zalo's confirmation is
+/// missing. To cancel, drop the future before that. `Ok` only when Zalo confirmed the message; an
+/// error is for the user, and nothing is sent again by itself.
+#[expect(dead_code, reason = "the app has no file picker yet")]
+async fn send_media(
     env: &Env,
     path: PathBuf,
+    send_as: SendAs,
     thread_id: i64,
     is_group: bool,
-    progress: impl Fn(usize, usize),
+    progress: impl Fn(u64, u64),
 ) -> Result<(), String> {
     let chat = read_chat_session(env)?;
-    let photo = tokio::task::spawn_blocking(move || media::read_photo(&path))
+    let mut media = tokio::task::spawn_blocking(move || media::read(&path, send_as))
         .await
-        .map_err(|error| crashed("Photo", &error))??;
+        .map_err(|error| crashed("File", &error))??;
     let uploaded =
-        MobileClient::new()?.upload_photo(&chat, thread_id, is_group, &photo, progress).await?;
-    let body = media::outgoing_photo(&photo, &uploaded, is_group)?;
+        MobileClient::new()?.upload(&chat, thread_id, is_group, &mut media, progress).await?;
+    let body = media::outgoing_media(&media, &uploaded, is_group)?;
+    let (kind, picture) = match media.kind {
+        Kind::Photo { .. } => ("chat.photo", uploaded.url),
+        Kind::File { .. } => ("chat.file", String::new()),
+    };
     if !is_current_session(env, &chat) {
-        return Err("The account changed, so the photo was not sent.".to_string());
+        return Err("The account changed, so nothing was sent.".to_string());
     }
     let message = ChatMessage {
         id: 0,
@@ -1023,8 +1029,8 @@ async fn send_photo(
         ts_ms: 0,
         sender_name: String::new(),
         text: String::new(),
-        kind: "chat.photo".to_string(),
-        picture: uploaded.url,
+        kind: kind.to_string(),
+        picture,
     };
     deliver(message, Box::new(move |_| Ok(body))).await
 }

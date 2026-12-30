@@ -2250,7 +2250,7 @@ pub fn chat_message_text(message: &ChatMessage) -> String {
         "chat.sticker" | "sticker" => "[Sticker]",
         "chat.voice" | "voice" => "[Voice message] Can't be played here yet",
         "chat.video" | "video" => "[Video] Can't be played here yet",
-        "chat.file" | "file" => "[File] Can't be opened here yet",
+        "chat.file" | "share.file" | "file" => "[File] Can't be opened here yet",
         "chat.link" | "link" => "[Link]",
         "chat.location" | "location" => "[Location]",
         "" => "[Message]",

@@ -1,9 +1,14 @@
-//! Photos sent from this phone: the copy that leaves it, the upload, and the chat message.
+//! Photos and files sent from this phone: what leaves it, the upload, and the chat message.
 
-use std::io::{BufRead, Seek};
+use std::{
+    fs::File,
+    io::{BufRead, Cursor, Read, Seek},
+    path::Path,
+};
 
 use flate2::Crc;
 use image::{DynamicImage, ImageDecoder, ImageReader, Rgba, RgbaImage, metadata::Orientation};
+use md5::{Digest, Md5};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -22,36 +27,87 @@ const MAX_FILE_BYTES: u64 = 100 << 20;
 // shortcut: the whole photo is decoded in memory, so 200-megapixel ones are refused; let Android scale them when there is a picker.
 const MAX_DECODED_BYTES: u64 = 400 << 20;
 const PHOTO_SIDE: u32 = 2048;
-const PIECE_BYTES: usize = 2 << 20;
+const PIECE_BYTES: u64 = 2 << 20;
 const BOUNDARY: &str = "ZiNgMeMoBiLe";
 
-pub struct Photo {
-    pub jpeg: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
+/// What the user picked, and how to send it.
+pub enum SendAs {
+    Photo,
+    /// `name` is the file's own name, which the chat shows. Show `FILE_NOTE` before sending.
+    File { name: String },
+}
+
+/// The user must see this before a file is sent. Photos do not need it.
+pub const FILE_NOTE: &str =
+    "The file is sent unchanged, with its name. It can contain your location, your name or other details.";
+
+/// What `upload` sends and `outgoing_media` tells the chat about.
+pub struct Media {
+    name: String,
+    source: Box<dyn Source>,
+    size: u64,
+    crc: u32,
+    pub kind: Kind,
+}
+
+trait Source: Read + Seek + Send {}
+impl<T: Read + Seek + Send> Source for T {}
+
+#[derive(Debug, PartialEq)]
+pub enum Kind {
+    Photo { width: u32, height: u32 },
+    File { md5: String },
 }
 
 #[derive(Debug, PartialEq)]
-pub struct UploadedPhoto {
+pub struct Uploaded {
     pub url: String,
     pub thumb: String,
 }
 
-/// Reads a JPEG or PNG and makes the copy to send. Errors are for the user.
-pub fn read_photo(path: &std::path::Path) -> Result<Photo, String> {
-    let unreadable = |error: std::io::Error| {
-        log::warn!("Photo could not be read: {:?}", error.kind());
-        "This photo could not be read. Choose it again.".to_string()
-    };
-    let file = std::fs::File::open(path).map_err(unreadable)?;
-    if file.metadata().map_err(unreadable)?.len() > MAX_FILE_BYTES {
-        return Err("This photo is over 100 MB. Choose a smaller one.".to_string());
+/// Gets what the user picked ready to upload. Errors are for the user.
+pub fn read(path: &Path, send_as: SendAs) -> Result<Media, String> {
+    let file = File::open(path).map_err(unreadable)?;
+    match file.metadata().map_err(unreadable)?.len() {
+        0 => return Err("This file is empty. Choose another one.".to_string()),
+        1..=MAX_FILE_BYTES => {}
+        _ => return Err("This file is over 100 MB. Choose a smaller one.".to_string()),
     }
-    prepare_photo(std::io::BufReader::new(file))
+    match send_as {
+        SendAs::Photo => prepare_photo(std::io::BufReader::new(file)),
+        SendAs::File { name } => prepare_file(file, &name),
+    }
+}
+
+fn unreadable(error: std::io::Error) -> String {
+    log::warn!("The file to send could not be read: {:?}", error.kind());
+    "This file could not be read. Choose it again.".to_string()
+}
+
+/// Reads the file once for its checksums. `upload` reads it again piece by piece.
+fn prepare_file(mut file: File, name: &str) -> Result<Media, String> {
+    let (mut crc, mut md5, mut size) = (Crc::new(), Md5::new(), 0);
+    let mut block = vec![0; 64 << 10];
+    loop {
+        let len = file.read(&mut block).map_err(unreadable)?;
+        if len == 0 {
+            break;
+        }
+        crc.update(&block[..len]);
+        md5.update(&block[..len]);
+        size += len as u64;
+    }
+    Ok(Media {
+        name: name.trim().to_string(),
+        source: Box::new(file),
+        size,
+        crc: crc.sum(),
+        kind: Kind::File { md5: hex::encode(md5.finalize()) },
+    })
 }
 
 /// A new JPEG of at most 2048 px, made from the pixels alone: no place, date or camera details go along.
-fn prepare_photo(file: impl BufRead + Seek) -> Result<Photo, String> {
+fn prepare_photo(file: impl BufRead + Seek) -> Result<Media, String> {
     let unsupported = |error: image::ImageError| {
         log::warn!("Photo could not be decoded: {error}");
         "This picture cannot be sent. Choose a JPEG or PNG photo.".to_string()
@@ -78,32 +134,38 @@ fn prepare_photo(file: impl BufRead + Seek) -> Result<Photo, String> {
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
         .encode_image(&DynamicImage::ImageRgba8(paper).to_rgb8())
         .map_err(unsupported)?;
-    Ok(Photo { jpeg, width, height })
+    Ok(Media {
+        name: "photo.jpg".to_string(),
+        size: jpeg.len() as u64,
+        crc: crc32(&jpeg),
+        source: Box::new(Cursor::new(jpeg)),
+        kind: Kind::Photo { width, height },
+    })
 }
 
 impl MobileClient {
-    /// Uploads a photo; nobody sees it until its message is sent. `progress` gets the bytes Zalo has
+    /// Uploads a photo or file; nobody sees it until its message is sent. `progress` gets the bytes Zalo has
     /// and the total, after each piece. Dropping the future stops the upload.
-    pub async fn upload_photo(
+    pub async fn upload(
         &self,
         chat: &ChatSession,
         thread_id: i64,
         is_group: bool,
-        photo: &Photo,
-        progress: impl Fn(usize, usize),
-    ) -> Result<UploadedPhoto, String> {
+        media: &mut Media,
+        progress: impl Fn(u64, u64),
+    ) -> Result<Uploaded, String> {
         let file_id = (unix_ms() & 0x7FFF_FFFF) as i32;
         let request = self
             .client
             .get(UPLOAD_CONFIG)
-            .query(&config_params(file_id, thread_id, is_group, photo))
+            .query(&config_params(file_id, thread_id, is_group, media))
             .header("User-Agent", &chat.user_agent)
             .header("Accept", "*/*")
             .header("session_key", &chat.session_key);
         let config = upload_answer("upload config", request, &chat.zcid).await?;
         let mut failure = None;
         for address in upload_addresses(&config) {
-            match self.upload_to(&address, chat, file_id, &photo.jpeg, &progress).await {
+            match self.upload_to(&address, chat, file_id, media, &progress).await {
                 Ok(uploaded) => return Ok(uploaded),
                 Err(error) => failure = Some(error),
             }
@@ -116,34 +178,47 @@ impl MobileClient {
         address: &reqwest::Url,
         chat: &ChatSession,
         file_id: i32,
-        file: &[u8],
-        progress: impl Fn(usize, usize),
-    ) -> Result<UploadedPhoto, String> {
-        let total = file.len().div_ceil(PIECE_BYTES);
+        media: &mut Media,
+        progress: impl Fn(u64, u64),
+    ) -> Result<Uploaded, String> {
+        media.source.rewind().map_err(unreadable)?;
+        let total = media.size.div_ceil(PIECE_BYTES);
         let mut sent = 0;
-        for (index, piece) in file.chunks(PIECE_BYTES).enumerate() {
+        for number in 1..=total {
+            let piece = next_piece(&mut *media.source, media.size - sent)?;
             let request = self
                 .client
                 .post(address.clone())
                 .timeout(std::time::Duration::from_secs(120))
-                .query(&piece_params(chat, file_id, index + 1, total, piece)?)
+                .query(&piece_params(chat, file_id, number, total, &piece)?)
                 .header("Content-Type", format!("multipart/form-data; boundary={BOUNDARY}"))
                 .header("ApiVer", "2")
                 .header("User-Agent", &chat.user_agent)
                 .header("session_key", &chat.session_key)
                 .header("zcid", zcid_without_prefix(&chat.zcid))
                 .header("v", "v2")
-                .header("x-md-hv", format!("f=1; v={}", crc32(file)))
-                .body(piece_body(piece));
-            let answer = upload_answer("photo upload", request, &chat.zcid).await?;
-            sent += piece.len();
-            progress(sent, file.len());
-            if let Some(uploaded) = uploaded_photo(&answer) {
+                .header("x-md-hv", format!("f=1; v={}", media.crc))
+                .body(piece_body(&media.name, &piece));
+            let answer = upload_answer("upload", request, &chat.zcid).await?;
+            sent += piece.len() as u64;
+            progress(sent, media.size);
+            if let Some(uploaded) = uploaded(&answer) {
                 return Ok(uploaded);
             }
         }
-        Err(bad_answer("photo upload", "no photo address on a Zalo server"))
+        Err(bad_answer("upload", "no file address on a Zalo server"))
     }
+}
+
+/// The next bytes to upload, when `left` bytes are still to be sent.
+fn next_piece(source: &mut dyn Source, left: u64) -> Result<Vec<u8>, String> {
+    let len = left.min(PIECE_BYTES);
+    let mut piece = Vec::with_capacity(len as usize);
+    source.take(len).read_to_end(&mut piece).map_err(unreadable)?;
+    if piece.len() as u64 != len {
+        return Err("This file changed while it was being sent. Choose it again.".to_string());
+    }
+    Ok(piece)
 }
 
 async fn upload_answer(
@@ -163,26 +238,30 @@ async fn upload_answer(
     }
 }
 
-fn config_params(file_id: i32, thread_id: i64, is_group: bool, photo: &Photo) -> Value {
+fn config_params(file_id: i32, thread_id: i64, is_group: bool, media: &Media) -> Value {
+    let (feature, width, height) = match media.kind {
+        Kind::Photo { width, height } => (if is_group { 4 } else { 0 }, width, height),
+        Kind::File { .. } => (2, 0, 0),
+    };
     json!({
         "cliFileId": file_id,
         "clientType": CLIENT_TYPE,
         "clientVersion": ZALO_APP_VERSION,
-        "uploadFeature": if is_group { 4 } else { 0 },
+        "uploadFeature": feature,
         "numOfFiles": 0,
         "subCmd": 10,
         "key": file_id,
         "httpVer": 1,
         "destId": thread_id as i32, // the APK sends 32 bits too
         "destType": if is_group { 6 } else { 3 },
-        "fileSize": photo.jpeg.len(),
-        "fileName": "photo.jpg",
-        "width": photo.width,
-        "height": photo.height,
+        "fileSize": media.size,
+        "fileName": media.name,
+        "width": width,
+        "height": height,
     })
 }
 
-/// The addresses that may get the session key and the photo. Others are left out.
+/// The addresses that may get the session key and the file. Others are left out.
 fn upload_addresses(config: &Value) -> Vec<reqwest::Url> {
     let list = extract_field(config, &["listUrls"]).unwrap_or_default();
     list.as_array()
@@ -207,8 +286,8 @@ fn upload_addresses(config: &Value) -> Vec<reqwest::Url> {
 fn piece_params(
     chat: &ChatSession,
     file_id: i32,
-    number: usize,
-    total: usize,
+    number: u64,
+    total: u64,
     piece: &[u8],
 ) -> Result<Map<String, Value>, String> {
     let inner = json!({
@@ -232,9 +311,11 @@ fn piece_params(
     Ok(params)
 }
 
-fn piece_body(piece: &[u8]) -> Vec<u8> {
+fn piece_body(name: &str, piece: &[u8]) -> Vec<u8> {
+    // These would end the name early or start a new header.
+    let name = name.replace(|c: char| c.is_control() || matches!(c, '"' | '\\'), "_");
     let head = format!(
-        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n\
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
          Content-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
         piece.len()
     );
@@ -248,57 +329,78 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// `None` until Zalo has every piece.
-fn uploaded_photo(answer: &Value) -> Option<UploadedPhoto> {
+fn uploaded(answer: &Value) -> Option<Uploaded> {
     let address = |keys: &[&str]| {
         keys.iter()
             .filter_map(|key| extract_text(answer, &[key]))
             .map(|link| picture_url("chat.photo", &json!({"href": link})))
             .find(|link| !link.is_empty())
     };
-    let url = address(&["hd", "org", "hdUrl", "normalUrl", "normal", "url"])?;
+    let url = address(&["hd", "org", "hdUrl", "normalUrl", "normal", "fileUrl", "url"])?;
     let thumb = address(&["thumb", "thumbUrl"]).unwrap_or_else(|| url.clone());
-    Some(UploadedPhoto { url, thumb })
+    Some(Uploaded { url, thumb })
 }
 
-/// The socket body for an uploaded photo. As with stickers, nothing in it is encrypted with `CrypKey`.
-pub fn outgoing_photo(
-    photo: &Photo,
-    uploaded: &UploadedPhoto,
+/// The socket body for an uploaded photo or file. As with stickers, nothing in it is encrypted with `CrypKey`.
+pub fn outgoing_media(
+    media: &Media,
+    uploaded: &Uploaded,
     is_group: bool,
 ) -> Result<OutgoingBody, String> {
-    let params = json!({
-        "width": photo.width,
-        "height": photo.height,
-        "fileSize": photo.jpeg.len(),
-        "contentId": "",
-        "is_original": 0,
-    })
-    .to_string();
-    let mut body = if is_group { Vec::new() } else { vec![32, 0, 0] }; // as in `mobile::outgoing_text`
-    let mut add = |text: &str| -> Result<(), String> {
+    let (sub_cmd, title, thumb, params) = match &media.kind {
+        Kind::Photo { width, height } => {
+            let params = json!({
+                "width": width,
+                "height": height,
+                "fileSize": media.size,
+                "contentId": "",
+                "is_original": 0,
+            });
+            (32, "", uploaded.thumb.as_str(), params)
+        }
+        Kind::File { md5 } => {
+            let extension = Path::new(&media.name).extension().unwrap_or_default();
+            let params = json!({
+                "fileSize": media.size.to_string(), // text in the APK too
+                "checksum": md5,
+                "fileExt": extension.to_string_lossy().to_lowercase(),
+                "tWidth": 0,
+                "tHeight": 0,
+                "duration": 0,
+                "fType": 1,
+                "fdata": "",
+            });
+            (46, media.name.as_str(), "", params)
+        }
+    };
+    let mut body = if is_group { Vec::new() } else { vec![sub_cmd, 0, 0] }; // as in `mobile::outgoing_text`
+    let params = params.to_string();
+    // The empty ones are the caption, the number of children (a u16 that is always 0) and the action.
+    for text in [title, "", &uploaded.url, thumb, "", "", &params] {
         let len = u16::try_from(text.len())
-            .map_err(|_| bad_answer("photo upload", "the photo address is too long"))?;
+            .map_err(|_| "This file's name is too long to send. Shorten it first.".to_string())?;
         body.extend(len.to_le_bytes());
         body.extend(text.as_bytes());
-        Ok(())
-    };
-    add("")?; // title
-    add("")?; // caption
-    add(&uploaded.url)?;
-    add(&uploaded.thumb)?;
-    add("")?; // the number of children, a u16 that is always 0
-    add("")?; // action
-    add(&params)?;
-    Ok(OutgoingBody { cmd: if is_group { 201 } else { 113 }, sub_cmd: 32, body })
+    }
+    Ok(OutgoingBody { cmd: if is_group { 201 } else { 113 }, sub_cmd, body })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
-    fn photo() -> Photo {
-        Photo { jpeg: vec![1, 2, 3], width: 40, height: 30 }
+    fn photo() -> Media {
+        Media {
+            name: "photo.jpg".to_string(),
+            source: Box::new(Cursor::new(vec![1, 2, 3])),
+            size: 3,
+            crc: 0,
+            kind: Kind::Photo { width: 40, height: 30 },
+        }
+    }
+
+    fn bytes(media: &mut Media) -> Vec<u8> {
+        next_piece(&mut *media.source, media.size).unwrap()
     }
 
     fn chat() -> ChatSession {
@@ -327,12 +429,13 @@ mod tests {
         file.extend(&exif);
         file.extend(&plain[2..]);
 
-        let photo = prepare_photo(Cursor::new(file)).unwrap();
-        assert_eq!((photo.width, photo.height), (683, 2048));
+        let mut photo = prepare_photo(Cursor::new(file)).unwrap();
+        let jpeg = bytes(&mut photo);
+        assert_eq!(photo.kind, Kind::Photo { width: 683, height: 2048 });
         for detail in [&b"Exif"[..], b"SECRET-PLACE"] {
-            assert!(!photo.jpeg.windows(detail.len()).any(|part| part == detail));
+            assert!(!jpeg.windows(detail.len()).any(|part| part == detail));
         }
-        let sent = image::load_from_memory(&photo.jpeg).unwrap();
+        let sent = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((sent.width(), sent.height()), (683, 2048));
     }
 
@@ -341,9 +444,9 @@ mod tests {
         let mut png = Cursor::new(Vec::new());
         RgbaImage::from_pixel(8, 4, Rgba([0; 4])).write_to(&mut png, image::ImageFormat::Png).unwrap();
         png.set_position(0);
-        let photo = prepare_photo(png).unwrap();
-        assert_eq!((photo.width, photo.height), (8, 4));
-        assert_eq!(image::load_from_memory(&photo.jpeg).unwrap().to_rgb8()[(0, 0)].0, [255; 3]);
+        let mut photo = prepare_photo(png).unwrap();
+        assert_eq!(photo.kind, Kind::Photo { width: 8, height: 4 });
+        assert_eq!(image::load_from_memory(&bytes(&mut photo)).unwrap().to_rgb8()[(0, 0)].0, [255; 3]);
         assert!(prepare_photo(Cursor::new(b"RIFF....WEBPVP8 ".to_vec())).is_err());
     }
 
@@ -355,6 +458,9 @@ mod tests {
         assert_eq!((&single["cliFileId"], &single["key"], &single["fileSize"]), (&json!(7), &json!(7), &json!(3)));
         let group = config_params(7, 9, true, &photo());
         assert_eq!((&group["uploadFeature"], &group["destType"]), (&json!(4), &json!(6)));
+        let file = Media { name: "a.pdf".to_string(), kind: Kind::File { md5: String::new() }, ..photo() };
+        let file = config_params(7, 9, true, &file);
+        assert_eq!((&file["uploadFeature"], &file["fileName"]), (&json!(2), &json!("a.pdf")));
     }
 
     #[test]
@@ -395,8 +501,8 @@ mod tests {
         assert_eq!((&inner["chunk_id"], &inner["total_chunk"]), (&json!(2), &json!(3)));
         assert_eq!((&inner["crc"], &inner["client_file_id"]), (&json!(0xCBF4_3926_u32), &json!(7)));
         assert_eq!(
-            piece_body(b"abc"),
-            b"--ZiNgMeMoBiLe\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n\
+            piece_body("a\"\r\nb.pdf", b"abc"),
+            b"--ZiNgMeMoBiLe\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a___b.pdf\"\r\n\
               Content-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\nabc\r\n--ZiNgMeMoBiLe--\r\n"
         );
     }
@@ -404,27 +510,62 @@ mod tests {
     #[test]
     fn the_uploaded_address_must_be_on_a_zalo_server() {
         let answer = json!({"org": "https://f1.zdn.vn/a.jpg", "thumb": "http://t1.zdn.vn/a.jpg", "hd": ""});
-        let expected = UploadedPhoto {
+        let expected = Uploaded {
             url: "https://f1.zdn.vn/a.jpg".to_string(),
             thumb: "https://t1.zdn.vn/a.jpg".to_string(),
         };
-        assert_eq!(uploaded_photo(&answer), Some(expected));
-        let no_thumb = uploaded_photo(&json!({"hd": "https://f1.zdn.vn/b.jpg"})).unwrap();
+        assert_eq!(uploaded(&answer), Some(expected));
+        let no_thumb = uploaded(&json!({"hd": "https://f1.zdn.vn/b.jpg"})).unwrap();
         assert_eq!(no_thumb.thumb, no_thumb.url);
-        assert_eq!(uploaded_photo(&json!({"org": "https://example.com/a.jpg"})), None);
-        assert_eq!(uploaded_photo(&json!({"isFinish": 0})), None);
+        assert_eq!(uploaded(&json!({"org": "https://example.com/a.jpg"})), None);
+        assert_eq!(uploaded(&json!({"isFinish": 0})), None);
     }
 
     #[test]
     fn photo_bodies_match_the_apk() {
-        let uploaded = UploadedPhoto { url: "U".to_string(), thumb: "TT".to_string() };
+        let uploaded = Uploaded { url: "U".to_string(), thumb: "TT".to_string() };
         let params = br#"{"contentId":"","fileSize":3,"height":30,"is_original":0,"width":40}"#;
         let mut fields = vec![0, 0, 0, 0, 1, 0, b'U', 2, 0, b'T', b'T', 0, 0, 0, 0, params.len() as u8, 0];
         fields.extend(params);
-        let single = outgoing_photo(&photo(), &uploaded, false).unwrap();
+        let single = outgoing_media(&photo(), &uploaded, false).unwrap();
         assert_eq!((single.cmd, single.sub_cmd), (113, 32));
         assert_eq!(single.body, [&[32, 0, 0][..], &fields].concat());
-        let group = outgoing_photo(&photo(), &uploaded, true).unwrap();
+        let group = outgoing_media(&photo(), &uploaded, true).unwrap();
         assert_eq!((group.cmd, group.sub_cmd, group.body), (201, 32, fields));
+    }
+
+    #[test]
+    fn a_file_is_read_unchanged_and_named_in_its_message() {
+        let path = std::env::temp_dir().join(format!("zrust-media-{}", std::process::id()));
+        let read = |len: u64| {
+            File::create(&path).unwrap().set_len(len).unwrap();
+            super::read(&path, SendAs::File { name: "x".to_string() })
+        };
+        let refused = read(0).is_err() && read(MAX_FILE_BYTES + 1).is_err();
+        let mut large = read(PIECE_BYTES + 5).unwrap();
+        large.source.rewind().unwrap();
+        let pieces = [PIECE_BYTES + 5, 5, 1].map(|left| next_piece(&mut *large.source, left));
+        std::fs::write(&path, b"abc").unwrap();
+        let mut file = super::read(&path, SendAs::File { name: " Report.PDF ".to_string() }).unwrap();
+        file.source.rewind().unwrap();
+        let content = bytes(&mut file);
+        drop((large, file.source));
+        std::fs::remove_file(&path).unwrap();
+        assert!(refused);
+        // The third piece would be past the end, as in a file that became shorter.
+        assert_eq!(pieces.map(|piece| piece.ok().map(|piece| piece.len() as u64)), [Some(PIECE_BYTES), Some(5), None]);
+        assert_eq!((content, file.size, file.crc), (b"abc".to_vec(), 3, crc32(b"abc")));
+        let file = Media { source: Box::new(Cursor::new([])), ..file };
+
+        let uploaded = Uploaded { url: "U".to_string(), thumb: "U".to_string() };
+        let params = br#"{"checksum":"900150983cd24fb0d6963f7d28e17f72","duration":0,"fType":1,"fdata":"","fileExt":"pdf","fileSize":"3","tHeight":0,"tWidth":0}"#;
+        let mut fields = b"\x0a\0Report.PDF\0\0\x01\0U\0\0\0\0\0\0".to_vec();
+        fields.extend([params.len() as u8, 0]);
+        fields.extend(params);
+        let single = outgoing_media(&file, &uploaded, false).unwrap();
+        assert_eq!((single.cmd, single.sub_cmd), (113, 46));
+        assert_eq!(single.body, [&[46, 0, 0][..], &fields].concat());
+        let long = Media { name: "n".repeat(70_000), ..file };
+        assert!(outgoing_media(&long, &uploaded, false).is_err());
     }
 }

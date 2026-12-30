@@ -47,7 +47,7 @@ cargo test password_encryption      # APK password-padding vector
 - `ui/app.slint`: a single `AppWindow`. Screens are switched by the `signed-in`, `show-question` and `show-captcha` properties; `busy`, `error` and `status` drive feedback.
 - `src/mobile.rs`: host-testable mobile protocol client. It handles ZAID Android device registration, request signing/encryption, the password cipher, native security questions, H5 friend verification, captcha parsing, response parsing, and the mobile chat REST inbox. Keep crypto/message-parser vectors in its tests.
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
-- `src/media.rs`: host-testable photo sending: the copy to send, the upload over HTTP, and the message body.
+- `src/media.rs`: host-testable photo and file sending: what leaves the phone, the upload over HTTP, and the message body.
 - `src/times.rs`: host-testable times and day labels, in the phone's own time zone (`chrono::Local`).
 - `src/android.rs`: Android-only state machine connecting the UI to `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
@@ -107,12 +107,12 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 - The extra JSON of a sticker is Zalo's usage tracking. Keep its length 0.
 - No sticker pictures, pack names or icons in the repository or the APK; they load from Zalo hosts at run time.
 
-### Sending photos (`src/media.rs` + `send_photo` in `src/android.rs`)
+### Sending photos and files (`src/media.rs` + `send_media` in `src/android.rs`)
 
-`send_photo` takes a file path and a chat, reports the uploaded bytes, and returns `Ok` only when Zalo confirmed the message. No screen calls it yet, and it has not been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
+`send_media` takes a path, `SendAs::Photo` or `SendAs::File`, and a chat, reports the uploaded bytes, and returns `Ok` only when Zalo confirmed the message. No screen calls it yet, and it has not been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
 
 - The upload carries the session key, so `upload_addresses` accepts only https on Zalo hosts and `photo.talk.zing.vn`. Do not add that host to `is_zalo_url`: received pictures must not load from it.
-- Always send the JPEG made by `prepare_photo`, never the user's file: the file can hold the place and the date.
+- Send a photo as the JPEG made by `prepare_photo`, never as the user's file, which can hold the place and the date. A file goes unchanged, so the screen must show its name and `media::FILE_NOTE` before it is sent.
 - A failed upload sends no message. The only automatic retry is the next address in Zalo's own list. An unconfirmed message is reported and neither the upload nor the message is repeated.
 - Log no file name, address or chat.
 
