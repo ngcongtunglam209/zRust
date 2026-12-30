@@ -4,7 +4,7 @@ use crate::{
     mobile::{
         self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Question,
     },
-    socket::{self, ChatSocket, Event, Recipient, SocketConfig, SocketError},
+    socket::{self, ChatSocket, Event, OutgoingBody, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
     times,
 };
@@ -68,10 +68,13 @@ enum Picture {
     Failed,
 }
 
+/// Builds what goes over the socket, from the session's `CrypKey`.
+type BuildBody = Box<dyn FnOnce(&[u8]) -> Result<OutgoingBody, String> + Send>;
+
 struct Outgoing {
-    thread_id: i64,
-    is_group: bool,
-    text: String,
+    /// Saved once Zalo confirms it. Its client ID and time are set when it is sent.
+    message: ChatMessage,
+    body: BuildBody,
     reply: oneshot::Sender<Result<(), String>>,
 }
 
@@ -805,25 +808,16 @@ async fn run_live(
             if outgoing.reply.is_closed() {
                 continue;
             }
-            let body = mobile::outgoing_text(&outgoing.text, outgoing.is_group, &chat.crypt_key);
-            let id = u32::try_from(outgoing.thread_id).map_err(|_| "Unknown recipient.".to_string());
+            let mut message = outgoing.message;
+            let body = (outgoing.body)(&chat.crypt_key);
+            let id = u32::try_from(message.thread_id).map_err(|_| "Unknown recipient.".to_string());
             match body.and_then(|body| Ok((id?, body))) {
                 Ok((id, body)) => {
                     let sent_at = mobile::unix_ms() as i64;
-                    let to = Recipient { id, is_group: outgoing.is_group, message_id: sent_at };
+                    let to = Recipient { id, is_group: message.is_group, message_id: sent_at };
                     let seq = socket.send_message(to, &body).await?;
-                    let message = ChatMessage {
-                        id: 0,
-                        cli_id: sent_at,
-                        thread_id: outgoing.thread_id,
-                        is_group: outgoing.is_group,
-                        is_self: true,
-                        ts_ms: sent_at,
-                        sender_name: String::new(),
-                        text: outgoing.text,
-                        kind: "webchat".to_string(),
-                        picture: String::new(),
-                    };
+                    message.cli_id = sent_at;
+                    message.ts_ms = sent_at;
                     unconfirmed.insert(seq, (message, outgoing.reply));
                 }
                 Err(error) => {
@@ -912,6 +906,19 @@ async fn run_live(
     }
 }
 
+/// Sends one message over the open chat socket. `Ok` only when Zalo confirmed it.
+async fn deliver(message: ChatMessage, body: BuildBody) -> Result<(), String> {
+    let (reply, answer) = oneshot::channel();
+    let outbox = lock(&OUTBOX).clone();
+    if !outbox.is_some_and(|outbox| outbox.send(Outgoing { message, body, reply }).is_ok()) {
+        return Err("Not connected to Zalo, so nothing was sent. Try again in a moment.".to_string());
+    }
+    match timeout(Duration::from_secs(20), answer).await {
+        Ok(Ok(result)) => result,
+        _ => Err("Zalo did not confirm this message. Check the chat before sending it again.".to_string()),
+    }
+}
+
 fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &str) {
     let (Ok(id), text) = (thread_id.parse::<i64>(), text.trim().to_string()) else {
         return;
@@ -933,17 +940,24 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
         .get()
         .expect("runtime is initialized")
         .spawn(async move {
-            let (reply, answer) = oneshot::channel();
-            let outgoing = Outgoing { thread_id: id, is_group, text: text.clone(), reply };
-            let outbox = lock(&OUTBOX).clone();
-            let result = if outbox.is_some_and(|outbox| outbox.send(outgoing).is_ok()) {
-                match timeout(Duration::from_secs(20), answer).await {
-                    Ok(Ok(result)) => result,
-                    _ => Err("Zalo did not confirm this message. Check the chat before sending it again.".to_string()),
-                }
-            } else {
-                Err("Not connected to Zalo, so nothing was sent. Try again in a moment.".to_string())
+            let message = ChatMessage {
+                id: 0,
+                cli_id: 0,
+                thread_id: id,
+                is_group,
+                is_self: true,
+                ts_ms: 0,
+                sender_name: String::new(),
+                text: text.clone(),
+                kind: "webchat".to_string(),
+                picture: String::new(),
             };
+            let body = text.clone();
+            let result = deliver(
+                message,
+                Box::new(move |crypt_key| mobile::outgoing_text(&body, is_group, crypt_key)),
+            )
+            .await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_sending(false);
                 if SENDING.take().is_none() {
