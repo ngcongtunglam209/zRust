@@ -278,6 +278,48 @@ Pictures use the same addresses as received stickers. The APK adds the session k
 to its sticker addresses; zrust does not. Recent stickers seem to stay on the phone:
 no request for them was found.
 
+### Sending photos (read from the APK, 2026-12-31)
+
+Nothing here has been tried against Zalo yet. `src/media.rs` and `send_photo` in
+`src/android.rs` hold the code, but nothing calls it.
+
+The APK uploads over a second chat-type socket or over HTTP; zrust uses only HTTP. A
+photo takes three steps: ask for upload addresses, upload, send the message.
+
+Found in the APK (`libznetwork.so`, `oxv.B3`, `szg.g`, `uo4.j`, `ijs.b`):
+
+- The field names of the address request (`cliFileId`, `uploadFeature`, `subCmd`,
+  `destId` and so on), and `listUrls` in its answer.
+- The multipart upload: boundary `ZiNgMeMoBiLe`, `chunk_id`, `total_chunk`, `crc`, the
+  signed and encrypted `data` parameter, and the header `ApiVer`. The header
+  `x-md-hv: f=<version>; v=<checksum>` is in the APK's other upload form, `raw`, which
+  zrust does not use.
+- The answer's `data`: `org`, `thumb`, `hd`.
+- The one-to-one message: command 113, sub-command 32, the same prefix as text, then
+  title, caption, photo address, thumbnail address, number of children (u16), action
+  and params. Each text has its length (u16) in front. The APK leaves the action
+  empty and puts `width`, `height`, `contentId`, `fileSize` and `is_original` in
+  params. It encrypts the fields only in end-to-end encrypted chats.
+
+From ZolaKit only, so unproven for an Android session:
+
+- The address `https://photo.talk.zing.vn/api/v1/video/upload-config` and its
+  `session_key` header. The APK gets the address from its settings (`uploadConfig`)
+  and names that host only for stories.
+- The values: `numOfFiles` 0, `subCmd` 10, `httpVer` 1, `uploadFeature` 0 for a photo
+  to a person and 4 to a group, `destType` 3 and 6.
+- Pieces of 2 MB numbered from 1, the names inside `data`, `crc` as the CRC32 of the
+  piece, and `x-md-hv` with version 1 and the CRC32 of the whole file on each piece.
+- The group message: command 201 without the prefix. My Cloud: the same as one-to-one.
+- What counts as sent: the same answer as for text.
+
+ZolaKit sends the action `chat.photo` and other params (`url`, `thumb`, `fileExt`). If
+Zalo refuses the message, try those next.
+
+Zalo's own app sends a standard photo at up to 1280 px and 1 MB, and an HD photo at up to
+2048 px and 10 MB. It removes the place and date from photos by default. zrust makes a
+new JPEG from the pixels, so no EXIF goes along.
+
 ### Backup of the official app (read from the APK, 2026-12-31)
 
 A restore of a real backup worked on the phone (`encrypted_version` 1, `encrypt_type` 4, no hidden

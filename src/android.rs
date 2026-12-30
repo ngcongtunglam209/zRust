@@ -1,6 +1,7 @@
 use crate::{
     backup,
     history::{self, History},
+    media,
     mobile::{
         self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Question,
         Sticker,
@@ -989,6 +990,43 @@ pub async fn send_sticker(thread_id: i64, is_group: bool, sticker: Sticker) -> R
         picture: sticker.picture_url(),
     };
     deliver(message, Box::new(move |_| Ok(mobile::outgoing_sticker(&sticker, is_group)))).await
+}
+
+/// Uploads a photo from the phone, then sends its message to the chat. `progress` gets the bytes
+/// uploaded so far and the total; at the total only Zalo's confirmation is missing. To cancel, drop
+/// the future before that. `Ok` only when Zalo confirmed the message; an error is for the user, and
+/// nothing is sent again by itself.
+#[expect(dead_code, reason = "the app has no photo picker yet")]
+async fn send_photo(
+    env: &Env,
+    path: PathBuf,
+    thread_id: i64,
+    is_group: bool,
+    progress: impl Fn(usize, usize),
+) -> Result<(), String> {
+    let chat = read_chat_session(env)?;
+    let photo = tokio::task::spawn_blocking(move || media::read_photo(&path))
+        .await
+        .map_err(|error| crashed("Photo", &error))??;
+    let uploaded =
+        MobileClient::new()?.upload_photo(&chat, thread_id, is_group, &photo, progress).await?;
+    let body = media::outgoing_photo(&photo, &uploaded, is_group)?;
+    if !is_current_session(env, &chat) {
+        return Err("The account changed, so the photo was not sent.".to_string());
+    }
+    let message = ChatMessage {
+        id: 0,
+        cli_id: 0,
+        thread_id,
+        is_group,
+        is_self: true,
+        ts_ms: 0,
+        sender_name: String::new(),
+        text: String::new(),
+        kind: "chat.photo".to_string(),
+        picture: uploaded.url,
+    };
+    deliver(message, Box::new(move |_| Ok(body))).await
 }
 
 fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &str) {

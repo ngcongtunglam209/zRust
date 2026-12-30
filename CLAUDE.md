@@ -47,6 +47,7 @@ cargo test password_encryption      # APK password-padding vector
 - `ui/app.slint`: a single `AppWindow`. Screens are switched by the `signed-in`, `show-question` and `show-captcha` properties; `busy`, `error` and `status` drive feedback.
 - `src/mobile.rs`: host-testable mobile protocol client. It handles ZAID Android device registration, request signing/encryption, the password cipher, native security questions, H5 friend verification, captcha parsing, response parsing, and the mobile chat REST inbox. Keep crypto/message-parser vectors in its tests.
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
+- `src/media.rs`: host-testable photo sending: the copy to send, the upload over HTTP, and the message body.
 - `src/times.rs`: host-testable times and day labels, in the phone's own time zone (`chrono::Local`).
 - `src/android.rs`: Android-only state machine connecting the UI to `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
@@ -96,6 +97,15 @@ The UI calls `send_message`, which calls `deliver`: it hands the message and a f
 - The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `thread_messages` adds it again from `SENDING` after a reload. If the message fails, the bubble goes and the text returns to the draft.
 - `TextEdit.text` (and `LineEdit.text`) leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
+
+### Sending photos (`src/media.rs` + `send_photo` in `src/android.rs`)
+
+`send_photo` takes a file path and a chat, reports the uploaded bytes, and returns `Ok` only when Zalo confirmed the message. No screen calls it yet, and it has not been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
+
+- The upload carries the session key, so `upload_addresses` accepts only https on Zalo hosts and `photo.talk.zing.vn`. Do not add that host to `is_zalo_url`: received pictures must not load from it.
+- Always send the JPEG made by `prepare_photo`, never the user's file: the file can hold the place and the date.
+- A failed upload sends no message. The only automatic retry is the next address in Zalo's own list. An unconfirmed message is reported and neither the upload nor the message is repeated.
+- Log no file name, address or chat.
 
 ### Photos and stickers (`mobile::picture_url` + `picture` in `src/android.rs`)
 

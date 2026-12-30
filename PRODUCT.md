@@ -41,7 +41,7 @@ Works today:
 - Sending text. A message counts as sent only when Zalo confirms it; otherwise the draft stays and the app never resends by itself.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 
-Not available today: background notifications, sending anything other than text, older one-to-one history from the server, QR or SMS sign-in, registration, password reset. Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
+Not available today: background notifications, sending anything other than text (the photo upload in `src/media.rs` is written, but untried and not yet connected to a screen), older one-to-one history from the server, QR or SMS sign-in, registration, password reset. Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
 
 Constraints:
 - Android 8.0 or later, arm64 only. Rust with a Slint UI; no Java or Kotlin code.

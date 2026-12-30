@@ -29,7 +29,7 @@ const HOST_GROUP_API: &str = "https://group.api.zaloapp.com";
 const HOST_TAPI: &str = "https://tapi.api.zaloapp.com";
 const HOST_BACKUP: &str = "https://bkmsg-talk.zaloapp.com";
 const HOST_CLOUD: &str = "https://zcld.chat.zalo.me";
-const ZALO_API_KEY: &str = "3bb9d514148ca6dd16ba88d6bff387bf";
+pub const ZALO_API_KEY: &str = "3bb9d514148ca6dd16ba88d6bff387bf";
 const ZALO_API_SECRET: &str = "ab7df2c3573d7f5d3727126670aad414";
 const PWD_KEY_PREFIX: &str = "2c55197a0a52c30a16def06d5681b7b3";
 const ZCID_AES256_KEY: &[u8; 32] = b"IXX3RM3GABH3NS0AED3VV04N9ABCDA1D";
@@ -179,7 +179,7 @@ pub enum Method {
 }
 
 pub struct MobileClient {
-    client: reqwest::Client,
+    pub client: reqwest::Client,
 }
 
 impl MobileClient {
@@ -938,12 +938,12 @@ fn no_answer(name: &str, error: reqwest::Error) -> String {
     "Could not reach Zalo. Check your internet connection, then try again.".to_string()
 }
 
-fn bad_answer(name: &str, reason: impl std::fmt::Display) -> String {
+pub fn bad_answer(name: &str, reason: impl std::fmt::Display) -> String {
     log::warn!("{name}: {reason}");
     "Zalo sent an answer zrust could not use. Try again in a moment.".to_string()
 }
 
-fn refused(name: &str, response: &MobileResponse) -> String {
+pub fn refused(name: &str, response: &MobileResponse) -> String {
     log::warn!("{name}: Zalo error {}", response.code);
     response.error_text()
 }
@@ -963,7 +963,7 @@ async fn read_json(name: &str, request: reqwest::RequestBuilder) -> Result<Value
     serde_json::from_str(&read_body(name, request).await?).map_err(|error| bad_answer(name, error))
 }
 
-async fn read_response(
+pub async fn read_response(
     name: &str,
     request: reqwest::RequestBuilder,
 ) -> Result<MobileResponse, String> {
@@ -1346,7 +1346,7 @@ fn secure_params(
     }
 }
 
-fn zcid_without_prefix(zcid: &str) -> &str {
+pub fn zcid_without_prefix(zcid: &str) -> &str {
     zcid.strip_prefix("1_").unwrap_or(zcid)
 }
 
@@ -1371,7 +1371,7 @@ fn derive_params_aes256_key(zcid: &str) -> Vec<u8> {
     format!("{even}{odd}").into_bytes()
 }
 
-fn encrypt_params(params: &Map<String, Value>, zcid: &str) -> Result<String, String> {
+pub fn encrypt_params(params: &Map<String, Value>, zcid: &str) -> Result<String, String> {
     let key = derive_params_aes256_key(zcid);
     let plain = serde_json::to_string(params).map_err(|e| e.to_string())?;
     let encrypted = aes256_cbc_encrypt(plain.as_bytes(), &key)?;
@@ -1422,7 +1422,7 @@ fn generate_ckeyset() -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn generate_sig(params: &Map<String, Value>) -> String {
+pub fn generate_sig(params: &Map<String, Value>) -> String {
     let mut keys: Vec<&String> = params.keys().collect();
     keys.sort_by(|a, b| {
         a.to_lowercase()
@@ -1506,7 +1506,7 @@ fn value_to_string(value: &Value) -> Option<String> {
     }
 }
 
-fn decode_chat_data(data: Value, zcid: &str) -> Result<Value, String> {
+pub fn decode_chat_data(data: Value, zcid: &str) -> Result<Value, String> {
     let Value::String(text) = data else {
         return Ok(data);
     };
@@ -2105,7 +2105,7 @@ pub fn picture_url(kind: &str, attachment: &Value) -> String {
 }
 
 /// The sender chooses the link, and loading it from elsewhere would show them this phone's address.
-fn is_zalo_url(url: &reqwest::Url) -> bool {
+pub fn is_zalo_url(url: &reqwest::Url) -> bool {
     url.scheme() == "https"
         && url.host_str().is_some_and(|host| {
             [".zdn.vn", ".zadn.vn", ".dlfl.vn", ".zalo.me", ".zaloapp.com"]

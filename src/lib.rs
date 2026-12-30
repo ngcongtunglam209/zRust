@@ -1,5 +1,6 @@
 mod backup;
 mod history;
+mod media;
 mod mobile;
 mod socket;
 mod store;
