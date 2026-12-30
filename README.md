@@ -28,7 +28,8 @@ as your account, IP address and messages.
   answer reloads the list so you can choose again.
 - Captcha image display and retry when Zalo returns a captcha bitmap.
 - Main screen after sign-in showing recent conversations and their latest
-  message preview (groups and one-to-one threads), with a refresh action.
+  message preview (groups and one-to-one threads), with a refresh button while live
+  updates or loading fail.
 - Tap a conversation to read its messages (photos and
   stickers are shown; files, voice and video are labels). In groups and My Cloud, scrolling near the top loads older messages,
   as far back as Zalo's server keeps them. This is tested on a real group; My

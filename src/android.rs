@@ -176,6 +176,7 @@ enum UiEvent {
     Messages {
         items: Vec<ChatPreview>,
         note: String,
+        complete: bool,
     },
     MessagesFailed {
         message: String,
@@ -625,7 +626,7 @@ fn load_messages(weak: slint::Weak<AppWindow>, env: Env) {
         .expect("runtime is initialized")
         .spawn(async move {
             let event = match tokio::spawn(finish_load_messages(env)).await {
-                Ok(Ok((items, note, _))) => UiEvent::Messages { items, note },
+                Ok(Ok((items, note, complete))) => UiEvent::Messages { items, note, complete },
                 Ok(Err(message)) => UiEvent::MessagesFailed { message },
                 Err(error) => UiEvent::MessagesFailed {
                     message: format!("Message task failed: {error}"),
@@ -645,6 +646,10 @@ async fn keep_live(weak: slint::Weak<AppWindow>, env: Env) {
     let mut failures = 0;
     loop {
         wait_live(&mut live, true).await;
+        if failures == 0 {
+            // Closing the socket with the screen is not a failure, so hide Refresh until one happens.
+            let _ = weak.upgrade_in_event_loop(|ui| ui.set_live_down(false));
+        }
         let started = Instant::now();
         let error = tokio::select! {
             Err(error) = run_live(&weak, &env, failures) => error,
@@ -671,6 +676,7 @@ async fn keep_live(weak: slint::Weak<AppWindow>, env: Env) {
             ),
         };
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_live_down(true);
             if ui.get_signed_in() && !ui.get_busy() {
                 ui.set_status(note.into());
                 ui.set_error(false);
@@ -678,7 +684,7 @@ async fn keep_live(weak: slint::Weak<AppWindow>, env: Env) {
         });
         tokio::select! {
             _ = sleep(Duration::from_secs(delay)) => {}
-            _ = wait_live(&mut live, false) => {}
+            _ = wait_live(&mut live, false) => failures = 0,
         }
     }
 }
@@ -705,6 +711,7 @@ async fn run_live(
     )
     .await?;
     log::info!("Live updates connected");
+    let _ = weak.upgrade_in_event_loop(|ui| ui.set_live_down(false));
     let newest_saved = keep_pushed(env, &chat, Vec::new()).map_err(SocketError::Lost)?;
     socket.request_missed(newest_saved, true).await?;
     // Zalo resends every message we never confirmed, even saved ones, so page by its answers.
@@ -813,6 +820,7 @@ async fn run_live(
             Ok((items, note, true)) => {
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     if ui.get_signed_in() {
+                        ui.set_load_failed(false);
                         show_messages(&ui, items, note);
                     }
                 });
@@ -820,6 +828,13 @@ async fn run_live(
             }
             Ok((_, note, false)) | Err(note) => {
                 log::warn!("Live reload failed: {note}");
+                let _ = weak.upgrade_in_event_loop(|ui| {
+                    ui.set_load_failed(true);
+                    if ui.get_signed_in() && !ui.get_busy() {
+                        ui.set_status("New messages could not be loaded. Trying again soon.".into());
+                        ui.set_error(false);
+                    }
+                });
                 Some(Instant::now() + Duration::from_secs(10))
             }
         };
@@ -1757,6 +1772,7 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             clear_challenges(ui);
             ui.set_messages(ModelRc::new(VecModel::from(Vec::<MessageItem>::new())));
             ui.set_signed_in(true);
+            ui.set_load_failed(false);
             ui.set_account_id(uid.into());
             ui.set_status(note.into());
             ui.set_error(false);
@@ -1766,8 +1782,12 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             LIVE.send_modify(|live| live.signed_in = true);
             log::info!("Phone sign-in succeeded");
         }
-        UiEvent::Messages { items, note } => show_messages(ui, items, note),
+        UiEvent::Messages { items, note, complete } => {
+            ui.set_load_failed(!complete);
+            show_messages(ui, items, note);
+        }
         UiEvent::MessagesFailed { message } => {
+            ui.set_load_failed(true);
             log::error!("Could not load messages: {message}");
             ui.set_status(message.into());
             ui.set_error(true);
@@ -1853,6 +1873,8 @@ fn finish_sending(messages: &ModelRc<ThreadMessage>, sent: bool) {
     }
 }
 
+// shortcut: a sent one-to-one message can show twice until the next reload, if one finishes just before
+// `SENDING` is cleared; match them by client ID if it is noticed.
 fn thread_messages(thread_id: &str, messages: &[ChatMessage]) -> ModelRc<ThreadMessage> {
     let now = chrono::Local::now();
     let mut last_day = String::new();

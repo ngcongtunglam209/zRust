@@ -83,6 +83,7 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 
 - Zalo allows one socket per session and kicks the older one with command 3. Android can reopen the activity in the same process, so `run` aborts its `keep_live` task when the UI loop ends; statics such as `LIVE` and `HISTORY` survive.
 - `femc` and `preload` leave out ordinary one-to-one messages. `run_live` therefore saves those from the pushed frame itself (`keep_pushed`), and on connect asks for missed ones with command 121 (`request_missed`). Group and My Cloud pushes only trigger the reload, so `note_latest` can still see holes.
+- Refresh shows only while `live-down` (from a failed connection until the next one works) or `load-failed` is set. Closing the socket with the screen is not a failure.
 - The socket sends no delivered or seen receipts.
 
 ### Sending (`send_message` + `run_live` in `src/android.rs`)
