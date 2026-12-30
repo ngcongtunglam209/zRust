@@ -103,6 +103,7 @@ The UI calls `send_message`, which hands the text to `run_live` through `OUTBOX`
 
 - The sender controls the address, so `picture_url` accepts only Zalo hosts. Keep that check: any other server would learn this phone's IP address and when a message is read.
 - A failed picture stays failed until the user taps it or the chat socket connects again; both retry every failed picture.
+- `open_photo` fetches the photo again at up to 2048 px for the full-screen view, and `PICTURES` keeps only the 640 px one.
 - The picture box has a fixed size, so loading does not move the scroll position.
 - `MobileClient` follows redirects only to Zalo hosts, for the same reason.
 - Files saved before pictures existed have no addresses; `History::refetch_for_pictures` makes paging fetch group and My Cloud messages again.

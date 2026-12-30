@@ -473,6 +473,11 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
         Ok(client) => {
             let weak = ui.as_weak();
             let client = Arc::new(client);
+            {
+                let weak = weak.clone();
+                let client = client.clone();
+                ui.on_open_photo(move |url| open_photo(&weak, &client, url));
+            }
             ui.on_picture(move |url, _version| picture(&weak, &client, url));
             ui.on_picture_failed(|url, _version| picture_failed(&url));
             let weak = ui.as_weak();
@@ -2159,6 +2164,32 @@ fn picture(weak: &slint::Weak<AppWindow>, client: &Arc<MobileClient>, url: Share
             });
         });
     Image::default()
+}
+
+/// Shows the picture as large as it fits, at once in the size held and then sharper.
+fn open_photo(weak: &slint::Weak<AppWindow>, client: &Arc<MobileClient>, url: SharedString) {
+    let Some(ui) = weak.upgrade() else {
+        return;
+    };
+    ui.set_photo(picture(weak, client, url.clone()));
+    ui.set_photo_address(url.clone());
+    let weak = weak.clone();
+    let client = client.clone();
+    RUNTIME
+        .get()
+        .expect("runtime is initialized")
+        .spawn(async move {
+            match client.fetch_picture(&url, 2048).await {
+                Ok(picture) => {
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        if ui.get_photo_address() == url {
+                            ui.set_photo(to_image(&picture));
+                        }
+                    });
+                }
+                Err(error) => log::warn!("Could not load a sharper picture: {error}"),
+            }
+        });
 }
 
 fn picture_failed(url: &str) -> bool {

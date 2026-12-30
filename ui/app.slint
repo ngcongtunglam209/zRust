@@ -357,6 +357,9 @@ export component AppWindow inherits Window {
     pure callback picture(string, int) -> image; // address, picture-version
     pure callback picture-failed(string, int) -> bool; // address, picture-version
     callback retry-pictures();
+    callback open-photo(string); // address
+    in-out property <string> photo-address; // of the photo shown full screen, or empty
+    in-out property <image> photo;
     in-out property <int> picture-version;
 
     VerticalLayout {
@@ -937,6 +940,10 @@ export component AppWindow inherits Window {
                 clipboard.select-all();
                 clipboard.copy();
             }
+            function close-photo() {
+                root.photo-address = "";
+                root.photo = self.no-photo; // frees the large picture
+            }
             function show-link(link: string) {
                 self.link-copied = false;
                 self.shown-link = link;
@@ -946,13 +953,16 @@ export component AppWindow inherits Window {
             property <string> held-text; // kept, because new messages can move the rows
             property <int> copied-row: -1;
             property <string> shown-link;
+            property <image> no-photo;
             property <bool> link-copied;
 
             vertical-stretch: 1;
             init => { self.focus(); } // so the Android back button reaches key-pressed
             key-pressed(event) => {
                 if event.text == Key.Back {
-                    if self.shown-link != "" {
+                    if root.photo-address != "" {
+                        self.close-photo();
+                    } else if self.shown-link != "" {
                         self.shown-link = "";
                     } else {
                         self.leave();
@@ -1186,16 +1196,23 @@ export component AppWindow inherits Window {
                                                 wrap: word-wrap;
                                                 accessible-role: none;
                                             }
-                                            if shown.failed : TapArea {
-                                                label: "Picture could not be loaded. Try again";
-                                                clicked => { root.retry-pictures(); }
-                                            }
                                             loaded := Image {
                                                 width: 100%;
                                                 height: 100%;
                                                 source: root.picture(message.picture, root.picture-version);
                                                 image-fit: contain;
                                                 accessible-role: none;
+                                            }
+                                            if shown.failed || (loaded.source.width > 0 && message.text != "[Sticker]") : TapArea {
+                                                label: shown.failed ? "Picture could not be loaded. Try again" : "Open photo";
+                                                clicked => {
+                                                    if shown.failed {
+                                                        root.retry-pictures();
+                                                    } else {
+                                                        thread-scope.focus(); // hides the keyboard, and keeps its word in the draft
+                                                        root.open-photo(message.picture);
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1319,6 +1336,24 @@ export component AppWindow inherits Window {
                             clicked => { thread-scope.send(); }
                         }
                     }
+                }
+            }
+            if root.photo-address != "" : Rectangle {
+                background: black;
+
+                TouchArea { } // keeps touches from the chat behind it
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.photo;
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: "Photo";
+                }
+                BackButton {
+                    x: 16px;
+                    y: 16px;
+                    clicked => { thread-scope.close-photo(); }
                 }
             }
         }
