@@ -400,6 +400,7 @@ export component AppWindow inherits Window {
                             if !login.confirm-start-over : Button {
                                 text: "Start over";
                                 enabled: !root.busy;
+                                height: 48px;
                                 clicked => { root.cancel-challenge(); }
                             }
                         }
@@ -499,6 +500,7 @@ export component AppWindow inherits Window {
                 Button {
                     text: root.busy ? "Loading..." : "Refresh";
                     enabled: !root.busy;
+                    height: 48px;
                     clicked => { root.refresh-messages(); }
                 }
             }
@@ -621,6 +623,7 @@ export component AppWindow inherits Window {
 
                     Button {
                         text: "Back";
+                        height: 48px;
                         clicked => { root.members-open = false; }
                     }
                     Text {
@@ -699,6 +702,7 @@ export component AppWindow inherits Window {
 
                     Button {
                         text: "Back";
+                        height: 48px;
                         clicked => { thread-scope.leave(); }
                     }
                     Text {
@@ -713,6 +717,7 @@ export component AppWindow inherits Window {
                     if root.open-thread.group-id != "" : Button {
                         text: "Members";
                         enabled: !root.busy;
+                        height: 48px;
                         clicked => {
                             thread-scope.focus(); // keeps the word still being composed in the draft
                             root.load-members(root.open-thread.group-id);
@@ -764,10 +769,11 @@ export component AppWindow inherits Window {
 
                         // Fixed height, so a changing note does not move the messages.
                         Rectangle {
-                            height: 40px;
+                            height: 48px;
 
                             if root.older-failed : Button {
                                 text: "Could not load older messages. Try again";
+                                height: 48px;
                                 clicked => { root.load-older(root.open-thread.thread-id, root.open-thread.group-id != ""); }
                             }
                             if !root.older-failed : Text {
