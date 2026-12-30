@@ -866,14 +866,14 @@ export component AppWindow inherits Window {
 
                         // Fixed height, so a changing note does not move the messages.
                         Rectangle {
-                            height: 48px;
+                            height: max(48px, 4.2rem);
 
-                            if root.older-failed : Button {
+                            if root.older-failed : WrapButton {
                                 text: "Could not load older messages. Try again";
-                                height: 48px;
                                 clicked => { root.load-older(root.open-thread.thread-id, root.open-thread.group-id != ""); }
                             }
                             if !root.older-failed : Text {
+                                width: 100%;
                                 text: !root.open-thread.loads-older ? "Older messages are not available in one-to-one chats"
                                     : root.older-loading ? "Loading older messages..."
                                     : root.older-done ? "No older messages on Zalo's server" : "";
@@ -881,7 +881,7 @@ export component AppWindow inherits Window {
                                 color: Theme.secondary;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
-                                overflow: elide;
+                                wrap: word-wrap;
                             }
                         }
 
