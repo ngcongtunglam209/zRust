@@ -182,7 +182,6 @@ enum UiEvent {
     },
     SignedIn {
         account: String,
-        note: String,
     },
     Messages {
         items: Vec<ChatPreview>,
@@ -307,7 +306,6 @@ fn restore_session(ui: &AppWindow, data_dir: &Path) {
     }
     ui.set_signed_in(true);
     ui.set_account_id(session.account_name().into());
-    ui.set_status("Restored the mobile session saved on this phone.".into());
 }
 
 fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
@@ -1282,19 +1280,12 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
     if items.is_empty() && !errors.is_empty() {
         return Err(errors.swap_remove(0));
     }
-    let note = if items.is_empty() {
-        "No recent conversations.".to_string()
-    } else {
-        format!(
-            "{} conversation{}",
-            items.len(),
-            if items.len() == 1 { "" } else { "s" }
-        )
+    let note = match errors.first() {
+        Some(error) => format!("Some messages could not be loaded. {error}"),
+        None if items.is_empty() => "No recent conversations.".to_string(),
+        None => String::new(),
     };
-    if errors.is_empty() {
-        return Ok((items, note, true));
-    }
-    Ok((items, format!("{note}. Some messages could not be loaded. {}", errors[0]), false))
+    Ok((items, note, errors.is_empty()))
 }
 
 fn build_chat_session(
@@ -1748,9 +1739,8 @@ fn save_signed_in(data: &Value, phone_num: &str, env: &Env, zcid: &str) -> UiEve
                 .to_string(),
         };
     }
-    let note = "Mobile session saved on this phone.".to_string();
     log::info!("Mobile sign-in succeeded");
-    UiEvent::SignedIn { account: saved.account_name().to_string(), note }
+    UiEvent::SignedIn { account: saved.account_name().to_string() }
 }
 
 fn apply_event(ui: &AppWindow, event: UiEvent) {
@@ -1792,13 +1782,12 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_error(false);
             ui.set_status("Zalo needs a captcha before this sign-in can continue.".into());
         }
-        UiEvent::SignedIn { account, note } => {
+        UiEvent::SignedIn { account } => {
             clear_challenges(ui);
             ui.set_messages(ModelRc::new(VecModel::from(Vec::<MessageItem>::new())));
             ui.set_signed_in(true);
             ui.set_load_failed(false);
             ui.set_account_id(account.into());
-            ui.set_status(note.into());
             ui.set_error(false);
             ui.set_phone(SharedString::default());
             ui.set_password(SharedString::default());
