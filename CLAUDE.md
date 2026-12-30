@@ -56,7 +56,9 @@ cargo test password_encryption      # APK password-padding vector
 
 ### Login flow (`src/app_core.rs`)
 
-UI callback -> `start_attempt(Step)` -> Tokio `RUNTIME` -> `finish_attempt` -> `handle_response` -> `UiEvent` -> `slint::invoke_from_event_loop` -> `apply_event`. Async code never touches the UI directly; it returns a `UiEvent`.
+UI callback -> `start_attempt(Step)` -> Tokio `RUNTIME` -> `finish_attempt` -> `handle_response` -> `UiEvent` -> `Core::emit` -> `apply_event` on the UI thread. Async code never touches the UI directly; it emits a `UiEvent`.
+
+`Core`'s methods are the commands of any interface. `Core.flags` decides whether a command is refused; the window's `busy`, `sending` and similar properties only mirror it. `on_event` can run with `flags` locked, so it must only post the event to the UI thread.
 
 On every fresh attempt the app registers a ZAID Android device identity. It then sends a `GET` to `/api/register/activeAccountByPassword` with Android app parameters. Zalo can answer with a native security question, an H5 friend-selection challenge, or a captcha bitmap. Challenge state (device profile, question choices, selected answers, `pwd_token`, captcha token/answer, H5 secure URL/session token, verification token) is carried between steps in the shared `Attempt` mutex, in memory only.
 
@@ -81,7 +83,7 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 
 ### Live updates (`src/socket.rs` + `keep_live` in `src/app_core.rs`)
 
-`keep_live` holds one chat socket open while `LIVE` says the app is visible (Android `Start`/`Stop`) and signed in, and reconnects with backoff. A pushed message command only triggers `finish_load_messages`; `show_messages` then replaces the inbox and the open thread. Zalo returns only the latest messages, so `HISTORY` keeps everything loaded so far.
+`keep_live` holds one chat socket open while `LIVE` says the app is visible (Android `Start`/`Stop`) and signed in, and reconnects with backoff. A pushed message command only triggers `finish_load_messages`; `UiEvent::Inbox` then replaces the inbox and the open thread. Zalo returns only the latest messages, so `HISTORY` keeps everything loaded so far.
 
 - Zalo allows one socket per session and kicks the older one with command 3. Android can reopen the activity in the same process, so `run` aborts its `keep_live` task when the UI loop ends; statics such as `LIVE` and `HISTORY` survive.
 - `femc` and `preload` leave out ordinary one-to-one messages. `run_live` therefore saves those from the pushed frame itself (`keep_pushed`), and on connect asks for missed ones with command 121 (`request_missed`). Group and My Cloud pushes only trigger the reload, so `note_latest` can still see holes.

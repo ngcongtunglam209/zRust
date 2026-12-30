@@ -189,7 +189,13 @@ enum Step {
     Captcha,
 }
 
-enum UiEvent {
+/// What the interface is told, in order, from Rust threads. Texts are for the user.
+pub enum UiEvent {
+    Busy(bool),
+    Status {
+        text: String,
+        error: bool,
+    },
     AskQuestion {
         title: String,
         message: String,
@@ -205,18 +211,345 @@ enum UiEvent {
     SignedIn {
         account: String,
     },
-    Messages {
-        items: Vec<ChatPreview>,
-        note: String,
-        complete: bool,
-    },
-    MessagesFailed {
-        message: String,
+    /// Replaces the whole list, latest conversation first.
+    Inbox(Vec<Conversation>),
+    /// Whether the last load missed something, so the list can be out of date.
+    LoadFailed(bool),
+    /// All messages of the conversation, and whether Zalo may have even older ones.
+    Older {
+        thread_id: i64,
+        result: Result<(Vec<Message>, bool), String>,
     },
     Members(Result<GroupMembers, String>),
+    /// The answer to `load_picture`; `None` if it failed.
+    Picture {
+        url: String,
+        max_size: u32,
+        picture: Option<image::RgbaImage>,
+    },
     Failed {
         message: String,
     },
+}
+
+pub struct Conversation {
+    pub id: i64,
+    pub is_group: bool,
+    pub title: String,
+    pub preview: String,
+    pub last_ts_ms: i64,
+    pub unread: bool,
+    pub loads_older: bool,
+    /// Oldest first.
+    pub messages: Vec<Message>,
+}
+
+pub struct Message {
+    /// 0 until Zalo gives the message one.
+    #[expect(dead_code, reason = "Slint's list has no keys; another interface needs one")]
+    pub id: i64,
+    pub ts_ms: i64,
+    /// Only set for other people's messages in a group.
+    pub sender: String,
+    pub text: String,
+    /// The first web address in it.
+    pub link: String,
+    /// Address of the photo or sticker.
+    pub picture: String,
+    pub from_me: bool,
+}
+
+/// Everything behind the interface. Its commands return at once and answer with `UiEvent`s.
+pub struct Core {
+    env: Env,
+    flags: Mutex<Flags>,
+    pictures: Result<MobileClient, String>,
+    /// Called with `flags` locked, so it must only hand the event to the interface's own thread.
+    on_event: Box<dyn Fn(&Arc<Core>, UiEvent) + Send + Sync>,
+}
+
+/// What is going on, so that a command can be refused.
+#[derive(Default)]
+struct Flags {
+    /// Signing in, loading messages, restoring a backup or loading members.
+    busy: bool,
+    signed_in: bool,
+    logging_out: bool,
+    sending: bool,
+    older_loading: bool,
+}
+
+impl Core {
+    pub fn start(
+        data_dir: &Path,
+        on_event: impl Fn(&Arc<Core>, UiEvent) + Send + Sync + 'static,
+    ) -> Result<Arc<Self>, String> {
+        RUNTIME
+            .set(
+                tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .expect("create Tokio runtime"),
+            )
+            .ok();
+        Ok(Arc::new(Self {
+            env: prepare_env(data_dir)?,
+            flags: Mutex::default(),
+            pictures: MobileClient::new(),
+            on_event: Box::new(on_event),
+        }))
+    }
+
+    fn emit(self: &Arc<Self>, event: UiEvent) {
+        (self.on_event)(self, event);
+    }
+
+    fn set_busy(self: &Arc<Self>, flags: &mut Flags, busy: bool) {
+        flags.busy = busy;
+        self.emit(UiEvent::Busy(busy));
+    }
+
+    /// Signs in with the saved session and starts loading. `None` if there is no usable one,
+    /// otherwise the account's name.
+    pub fn restore_session(self: &Arc<Self>) -> Option<String> {
+        let Ok(Some(text)) = read_text(&self.env.data_dir.join(SESSION_FILE)) else {
+            return None;
+        };
+        let Ok(session) = serde_json::from_str::<SavedSession>(&text) else {
+            return None;
+        };
+        if session.session_key.is_empty() {
+            return None;
+        }
+        if let Some(object) = session.data.as_object() {
+            let fields: Vec<_> = object.iter().map(|(k, v)| describe_field(k, v)).collect();
+            // logcat cuts a long line, and this list is too long for one.
+            for part in fields.chunks(20) {
+                log::info!("Restored session fields: {}", part.join(", "));
+            }
+            log::info!(
+                "Restored session has zcid={} user_id={} send2me_id={}",
+                !session.zcid.trim().is_empty(),
+                object.contains_key("user_id"),
+                object.contains_key("send2me_id")
+            );
+        }
+        if let Some(key_set) = session.data.get("keySet") {
+            log::info!("Restored session keySet: {}", describe_object(key_set));
+        }
+        if let Some(servers) = session.data.get("socketServers") {
+            log::info!(
+                "Restored session socketServers: {}",
+                describe_object(servers)
+            );
+        }
+        lock(&self.flags).signed_in = true;
+        self.load_messages();
+        LIVE.send_modify(|live| live.signed_in = true);
+        Some(session.account_name().to_string())
+    }
+
+    pub fn load_messages(self: &Arc<Self>) {
+        self.load(None);
+    }
+
+    /// Restores the official app's last backup with the data access code, empty if none is needed.
+    pub fn restore_backup(self: &Arc<Self>, code: &str) {
+        self.load(Some(code.split_whitespace().collect()));
+    }
+
+    pub fn backup_needs_code(&self) -> bool {
+        backup_lock(&self.env) != Some(4)
+    }
+
+    /// Restores the official app's backup first when there is a `backup_code`.
+    fn load(self: &Arc<Self>, backup_code: Option<String>) {
+        {
+            let mut flags = lock(&self.flags);
+            if flags.busy || !flags.signed_in {
+                return;
+            }
+            self.set_busy(&mut flags, true);
+            let text = if backup_code.is_some() { "Restoring the backup..." } else { "Loading messages..." };
+            self.emit(UiEvent::Status { text: text.to_string(), error: false });
+        }
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let env = core.env.clone();
+                let task = tokio::spawn(async move {
+                    let restored = match backup_code {
+                        Some(code) => finish_restore(&env, &code).await?,
+                        None => String::new(),
+                    };
+                    match finish_load_messages(env).await {
+                        Ok((items, note, complete)) => {
+                            Ok((conversations(items), format!("{restored}{note}"), complete))
+                        }
+                        Err(error) => Err(format!("{restored}{error}")),
+                    }
+                });
+                let result = task.await.unwrap_or_else(|error| Err(crashed("Inbox", &error)));
+                let mut flags = lock(&core.flags);
+                core.set_busy(&mut flags, false);
+                // A load that outlived the log-out must not replace its note.
+                if !flags.signed_in {
+                    return;
+                }
+                match result {
+                    Ok((items, note, complete)) => {
+                        core.emit(UiEvent::LoadFailed(!complete));
+                        core.emit(UiEvent::Inbox(items));
+                        core.emit(UiEvent::Status { text: note, error: false });
+                    }
+                    Err(message) => {
+                        log::error!("Could not load messages: {message}");
+                        core.emit(UiEvent::LoadFailed(true));
+                        core.emit(UiEvent::Status { text: message, error: true });
+                    }
+                }
+            });
+    }
+
+    /// Remembers on this phone that a conversation was read. Zalo is not told.
+    pub fn mark_opened(self: &Arc<Self>, thread_id: i64) {
+        let core = self.clone();
+        RUNTIME.get().expect("runtime is initialized").spawn_blocking(move || {
+            let mut history = lock(&HISTORY);
+            if history.mark_opened(thread_id) {
+                save_history(&core.env, &history);
+            }
+        });
+    }
+
+    /// `false` if it was refused, and then no `Members` event follows.
+    pub fn load_members(self: &Arc<Self>, group_id: i64) -> bool {
+        {
+            let mut flags = lock(&self.flags);
+            if flags.busy || !flags.signed_in {
+                return false;
+            }
+            self.set_busy(&mut flags, true);
+        }
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let env = core.env.clone();
+                let result = tokio::spawn(async move {
+                    let chat = read_chat_session(&env)?;
+                    MobileClient::new()?.chat_group_members(&chat, group_id).await
+                })
+                .await
+                .unwrap_or_else(|error| Err(crashed("Member", &error)));
+                match &result {
+                    Ok(list) => log::info!(
+                        "Group members: received={} admins={} total={} hidden={} shown={}",
+                        list.received,
+                        list.members.iter().filter(|member| !member.role.is_empty()).count(),
+                        list.total,
+                        list.hidden,
+                        list.members.len()
+                    ),
+                    Err(message) => log::error!("Could not load group members: {message}"),
+                }
+                core.set_busy(&mut lock(&core.flags), false);
+                core.emit(UiEvent::Members(result));
+            });
+        true
+    }
+
+    /// Loads the next older page of a group or My Cloud. `false` if it was refused, and then no
+    /// `Older` event follows.
+    pub fn load_older(self: &Arc<Self>, thread_id: i64, is_group: bool) -> bool {
+        {
+            let mut flags = lock(&self.flags);
+            if flags.older_loading || !flags.signed_in {
+                return false;
+            }
+            flags.older_loading = true;
+        }
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let result = tokio::spawn(finish_load_older(core.env.clone(), thread_id, is_group))
+                    .await
+                    .unwrap_or_else(|error| Err(crashed("Older-message", &error)));
+                if let Err(error) = &result {
+                    log::warn!("Could not load older messages: {error}");
+                }
+                lock(&core.flags).older_loading = false;
+                core.emit(UiEvent::Older {
+                    thread_id,
+                    result: result.map(|(messages, more)| (message_rows(&messages), more)),
+                });
+            });
+        true
+    }
+
+    /// Loads a picture, made smaller if a side is longer than `max_size` pixels.
+    pub fn load_picture(self: &Arc<Self>, url: String, max_size: u32) {
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let result = match &core.pictures {
+                    Ok(client) => client.fetch_picture(&url, max_size).await,
+                    Err(error) => Err(error.clone()),
+                };
+                match &result {
+                    Ok(picture) => log::info!(
+                        "Loaded a picture, {}x{}, limit {max_size}",
+                        picture.width(),
+                        picture.height()
+                    ),
+                    Err(error) => log::warn!("Could not load a picture, limit {max_size}: {error}"),
+                }
+                core.emit(UiEvent::Picture { url, max_size, picture: result.ok() });
+            });
+    }
+}
+
+fn conversations(items: Vec<ChatPreview>) -> Vec<Conversation> {
+    let history = lock(&HISTORY);
+    items
+        .into_iter()
+        .map(|item| Conversation {
+            id: item.thread_id,
+            is_group: item.is_group,
+            unread: item.messages.last().is_some_and(|last| history.is_unread(last)),
+            loads_older: history::loads_older(item.thread_id, item.is_group),
+            last_ts_ms: item.last_ts_ms,
+            messages: message_rows(&item.messages),
+            title: item.title,
+            preview: item.preview,
+        })
+        .collect()
+}
+
+fn message_rows(messages: &[ChatMessage]) -> Vec<Message> {
+    messages
+        .iter()
+        .map(|message| Message {
+            id: message.id,
+            ts_ms: message.ts_ms,
+            sender: if message.is_group && !message.is_self {
+                message.sender_name.trim().to_string()
+            } else {
+                String::new()
+            },
+            text: mobile::chat_message_text(message),
+            link: mobile::message_link(message),
+            picture: message.picture.clone(),
+            from_me: message.is_self,
+        })
+        .collect()
 }
 
 fn prepare_env(data_dir: &Path) -> Result<Env, String> {
@@ -235,56 +568,24 @@ fn prepare_env(data_dir: &Path) -> Result<Env, String> {
     })
 }
 
-fn restore_session(ui: &AppWindow, data_dir: &Path) {
-    ui.set_status("Sign in with your Zalo phone number and password.".into());
-    let Ok(Some(text)) = read_text(&data_dir.join(SESSION_FILE)) else {
-        return;
-    };
-    let Ok(session) = serde_json::from_str::<SavedSession>(&text) else {
-        return;
-    };
-    if session.session_key.is_empty() {
-        return;
-    }
-    if let Some(object) = session.data.as_object() {
-        let fields: Vec<_> = object.iter().map(|(k, v)| describe_field(k, v)).collect();
-        // logcat cuts a long line, and this list is too long for one.
-        for part in fields.chunks(20) {
-            log::info!("Restored session fields: {}", part.join(", "));
-        }
-        log::info!(
-            "Restored session has zcid={} user_id={} send2me_id={}",
-            !session.zcid.trim().is_empty(),
-            object.contains_key("user_id"),
-            object.contains_key("send2me_id")
-        );
-    }
-    if let Some(key_set) = session.data.get("keySet") {
-        log::info!("Restored session keySet: {}", describe_object(key_set));
-    }
-    if let Some(servers) = session.data.get("socketServers") {
-        log::info!(
-            "Restored session socketServers: {}",
-            describe_object(servers)
-        );
-    }
-    ui.set_signed_in(true);
-    ui.set_account_id(session.account_name().into());
-}
-
 /// Asks Zalo to end the session, then signs out on this phone whatever it answers.
-fn log_out(ui: &AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, delete_messages: bool) {
-    if ui.get_logging_out() || !ui.get_signed_in() {
-        return;
+fn log_out(ui: &AppWindow, core: &Arc<Core>, attempt: Arc<Mutex<Attempt>>, delete_messages: bool) {
+    {
+        let mut flags = lock(&core.flags);
+        if flags.logging_out || !flags.signed_in {
+            return;
+        }
+        flags.logging_out = true;
     }
     LIVE.send_modify(|live| live.signed_in = false);
     ui.set_logging_out(true);
     let weak = ui.as_weak();
+    let core = core.clone();
     RUNTIME
         .get()
         .expect("runtime is initialized")
         .spawn(async move {
-            let request = tokio::spawn(end_session(env.clone()));
+            let request = tokio::spawn(end_session(core.env.clone()));
             let ended = match timeout(Duration::from_secs(15), request).await {
                 Ok(Ok(Ok(()))) => true,
                 Ok(Ok(Err(error))) => {
@@ -297,7 +598,7 @@ fn log_out(ui: &AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, delete_messag
                 }
             };
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                finish_log_out(&ui, &env, &attempt, delete_messages, ended);
+                finish_log_out(&ui, &core, &attempt, delete_messages, ended);
             });
         });
 }
@@ -321,13 +622,14 @@ async fn end_session(env: Env) -> Result<(), String> {
 
 fn finish_log_out(
     ui: &AppWindow,
-    env: &Env,
+    core: &Arc<Core>,
     attempt: &Mutex<Attempt>,
     delete_messages: bool,
     ended: bool,
 ) {
+    lock(&core.flags).logging_out = false;
     ui.set_logging_out(false);
-    if let Err(error) = std::fs::remove_file(env.data_dir.join(SESSION_FILE))
+    if let Err(error) = std::fs::remove_file(core.env.data_dir.join(SESSION_FILE))
         && error.kind() != std::io::ErrorKind::NotFound
     {
         log::error!("Could not remove the saved session: {error}");
@@ -336,7 +638,11 @@ fn finish_log_out(
         return;
     }
     lock(attempt).clear();
-    ui.set_busy(false);
+    {
+        let mut flags = lock(&core.flags);
+        core.set_busy(&mut flags, false);
+        flags.signed_in = false;
+    }
     ui.set_signed_in(false);
     ui.set_account_id(SharedString::default());
     ui.set_password(SharedString::default());
@@ -354,7 +660,7 @@ fn finish_log_out(
     };
     ui.set_error(!ended);
     // After the session is gone, so a load that is still running cannot save them again.
-    if delete_messages && let Err(error) = clear_history(&env.data_dir) {
+    if delete_messages && let Err(error) = clear_history(&core.env.data_dir) {
         log::error!("Could not delete saved messages: {error}");
         note.push_str(" Saved messages could not be deleted. To remove them, clear zrust's storage in Android settings.");
         ui.set_error(true);
@@ -362,8 +668,8 @@ fn finish_log_out(
     ui.set_status(note.into());
 }
 
-fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: Step) {
-    if ui.get_busy() {
+fn start_attempt(ui: AppWindow, core: Arc<Core>, attempt: Arc<Mutex<Attempt>>, step: Step) {
+    if lock(&core.flags).busy {
         return;
     }
     if step == Step::Fresh {
@@ -377,7 +683,7 @@ fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: St
     }
     let phone = ui.get_phone().trim().to_string();
     let password = ui.get_password().to_string();
-    ui.set_busy(true);
+    core.set_busy(&mut lock(&core.flags), true);
     ui.set_error(false);
     ui.set_status(
         match step {
@@ -388,8 +694,6 @@ fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: St
         .into(),
     );
 
-    let weak = ui.as_weak();
-    let env_for_ui = env.clone();
     RUNTIME
         .get()
         .expect("runtime is initialized")
@@ -399,21 +703,24 @@ fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: St
                 phone,
                 password,
                 attempt.clone(),
-                env,
+                core.env.clone(),
             ))
             .await
             {
                 Ok(event) => event,
                 Err(error) => UiEvent::Failed { message: crashed("Sign-in", &error) },
             };
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    apply_event(&ui, event);
-                    if ui.get_signed_in() {
-                        load_messages(ui.as_weak(), env_for_ui, None);
-                    }
-                }
-            });
+            let signed_in = matches!(event, UiEvent::SignedIn { .. });
+            {
+                let mut flags = lock(&core.flags);
+                core.set_busy(&mut flags, false);
+                flags.signed_in |= signed_in;
+            }
+            core.emit(event);
+            if signed_in {
+                LIVE.send_modify(|live| live.signed_in = true);
+                core.load_messages();
+            }
         });
 }
 
@@ -421,45 +728,6 @@ fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: St
 fn crashed(task: &str, error: &tokio::task::JoinError) -> String {
     log::error!("{task} task failed, panicked={}", error.is_panic());
     "Something went wrong in zrust. Try again.".to_string()
-}
-
-/// Restores the official app's backup first when there is a `backup_code`.
-fn load_messages(weak: slint::Weak<AppWindow>, env: Env, backup_code: Option<String>) {
-    let Some(ui) = weak.upgrade() else {
-        return;
-    };
-    if ui.get_busy() || !ui.get_signed_in() {
-        return;
-    }
-    ui.set_busy(true);
-    ui.set_error(false);
-    let restoring = backup_code.is_some();
-    ui.set_status(if restoring { "Restoring the backup..." } else { "Loading messages..." }.into());
-    RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(async move {
-            let task = tokio::spawn(async move {
-                let restored = match backup_code {
-                    Some(code) => finish_restore(&env, &code).await?,
-                    None => String::new(),
-                };
-                match finish_load_messages(env).await {
-                    Ok((items, note, complete)) => Ok((items, format!("{restored}{note}"), complete)),
-                    Err(error) => Err(format!("{restored}{error}")),
-                }
-            });
-            let event = match task.await {
-                Ok(Ok((items, note, complete))) => UiEvent::Messages { items, note, complete },
-                Ok(Err(message)) => UiEvent::MessagesFailed { message },
-                Err(error) => UiEvent::MessagesFailed { message: crashed("Inbox", &error) },
-            };
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    apply_event(&ui, event);
-                }
-            });
-        });
 }
 
 /// Keeps the chat socket open while the app is on screen, reconnecting with growing delays.
@@ -647,10 +915,13 @@ async fn run_live(
         // shortcut: every push reloads the whole inbox; show pushed messages directly if busy groups make this slow.
         reload_at = match finish_load_messages(env.clone()).await {
             Ok((items, note, true)) => {
+                let items = conversations(items);
                 let _ = weak.upgrade_in_event_loop(move |ui| {
                     if ui.get_signed_in() {
                         ui.set_load_failed(false);
-                        show_messages(&ui, items, note);
+                        show_messages(&ui, items);
+                        ui.set_status(note.into());
+                        ui.set_error(false);
                     }
                 });
                 None
@@ -779,12 +1050,19 @@ async fn send_media(
     deliver(message, Box::new(move |_| Ok(body))).await
 }
 
-fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &str) {
+fn send_message(ui: &AppWindow, core: &Arc<Core>, thread_id: SharedString, is_group: bool, text: &str) {
     let (Ok(id), text) = (thread_id.parse::<i64>(), text.trim().to_string()) else {
         return;
     };
-    if text.is_empty() || ui.get_sending() || !ui.get_signed_in() {
+    if text.is_empty() {
         return;
+    }
+    {
+        let mut flags = lock(&core.flags);
+        if flags.sending || !flags.signed_in {
+            return;
+        }
+        flags.sending = true;
     }
     ui.set_sending(true);
     ui.set_draft(SharedString::default());
@@ -796,6 +1074,7 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
     }
     SENDING.set(Some((thread_id.clone(), text.as_str().into())));
     let weak = ui.as_weak();
+    let core = core.clone();
     RUNTIME
         .get()
         .expect("runtime is initialized")
@@ -819,6 +1098,7 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
             )
             .await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
+                lock(&core.flags).sending = false;
                 ui.set_sending(false);
                 if SENDING.take().is_none() {
                     return; // logged out meanwhile
@@ -853,110 +1133,6 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
                     }
                     ui.set_status(named.into());
                     ui.set_error(true);
-                }
-            });
-        });
-}
-
-/// Remembers on this phone that the open conversation was read. Zalo is not told.
-fn mark_opened(ui: &AppWindow, env: Env) {
-    let open = ui.get_open_thread();
-    let (true, Ok(id)) = (open.unread, open.thread_id.parse::<i64>()) else {
-        return;
-    };
-    let rows = ui.get_messages();
-    if let Some((row, mut item)) =
-        rows.iter().enumerate().find(|(_, item)| item.thread_id == open.thread_id)
-    {
-        item.unread = false;
-        rows.set_row_data(row, item);
-    }
-    RUNTIME.get().expect("runtime is initialized").spawn_blocking(move || {
-        let mut history = lock(&HISTORY);
-        if history.mark_opened(id) {
-            save_history(&env, &history);
-        }
-    });
-}
-
-fn load_members(weak: slint::Weak<AppWindow>, env: Env, group_id: &str) {
-    let (Some(ui), Ok(group_id)) = (weak.upgrade(), group_id.parse::<i64>()) else {
-        return;
-    };
-    if ui.get_busy() || !ui.get_signed_in() {
-        return;
-    }
-    ui.set_busy(true);
-    ui.set_members(ModelRc::default());
-    ui.set_members_error(false);
-    ui.set_members_note("Loading members...".into());
-    RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(async move {
-            let result = tokio::spawn(async move {
-                let chat = read_chat_session(&env)?;
-                MobileClient::new()?.chat_group_members(&chat, group_id).await
-            })
-            .await
-            .unwrap_or_else(|error| Err(crashed("Member", &error)));
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    apply_event(&ui, UiEvent::Members(result));
-                }
-            });
-        });
-}
-
-/// Loads the next older page of a group or My Cloud when the user nears the top of the thread.
-fn load_older(ui: &AppWindow, env: Env, thread_id: SharedString, is_group: bool) {
-    let Ok(id) = thread_id.parse::<i64>() else {
-        return;
-    };
-    if ui.get_older_loading() || !ui.get_signed_in() {
-        return;
-    }
-    ui.set_older_loading(true);
-    ui.set_older_failed(false);
-    let weak = ui.as_weak();
-    RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(async move {
-            let result = tokio::spawn(finish_load_older(env.clone(), id, is_group))
-                .await
-                .unwrap_or_else(|error| Err(crashed("Older-message", &error)));
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.set_older_loading(false);
-                let mut open = ui.get_open_thread();
-                let still_open = open.thread_id == thread_id;
-                match result {
-                    Ok((messages, more)) => {
-                        let messages = thread_messages(&thread_id, &messages);
-                        let rows = ui.get_messages();
-                        for (row, mut item) in rows.iter().enumerate() {
-                            if item.thread_id == thread_id {
-                                item.messages = messages.clone();
-                                rows.set_row_data(row, item);
-                                break;
-                            }
-                        }
-                        if still_open {
-                            ui.set_older_done(!more);
-                            ui.set_older_arrived(messages.row_count() > open.messages.row_count());
-                            open.messages = messages;
-                            ui.set_open_thread(open);
-                        }
-                    }
-                    Err(error) => {
-                        log::warn!("Could not load older messages: {error}");
-                        ui.set_older_failed(still_open);
-                    }
-                }
-                // Another conversation was opened meanwhile and its own request was skipped.
-                let open = ui.get_open_thread();
-                if !still_open && open.loads_older {
-                    load_older(&ui, env, open.thread_id, !open.group_id.is_empty());
                 }
             });
         });

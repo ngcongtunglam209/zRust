@@ -3,6 +3,11 @@
 use super::*;
 use slint::{FilterModel, Rgba8Pixel, SharedPixelBuffer};
 
+// Longest side in pixels, which also tells the answers to `load_picture` apart.
+const AVATAR_SIZE: u32 = 160;
+const PICTURE_SIZE: u32 = 640;
+const PHOTO_SIZE: u32 = 2048;
+
 pub fn run(app: slint::android::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
@@ -17,21 +22,18 @@ pub fn run(app: slint::android::AndroidApp) {
         }
     })
     .expect("initialize Slint Android backend");
-    RUNTIME
-        .set(
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("create Tokio runtime"),
-        )
-        .ok();
 
     let ui = AppWindow::new().expect("create Slint window");
-    let env = match data_dir
+    let weak = ui.as_weak();
+    let on_event = move |core: &Arc<Core>, event| {
+        let core = core.clone();
+        let _ = weak.upgrade_in_event_loop(move |ui| apply_event(&ui, &core, event));
+    };
+    let core = match data_dir
         .ok_or_else(|| "app private storage is unavailable".to_string())
-        .and_then(|dir| prepare_env(&dir))
+        .and_then(|dir| Core::start(&dir, on_event))
     {
-        Ok(env) => env,
+        Ok(core) => core,
         Err(error) => {
             log::error!("Could not prepare app storage: {error}");
             ui.set_status(
@@ -43,65 +45,65 @@ pub fn run(app: slint::android::AndroidApp) {
             return;
         }
     };
-    restore_session(&ui, &env.data_dir);
-
     let attempt = Arc::new(Mutex::new(Attempt::default()));
-    wire_callbacks(&ui, &env, &attempt);
-    if ui.get_signed_in() {
-        load_messages(ui.as_weak(), env.clone(), None);
-        LIVE.send_modify(|live| live.signed_in = true);
+    wire_callbacks(&ui, &core, &attempt);
+    ui.set_status("Sign in with your Zalo phone number and password.".into());
+    if let Some(account) = core.restore_session() {
+        ui.set_signed_in(true);
+        ui.set_account_id(account.into());
     }
     let live = RUNTIME
         .get()
         .expect("runtime is initialized")
-        .spawn(keep_live(ui.as_weak(), env));
+        .spawn(keep_live(ui.as_weak(), core.env.clone()));
     let result = ui.run();
     // Android can reopen the activity in this process; a second socket would get the first one kicked.
     live.abort();
     result.expect("run Slint event loop");
 }
 
-fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
+fn wire_callbacks(ui: &AppWindow, core: &Arc<Core>, attempt: &Arc<Mutex<Attempt>>) {
     {
         let weak = ui.as_weak();
-        let env = env.clone();
+        let core = core.clone();
         let attempt = attempt.clone();
         ui.on_login(move || {
             if let Some(ui) = weak.upgrade() {
-                start_attempt(ui, env.clone(), attempt.clone(), Step::Fresh);
+                start_attempt(ui, core.clone(), attempt.clone(), Step::Fresh);
             }
         });
     }
     {
         let weak = ui.as_weak();
-        let env = env.clone();
+        let core = core.clone();
         let attempt = attempt.clone();
         ui.on_submit_question(move || {
             if let Some(ui) = weak.upgrade() {
-                start_attempt(ui, env.clone(), attempt.clone(), Step::Question);
+                start_attempt(ui, core.clone(), attempt.clone(), Step::Question);
             }
         });
     }
     {
         let weak = ui.as_weak();
-        let env = env.clone();
+        let core = core.clone();
         let attempt = attempt.clone();
         ui.on_submit_captcha(move |answer| {
             if let Some(ui) = weak.upgrade() {
                 log::info!("Captcha answer received ({} characters)", answer.chars().count());
                 lock(&attempt).captcha_answer = answer.to_string();
-                start_attempt(ui, env.clone(), attempt.clone(), Step::Captcha);
+                start_attempt(ui, core.clone(), attempt.clone(), Step::Captcha);
             }
         });
     }
     {
         let weak = ui.as_weak();
+        let core = core.clone();
         let attempt = attempt.clone();
         ui.on_toggle_choice(move |index| {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if ui.get_busy() {
+            if lock(&core.flags).busy {
                 return;
             }
             let selected = {
@@ -142,12 +144,13 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
     }
     {
         let weak = ui.as_weak();
+        let core = core.clone();
         let attempt = attempt.clone();
         ui.on_cancel_challenge(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if ui.get_busy() {
+            if lock(&core.flags).busy {
                 return;
             }
             lock(&attempt).clear();
@@ -159,37 +162,36 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
         });
     }
     {
+        let core = core.clone();
+        ui.on_refresh_messages(move || core.load_messages());
+    }
+    {
+        let core = core.clone();
+        ui.on_backup_needs_code(move || core.backup_needs_code());
+    }
+    {
+        let core = core.clone();
+        ui.on_restore_backup(move |code| core.restore_backup(&code));
+    }
+    {
         let weak = ui.as_weak();
-        let env = env.clone();
-        ui.on_refresh_messages(move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            if ui.get_busy() || !ui.get_signed_in() {
-                return;
+        let core = core.clone();
+        ui.on_load_members(move |group_id| {
+            if let (Some(ui), Ok(group_id)) = (weak.upgrade(), group_id.parse())
+                && core.load_members(group_id)
+            {
+                ui.set_members(ModelRc::default());
+                ui.set_members_error(false);
+                ui.set_members_note("Loading members...".into());
             }
-            load_messages(ui.as_weak(), env.clone(), None);
         });
     }
     {
         let weak = ui.as_weak();
-        let env = env.clone();
-        let env_for_lock = env.clone();
-        ui.on_backup_needs_code(move || backup_lock(&env_for_lock) != Some(4));
-        ui.on_restore_backup(move |code| {
-            load_messages(weak.clone(), env.clone(), Some(code.split_whitespace().collect()));
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let env = env.clone();
-        ui.on_load_members(move |group_id| load_members(weak.clone(), env.clone(), &group_id));
-    }
-    {
-        let weak = ui.as_weak();
+        let core = core.clone();
         ui.on_send_message(move |thread_id, is_group, text| {
             if let Some(ui) = weak.upgrade() {
-                send_message(&ui, thread_id, is_group, &text);
+                send_message(&ui, &core, thread_id, is_group, &text);
             }
         });
     }
@@ -215,59 +217,65 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
     });
     {
         let weak = ui.as_weak();
-        let env = env.clone();
+        let core = core.clone();
         ui.on_thread_opened(move || {
             if let Some(ui) = weak.upgrade() {
-                mark_opened(&ui, env.clone());
+                mark_opened(&ui, &core);
             }
         });
     }
-    match MobileClient::new() {
-        Ok(client) => {
-            let weak = ui.as_weak();
-            let client = Arc::new(client);
-            {
-                let weak = weak.clone();
-                let client = client.clone();
-                ui.on_open_photo(move |url| open_photo(&weak, &client, url));
+    {
+        let weak = ui.as_weak();
+        let core = core.clone();
+        ui.on_open_photo(move |url| {
+            if let Some(ui) = weak.upgrade() {
+                open_photo(&ui, &core, url);
             }
-            ui.on_picture(move |url, _version| picture(&weak, &client, url));
-            ui.on_picture_failed(|url, _version| picture_failed(&url));
-            let weak = ui.as_weak();
-            ui.on_retry_pictures(move || {
-                if let Some(ui) = weak.upgrade() {
-                    retry_pictures(&ui);
-                }
-            });
-        }
-        Err(error) => log::warn!("Could not start the picture client: {error}"),
+        });
+    }
+    {
+        let core = core.clone();
+        ui.on_picture(move |url, _version| picture(&core, url));
+    }
+    ui.on_picture_failed(|url, _version| picture_failed(&url));
+    {
+        let weak = ui.as_weak();
+        ui.on_retry_pictures(move || {
+            if let Some(ui) = weak.upgrade() {
+                retry_pictures(&ui);
+            }
+        });
     }
     {
         let weak = ui.as_weak();
-        let env = env.clone();
+        let core = core.clone();
         ui.on_load_older(move |thread_id, is_group| {
             if let Some(ui) = weak.upgrade() {
-                load_older(&ui, env.clone(), thread_id, is_group);
+                load_older(&ui, &core, &thread_id, is_group);
             }
         });
     }
     {
         let weak = ui.as_weak();
-        let env = env.clone();
+        let core = core.clone();
         let attempt = attempt.clone();
         ui.on_log_out(move |delete_messages| {
             if let Some(ui) = weak.upgrade() {
-                log_out(&ui, env.clone(), attempt.clone(), delete_messages);
+                log_out(&ui, &core, attempt.clone(), delete_messages);
             }
         });
     }
 }
 
-pub fn apply_event(ui: &AppWindow, event: UiEvent) {
-    ui.set_busy(false);
+fn apply_event(ui: &AppWindow, core: &Arc<Core>, event: UiEvent) {
     match event {
-        // A load that outlived the log-out must not replace its note.
-        UiEvent::Messages { .. } | UiEvent::MessagesFailed { .. } if !ui.get_signed_in() => {}
+        UiEvent::Busy(busy) => ui.set_busy(busy),
+        // Sent just before the log-out, which must keep its note and empty list.
+        UiEvent::Inbox(_) | UiEvent::LoadFailed(_) | UiEvent::Status { .. } if !ui.get_signed_in() => {}
+        UiEvent::Status { text, error } => {
+            ui.set_status(text.into());
+            ui.set_error(error);
+        }
         UiEvent::AskQuestion {
             title,
             message,
@@ -281,7 +289,7 @@ pub fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_question_message(message.into());
             set_choices(ui, &choices);
             ui.set_required_count(required as i32);
-            load_avatars(ui, &choices);
+            load_avatars(core, &choices);
             ui.set_error(rejection.is_some());
             ui.set_status(
                 match rejection {
@@ -314,28 +322,15 @@ pub fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_phone(SharedString::default());
             ui.set_password(SharedString::default());
             ui.set_captcha_answer(SharedString::default());
-            LIVE.send_modify(|live| live.signed_in = true);
             log::info!("Phone sign-in succeeded");
         }
-        UiEvent::Messages { items, note, complete } => {
-            ui.set_load_failed(!complete);
-            show_messages(ui, items, note);
-        }
-        UiEvent::MessagesFailed { message } => {
-            ui.set_load_failed(true);
-            log::error!("Could not load messages: {message}");
-            ui.set_status(message.into());
-            ui.set_error(true);
+        UiEvent::Inbox(items) => show_messages(ui, items),
+        UiEvent::LoadFailed(failed) => ui.set_load_failed(failed),
+        UiEvent::Older { thread_id, result } => show_older(ui, core, thread_id, result),
+        UiEvent::Picture { url, max_size, picture } => {
+            show_picture(ui, &url, max_size, picture.as_ref().map(to_image));
         }
         UiEvent::Members(Ok(list)) => {
-            log::info!(
-                "Group members: received={} admins={} total={} hidden={} shown={}",
-                list.received,
-                list.members.iter().filter(|member| !member.role.is_empty()).count(),
-                list.total,
-                list.hidden,
-                list.members.len()
-            );
             ui.set_members_note(
                 if list.hidden {
                     format!(
@@ -360,7 +355,6 @@ pub fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_members(ModelRc::new(VecModel::from(members)));
         }
         UiEvent::Members(Err(message)) => {
-            log::error!("Could not load group members: {message}");
             ui.set_members_note(message.into());
             ui.set_members_error(true);
         }
@@ -369,6 +363,67 @@ pub fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_status(message.into());
             ui.set_error(true);
         }
+    }
+}
+
+/// Marks the open conversation as read.
+fn mark_opened(ui: &AppWindow, core: &Arc<Core>) {
+    let open = ui.get_open_thread();
+    let (true, Ok(id)) = (open.unread, open.thread_id.parse()) else {
+        return;
+    };
+    let rows = ui.get_messages();
+    if let Some((row, mut item)) =
+        rows.iter().enumerate().find(|(_, item)| item.thread_id == open.thread_id)
+    {
+        item.unread = false;
+        rows.set_row_data(row, item);
+    }
+    core.mark_opened(id);
+}
+
+/// Loads older messages when the user nears the top of the thread.
+fn load_older(ui: &AppWindow, core: &Arc<Core>, thread_id: &str, is_group: bool) {
+    if thread_id.parse().is_ok_and(|id| core.load_older(id, is_group)) {
+        ui.set_older_loading(true);
+        ui.set_older_failed(false);
+    }
+}
+
+fn show_older(
+    ui: &AppWindow,
+    core: &Arc<Core>,
+    thread_id: i64,
+    result: Result<(Vec<Message>, bool), String>,
+) {
+    ui.set_older_loading(false);
+    let thread_id = thread_id.to_string();
+    let mut open = ui.get_open_thread();
+    let still_open = open.thread_id == thread_id;
+    match result {
+        Ok((messages, more)) => {
+            let messages = thread_messages(&thread_id, messages);
+            let rows = ui.get_messages();
+            for (row, mut item) in rows.iter().enumerate() {
+                if item.thread_id == thread_id {
+                    item.messages = messages.clone();
+                    rows.set_row_data(row, item);
+                    break;
+                }
+            }
+            if still_open {
+                ui.set_older_done(!more);
+                ui.set_older_arrived(messages.row_count() > open.messages.row_count());
+                open.messages = messages;
+                ui.set_open_thread(open);
+            }
+        }
+        Err(_) => ui.set_older_failed(still_open),
+    }
+    // Another conversation was opened meanwhile and its own request was skipped.
+    let open = ui.get_open_thread();
+    if !still_open && open.loads_older {
+        load_older(ui, core, &open.thread_id, !open.group_id.is_empty());
     }
 }
 
@@ -411,13 +466,13 @@ pub fn finish_sending(messages: &ModelRc<ThreadMessage>, sent: bool) {
 
 // shortcut: a sent one-to-one message can show twice until the next reload, if one finishes just before
 // `SENDING` is cleared; match them by client ID if it is noticed.
-pub fn thread_messages(thread_id: &str, messages: &[ChatMessage]) -> ModelRc<ThreadMessage> {
+fn thread_messages(thread_id: &str, messages: Vec<Message>) -> ModelRc<ThreadMessage> {
     let now = chrono::Local::now();
     let mut last_day = String::new();
     let messages: Vec<ThreadMessage> = messages
-        .iter()
+        .into_iter()
         .map(|message| ThreadMessage {
-            link: mobile::message_link(message).into(),
+            link: message.link.into(),
             time: times::clock(message.ts_ms, &now).into(),
             day: {
                 let day = times::day(message.ts_ms, &now);
@@ -428,14 +483,10 @@ pub fn thread_messages(thread_id: &str, messages: &[ChatMessage]) -> ModelRc<Thr
                     day.into()
                 }
             },
-            sender: if message.is_group && !message.is_self {
-                message.sender_name.trim().into()
-            } else {
-                SharedString::default()
-            },
-            text: mobile::chat_message_text(message).into(),
-            from_me: message.is_self,
-            picture: message.picture.as_str().into(),
+            sender: message.sender.into(),
+            text: message.text.into(),
+            from_me: message.from_me,
+            picture: message.picture.into(),
         })
         .collect();
     let rows = VecModel::from(messages);
@@ -447,18 +498,18 @@ pub fn thread_messages(thread_id: &str, messages: &[ChatMessage]) -> ModelRc<Thr
     ModelRc::new(rows)
 }
 
-pub fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
+pub fn show_messages(ui: &AppWindow, items: Vec<Conversation>) {
     let now = chrono::Local::now();
-    let history = lock(&HISTORY);
     let items: Vec<MessageItem> = items
         .into_iter()
         .map(|item| {
+            let id = item.id.to_string();
             MessageItem {
-                loads_older: history::loads_older(item.thread_id, item.is_group),
-                unread: item.messages.last().is_some_and(|last| history.is_unread(last)),
-                thread_id: item.thread_id.to_string().into(),
+                loads_older: item.loads_older,
+                unread: item.unread,
+                thread_id: id.as_str().into(),
                 group_id: if item.is_group {
-                    item.thread_id.to_string().into()
+                    id.as_str().into()
                 } else {
                     SharedString::default()
                 },
@@ -466,11 +517,10 @@ pub fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
                 title: item.title.into(),
                 time: times::inbox(item.last_ts_ms, &now).into(),
                 preview: item.preview.into(),
-                messages: thread_messages(&item.thread_id.to_string(), &item.messages),
+                messages: thread_messages(&id, item.messages),
             }
         })
         .collect();
-    drop(history);
     let open = ui.get_open_thread().thread_id;
     if let Some(item) = items.iter().find(|item| item.thread_id == open) {
         ui.set_open_thread(item.clone());
@@ -479,8 +529,6 @@ pub fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
     if ui.get_thread_open() {
         ui.invoke_thread_opened();
     }
-    ui.set_status(note.into());
-    ui.set_error(false);
 }
 
 fn clear_challenges(ui: &AppWindow) {
@@ -515,54 +563,15 @@ fn set_choices(ui: &AppWindow, choices: &[Choice]) {
 }
 
 /// Pictures are optional: a failure leaves the initial in place and never blocks the sign-in.
-fn load_avatars(ui: &AppWindow, choices: &[Choice]) {
+fn load_avatars(core: &Arc<Core>, choices: &[Choice]) {
     let urls: HashSet<String> = choices
         .iter()
         .map(|choice| choice.avatar_url.clone())
         .filter(|url| !url.is_empty())
         .collect();
     log::info!("Loading {} pictures for {} choices", urls.len(), choices.len());
-    if urls.is_empty() {
-        return;
-    }
-    let client = match MobileClient::new() {
-        Ok(client) => Arc::new(client),
-        Err(error) => {
-            log::warn!("Could not start the picture client: {error}");
-            return;
-        }
-    };
     for url in urls {
-        let weak = ui.as_weak();
-        let client = client.clone();
-        RUNTIME
-            .get()
-            .expect("runtime is initialized")
-            .spawn(async move {
-                let picture = match client.fetch_picture(&url, 160).await {
-                    Ok(picture) => picture,
-                    Err(error) => {
-                        log::warn!("Could not load a choice picture: {error}");
-                        return;
-                    }
-                };
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = weak.upgrade() else {
-                        return;
-                    };
-                    let image = to_image(&picture);
-                    // Matched by URL because a newer question may have replaced the rows.
-                    let choices = ui.get_choices();
-                    for row in 0..choices.row_count() {
-                        if let Some(mut item) = choices.row_data(row)
-                            && item.avatar_url.as_str() == url
-                        {
-                            item.avatar = image.clone();
-                            choices.set_row_data(row, item);
-                        }
-                    }
-                });
-            });
+        core.load_picture(url, AVATAR_SIZE);
     }
 }
 
@@ -576,7 +585,7 @@ fn to_image(picture: &image::RgbaImage) -> Image {
 
 /// The picture if it is loaded. Otherwise empty, and `picture-version` changes once it is.
 // shortcut: kept in memory only, save them as files if loading them again uses too much data.
-fn picture(weak: &slint::Weak<AppWindow>, client: &Arc<MobileClient>, url: SharedString) -> Image {
+fn picture(core: &Arc<Core>, url: SharedString) -> Image {
     let held = PICTURES.with_borrow_mut(|pictures| {
         let held = pictures.iter().find(|(held, _)| *held == url).map(|(_, image)| image.clone());
         if held.is_none() {
@@ -589,62 +598,44 @@ fn picture(weak: &slint::Weak<AppWindow>, client: &Arc<MobileClient>, url: Share
     });
     match held {
         Some(Picture::Loaded(image)) => return image,
-        Some(_) => return Image::default(),
-        None => {}
+        Some(_) => {}
+        None => core.load_picture(url.into(), PICTURE_SIZE),
     }
-    let weak = weak.clone();
-    let client = client.clone();
-    RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(async move {
-            let result = client.fetch_picture(&url, 640).await;
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                let picture = match result {
-                    Ok(picture) => {
-                        log::info!("Loaded a chat picture, {}x{}", picture.width(), picture.height());
-                        Picture::Loaded(to_image(&picture))
-                    }
-                    Err(error) => {
-                        log::warn!("Could not load a chat picture: {error}");
-                        Picture::Failed
-                    }
-                };
-                PICTURES.with_borrow_mut(|pictures| {
-                    if let Some(held) = pictures.iter_mut().find(|(held, _)| *held == url) {
-                        held.1 = picture;
-                    }
-                });
-                ui.set_picture_version(ui.get_picture_version() + 1);
-            });
-        });
     Image::default()
 }
 
-/// Shows the picture as large as it fits, at once in the size held and then sharper.
-fn open_photo(weak: &slint::Weak<AppWindow>, client: &Arc<MobileClient>, url: SharedString) {
-    let Some(ui) = weak.upgrade() else {
-        return;
-    };
-    ui.set_photo(picture(weak, client, url.clone()));
-    ui.set_photo_address(url.clone());
-    let weak = weak.clone();
-    let client = client.clone();
-    RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(async move {
-            match client.fetch_picture(&url, 2048).await {
-                Ok(picture) => {
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        if ui.get_photo_address() == url {
-                            ui.set_photo(to_image(&picture));
-                        }
-                    });
+fn show_picture(ui: &AppWindow, url: &str, max_size: u32, image: Option<Image>) {
+    match (max_size, image) {
+        (AVATAR_SIZE, Some(image)) => {
+            // Matched by URL because a newer question may have replaced the rows.
+            let choices = ui.get_choices();
+            for row in 0..choices.row_count() {
+                if let Some(mut item) = choices.row_data(row)
+                    && item.avatar_url == url
+                {
+                    item.avatar = image.clone();
+                    choices.set_row_data(row, item);
                 }
-                Err(error) => log::warn!("Could not load a sharper picture: {error}"),
             }
-        });
+        }
+        (PICTURE_SIZE, image) => {
+            PICTURES.with_borrow_mut(|pictures| {
+                if let Some(held) = pictures.iter_mut().find(|(held, _)| held == url) {
+                    held.1 = image.map_or(Picture::Failed, Picture::Loaded);
+                }
+            });
+            ui.set_picture_version(ui.get_picture_version() + 1);
+        }
+        (PHOTO_SIZE, Some(image)) if ui.get_photo_address() == url => ui.set_photo(image),
+        _ => {}
+    }
+}
+
+/// Shows the picture as large as it fits, at once in the size held and then sharper.
+fn open_photo(ui: &AppWindow, core: &Arc<Core>, url: SharedString) {
+    ui.set_photo(picture(core, url.clone()));
+    ui.set_photo_address(url.clone());
+    core.load_picture(url.into(), PHOTO_SIZE);
 }
 
 fn picture_failed(url: &str) -> bool {
