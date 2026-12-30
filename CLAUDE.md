@@ -88,7 +88,7 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 
 ### Sending (`send_message` + `run_live` in `src/android.rs`)
 
-The UI calls `send_message`, which hands the text to `run_live` through `OUTBOX` and waits 20 seconds. One-to-one text and My Cloud use command 113 with a `CrypKey`-encrypted body, groups use command 201 with plain UTF-8 (`mobile::outgoing_text`).
+The UI calls `send_message`, which calls `deliver`: it hands the message and a function that builds its body to `run_live` through `OUTBOX` and waits 20 seconds. Anything else to send goes through `deliver` too. One-to-one text and My Cloud use command 113 with a `CrypKey`-encrypted body, groups use command 201 with plain UTF-8 (`mobile::outgoing_text`).
 
 - Only an answer of message type 4 with code 0 and the same `seq` means sent. Anything else is shown as refused or unconfirmed, and the draft stays; never resend automatically.
 - A confirmed one-to-one message is saved with `id` 0, because `femc` does not return it; `add_pushed` fills in the ID by `cli_id` when Zalo sends it back. Group and My Cloud messages come back with the reload instead.
