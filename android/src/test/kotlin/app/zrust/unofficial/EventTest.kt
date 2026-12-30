@@ -62,7 +62,7 @@ class EventTest {
 
     @Test
     fun signingOutLeavesNothingOnTheScreen() {
-        val state = AppState(FakeCore())
+        val state = AppState(QuietCore())
         events.forEach(state::onEvent)
         state.onEvent(Event.SignedIn("made up"))
         state.onEvent(all<Event.Inbox>().single())

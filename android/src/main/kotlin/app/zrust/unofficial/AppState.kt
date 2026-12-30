@@ -30,7 +30,7 @@ class AppState(val core: Core) {
         private set
 
     val inbox = InboxState()
-    val signIn = SignInState()
+    val signIn = SignInState(core)
     val members = MembersState()
     val accountPage = AccountState()
 

@@ -7,10 +7,20 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** The made-up core without its thread, which only Android has. It notes which pictures are wanted. */
+class QuietCore : Core by FakeCore() {
+    val wanted = mutableListOf<String>()
+
+    override fun loadPicture(url: String, maxSize: Int) {
+        wanted += url
+    }
+}
+
 class SignInTest {
-    private val state = AppState(FakeCore())
+    private val core = QuietCore()
+    private val state = AppState(core)
     private val signIn = state.signIn
-    private val question = Event.AskQuestion("Who?", "", MADE_UP_CHOICES, 2, null)
+    private val question = Event.AskQuestion("Who?", "", listOf("a", "", "b", "a").map { Choice("Test", it) }, 2, null)
     private val captcha = Event.AskCaptcha(Pixels(1, 1, ByteArray(4)))
 
     private fun type() {
@@ -24,8 +34,9 @@ class SignInTest {
         state.onEvent(Event.Status("Signing in...", false))
         state.onEvent(question)
         assertEquals("", state.status)
-        assertEquals(MADE_UP_CHOICES.size, signIn.selected.size)
-        state.onEvent(Event.ChoicesSelected(MADE_UP_CHOICES.map { true }))
+        assertEquals(4, signIn.selected.size)
+        assertEquals(listOf("a", "b"), core.wanted)
+        state.onEvent(Event.ChoicesSelected(List(4) { true }))
         state.onEvent(question.copy(rejection = "Wrong."))
         assertTrue(signIn.selected.none { it })
 

@@ -32,6 +32,7 @@
     <string name="security_check">Security check</string>
     <string name="captcha_task">Type the characters shown in the image.</string>
     <string name="captcha_needed">Zalo needs a captcha before this sign-in can continue.</string>
+    <string name="captcha_image">Captcha image</string>
     <string name="captcha_answer">Characters in the image</string>
     <string name="submit_captcha">Submit captcha</string>
     <string name="password_in_memory">Your password stays in memory only for this sign-in attempt.</string>

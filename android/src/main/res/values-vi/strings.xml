@@ -31,6 +31,7 @@
     <string name="security_check">Kiểm tra bảo mật</string>
     <string name="captcha_task">Nhập các ký tự trong hình.</string>
     <string name="captcha_needed">Zalo cần bạn nhập mã captcha để đăng nhập tiếp.</string>
+    <string name="captcha_image">Hình captcha</string>
     <string name="captcha_answer">Ký tự trong hình</string>
     <string name="submit_captcha">Gửi mã captcha</string>
     <string name="password_in_memory">Mật khẩu chỉ được giữ trong bộ nhớ tạm cho lần đăng nhập này.</string>

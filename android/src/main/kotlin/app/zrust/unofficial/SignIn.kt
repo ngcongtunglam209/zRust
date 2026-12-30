@@ -1,6 +1,7 @@
 package app.zrust.unofficial
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -33,10 +35,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -50,8 +55,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Longest side of a friend's picture in pixels, which also tells it apart from the pictures of chats. */
+private const val AVATAR_SIZE = 160
+
 /** Kept in memory only. The core wants the phone number and password again with every step. */
-class SignInState {
+class SignInState(private val core: Core) {
     var phone by mutableStateOf("")
     var password by mutableStateOf("")
     var captchaAnswer by mutableStateOf("")
@@ -64,13 +72,24 @@ class SignInState {
     var selected by mutableStateOf<List<Boolean>>(emptyList())
         private set
 
+    /** Pictures of the choices by address, as they arrive. Without one, the letter stays. */
+    var avatars by mutableStateOf<Map<String, ImageBitmap>>(emptyMap())
+        private set
+
     fun onEvent(event: Event) {
         when (event) {
             is Event.AskQuestion -> {
                 question = event
                 selected = event.choices.map { false }
                 captcha = null
+                avatars = emptyMap()
+                event.choices.map { it.avatarUrl }.filter { it.isNotEmpty() }.distinct()
+                    .forEach { core.loadPicture(it, AVATAR_SIZE) }
             }
+            is Event.Picture ->
+                if (event.maxSize == AVATAR_SIZE && event.picture != null && question != null) {
+                    avatars += event.url to event.picture.toImage()
+                }
             is Event.ChoicesSelected -> selected = event.selected
             is Event.AskCaptcha -> {
                 question = null
@@ -92,6 +111,7 @@ class SignInState {
         question = null
         captcha = null
         selected = emptyList()
+        avatars = emptyMap()
     }
 }
 
@@ -99,10 +119,11 @@ class SignInState {
 fun SignInScreen(state: AppState) {
     val signIn = state.signIn
     val question = signIn.question
+    val captcha = signIn.captcha
     var startOver by rememberSaveable { mutableStateOf(false) }
-    BackHandler(question != null || signIn.captcha != null) { startOver = !startOver && !state.busy }
+    BackHandler(question != null || captcha != null) { startOver = !startOver && !state.busy }
     when {
-        question == null && signIn.captcha == null -> SignInForm(state)
+        question == null && captcha == null -> SignInForm(state)
         startOver -> Page {
             Text(stringResource(R.string.start_over_question), fontSize = 17.sp)
             WideButton(stringResource(R.string.continue_check), { startOver = false }, primary = true)
@@ -112,7 +133,7 @@ fun SignInScreen(state: AppState) {
             })
         }
         question != null -> key(question) { Question(state, question) } // a reloaded list starts at its top
-        else -> Captcha(state)
+        captcha != null -> Captcha(state, captcha)
     }
 }
 
@@ -190,7 +211,7 @@ private fun Question(state: AppState, question: Event.AskQuestion) {
                     }
                 }
                 itemsIndexed(question.choices) { index, choice ->
-                    ChoiceRow(choice, selected[index], question.required == 1, !state.busy) {
+                    ChoiceRow(choice, state.signIn.avatars[choice.avatarUrl], selected[index], question.required == 1, !state.busy) {
                         state.core.toggleChoice(index)
                     }
                 }
@@ -236,7 +257,14 @@ private fun AnswerButtons(state: AppState, question: Event.AskQuestion) {
 }
 
 @Composable
-private fun ChoiceRow(choice: Choice, selected: Boolean, single: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ChoiceRow(
+    choice: Choice,
+    picture: ImageBitmap?,
+    selected: Boolean,
+    single: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
     val choose = if (single) {
         Modifier.selectable(selected, enabled, Role.RadioButton, onClick = onClick)
     } else {
@@ -248,7 +276,7 @@ private fun ChoiceRow(choice: Choice, selected: Boolean, single: Boolean, enable
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(choice.label)
+            Avatar(choice.label, picture = picture)
             Text(choice.label, Modifier.weight(1f), fontSize = 17.sp)
             if (single) RadioButton(selected, null, enabled = enabled) else Checkbox(selected, null, enabled = enabled)
         }
@@ -257,7 +285,7 @@ private fun ChoiceRow(choice: Choice, selected: Boolean, single: Boolean, enable
 }
 
 @Composable
-private fun Captcha(state: AppState) {
+private fun Captcha(state: AppState, captcha: Pixels) {
     val signIn = state.signIn
     val submit = { state.core.answerCaptcha(signIn.phone, signIn.password, signIn.captchaAnswer) }
     Page {
@@ -268,6 +296,12 @@ private fun Captcha(state: AppState) {
             fontSize = 22.sp,
             lineHeight = 28.sp,
             fontWeight = FontWeight.SemiBold,
+        )
+        Image(
+            remember(captcha) { captcha.toImage() },
+            stringResource(R.string.captcha_image),
+            // White, because the characters can be dark on a transparent picture.
+            Modifier.fillMaxWidth().height(96.dp).background(Color.White),
         )
         OutlinedTextField(
             value = signIn.captchaAnswer,
