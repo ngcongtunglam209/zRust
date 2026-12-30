@@ -675,10 +675,18 @@ impl Core {
                     ),
                     Err(message) => log::error!("Could not load group members: {message}"),
                 }
-                core.set_busy(&mut lock(&core.flags), false);
-                core.emit(UiEvent::Members(result));
+                core.finish_load_members(result);
             });
         true
+    }
+
+    fn finish_load_members(self: &Arc<Self>, result: Result<GroupMembers, String>) {
+        let mut flags = lock(&self.flags);
+        // The event does not name the group, so it must come before another request can start.
+        if flags.signed_in {
+            self.emit(UiEvent::Members(result));
+        }
+        self.set_busy(&mut flags, false);
     }
 
     /// Loads the next older page of a group or My Cloud. `false` if it was refused, and then no
@@ -2222,6 +2230,23 @@ mod tests {
         });
         assert!(items[0].messages[0].sending && items[0].messages[0].text == "again");
         assert!(items[1].messages.is_empty());
+        core.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn members_come_before_the_next_request_and_not_after_a_log_out() {
+        let (core, events, dir) = start("members");
+        while events.try_recv().is_ok() {}
+        for signed_in in [true, false] {
+            *lock(&core.flags) = Flags { busy: true, signed_in, ..Flags::default() };
+            core.finish_load_members(Err("No".to_string()));
+            if signed_in {
+                assert!(matches!(events.try_recv(), Ok(UiEvent::Members(Err(_)))));
+            }
+            assert!(matches!(events.try_recv(), Ok(UiEvent::Busy(false))));
+            assert!(events.try_recv().is_err() && !lock(&core.flags).busy);
+        }
         core.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }

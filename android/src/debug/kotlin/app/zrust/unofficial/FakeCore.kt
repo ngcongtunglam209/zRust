@@ -117,8 +117,8 @@ class FakeCore : Core {
     override fun loadMembers(groupId: Long): Boolean {
         emit(Event.Busy(true))
         later {
-            emit(Event.Busy(false))
             emit(Event.Members(MADE_UP_MEMBERS, MADE_UP_MEMBERS.size, 45, hidden = false))
+            emit(Event.Busy(false))
         }
         return true
     }
