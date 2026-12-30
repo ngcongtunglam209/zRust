@@ -2066,9 +2066,9 @@ pub fn chat_message_text(message: &ChatMessage) -> String {
         "webchat" => "[Message]",
         "chat.photo" | "photo" => "[Photo]",
         "chat.sticker" | "sticker" => "[Sticker]",
-        "chat.voice" | "voice" => "[Voice message]",
-        "chat.video" | "video" => "[Video]",
-        "chat.file" | "file" => "[File]",
+        "chat.voice" | "voice" => "[Voice message] Can't be played here yet",
+        "chat.video" | "video" => "[Video] Can't be played here yet",
+        "chat.file" | "file" => "[File] Can't be opened here yet",
         "chat.link" | "link" => "[Link]",
         "chat.location" | "location" => "[Location]",
         "" => "[Message]",
@@ -2387,6 +2387,7 @@ mod tests {
         assert_eq!(chat_message_text(&message("webchat", "{x}")), "{x}");
         assert_eq!(chat_message_text(&message("chat.photo", "{\"href\":1}")), "[Photo]");
         assert_eq!(chat_message_text(&message("chat.sticker", "")), "[Sticker]");
+        assert_eq!(chat_message_text(&message("chat.voice", "{}")), "[Voice message] Can't be played here yet");
     }
 
     #[tokio::test]
