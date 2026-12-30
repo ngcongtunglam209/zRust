@@ -94,6 +94,18 @@ Install it on a phone with USB debugging turned on:
 & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r .\dist\zrust.apk
 ```
 
+### Native test screen
+
+`android/` holds a separate test app: the conversation list written in Kotlin with Jetpack Compose, to compare with the Slint one. It shows made-up conversations, has no internet permission, and installs beside zrust. zrust itself does not use it.
+
+It needs `tools\jdk` and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\android\build.ps1
+```
+
+The script runs the test screen's tests and copies the APK to `dist\zrust-native-test.apk`.
+
 ## Tests
 
 Host tests need the same tools on the path:
@@ -109,7 +121,7 @@ They do not cover `src/app_core.rs` and `src/slint_ui.rs`, which connect the UI 
 
 ## How it works
 
-zrust is one native library with no Java or Kotlin code of its own.
+zrust is one native library with no Java or Kotlin code of its own. The Kotlin in `android/` is a separate test app.
 
 | File | Role |
 |---|---|

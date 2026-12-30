@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">zrust native test</string>
+    <string name="messages">Messages</string>
+    <string name="signed_in_as">Signed in as %s</string>
+    <string name="test_account">a made-up account</string>
+    <string name="search">Search conversations</string>
+    <string name="no_match">No conversation has this name.</string>
+    <string name="loading">Loading conversations</string>
+    <string name="unread">unread</string>
+    <string name="yesterday">Yesterday</string>
+    <string name="list_only">This test shows only the list.</string>
+</resources>

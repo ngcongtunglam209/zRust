@@ -7,3 +7,6 @@
 /.tmp/
 /signing/
 /dist/
+/android/.gradle/
+/android/.kotlin/
+/android/build/

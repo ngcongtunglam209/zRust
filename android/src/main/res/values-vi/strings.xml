@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="messages">Tin nhắn</string>
+    <string name="signed_in_as">Đang đăng nhập: %s</string>
+    <string name="test_account">tài khoản giả</string>
+    <string name="search">Tìm cuộc trò chuyện</string>
+    <string name="no_match">Không có cuộc trò chuyện nào có tên này.</string>
+    <string name="loading">Đang tải cuộc trò chuyện</string>
+    <string name="unread">chưa đọc</string>
+    <string name="yesterday">Hôm qua</string>
+    <string name="list_only">Bản thử này chỉ có danh sách.</string>
+</resources>
