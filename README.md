@@ -41,6 +41,10 @@ Sending:
 - A message counts as sent only when Zalo confirms it. If it does not, the text returns to the message box and nothing is sent again by itself.
 - Each conversation keeps its own unsent draft while the app is open.
 
+Display:
+
+- Light or dark theme, accent colour and text size follow the phone's settings.
+
 ## What does not work
 
 - Notifications, or anything else while the app is in the background.
@@ -48,7 +52,7 @@ Sending:
 - Opening files, voice and video.
 - Older one-to-one messages from before you started using zrust. Zalo's servers do not hand these out; restoring them from the official app's backup is in progress.
 - Sign-in by QR code or SMS code, registration and password reset.
-- Vietnamese interface text, a dark theme and TalkBack support.
+- Vietnamese interface text and TalkBack support.
 
 Known limits:
 
