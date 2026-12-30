@@ -49,6 +49,8 @@ object Symbols {
     val group = symbol("M 9 11 A 3 3 0 1 0 9 5 A 3 3 0 1 0 9 11 M 3 19 A 6 5 0 0 1 15 19 M 15.5 5.5 A 3 3 0 0 1 15.5 10.5 M 17.5 14 A 6 5 0 0 1 21 19")
     val myCloud = symbol("M 7 18 A 4 4 0 0 1 7 10 A 5 5 0 0 1 16.5 9 A 4.5 4.5 0 0 1 17 18 Z")
     val person = symbol("M 12 11 A 3.5 3.5 0 1 0 12 4 A 3.5 3.5 0 1 0 12 11 M 5 20 A 7 6 0 0 1 19 20")
+    val attach = symbol("M 19 11 L 12 18 A 4.2 4.2 0 0 1 6 12 L 13.5 4.5 A 2.8 2.8 0 0 1 17.5 8.5 L 10.5 15.5")
+    val sticker = symbol("M 12 21 A 9 9 0 1 0 12 3 A 9 9 0 1 0 12 21 M 9 9 L 9 11 M 15 9 L 15 11 M 8 14.5 A 4.6 4.6 0 0 0 16 14.5")
     val back = symbol("M 20 12 L 5 12 M 11 6 L 5 12 L 11 18")
 
     fun symbol(path: String) = ImageVector.Builder(

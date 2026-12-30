@@ -91,4 +91,24 @@
     <string name="try_again">thử lại</string>
     <string name="picture_failed">Không tải được ảnh. Chạm để thử lại</string>
     <string name="picture_loading">Đang tải ảnh…</string>
+
+    <!-- Photos, videos, files and stickers. The two notes say the same as in src/media.rs. -->
+    <string name="attach">Đính kèm</string>
+    <string name="photo_or_video">Ảnh hoặc video</string>
+    <string name="file">Tệp</string>
+    <string name="video">Video</string>
+    <string name="preparing">Đang chuẩn bị…</string>
+    <string name="unreadable">zrust không đọc được mục này. Hãy chọn lại, hoặc chọn mục khác.</string>
+    <string name="send_to">Gửi đến %s?</string>
+    <string name="cancel">Hủy</string>
+    <string name="file_note">Tệp được gửi nguyên vẹn, kèm tên tệp. Trong tệp có thể có vị trí, tên của bạn hoặc thông tin khác.</string>
+    <string name="video_note">Video được gửi nguyên vẹn. Trong video có thể có vị trí của bạn hoặc thông tin khác.</string>
+    <string name="uploading">Đang tải lên… %d%%</string>
+    <string name="stickers">Nhãn dán</string>
+    <string name="sticker_number">Nhãn dán %d</string>
+    <string name="sticker_pack">Bộ %d</string>
+    <string name="built_in_stickers">Nhãn dán có sẵn</string>
+    <string name="loading_stickers">Đang tải nhãn dán…</string>
+    <string name="no_stickers">Không có nhãn dán nào ở đây.</string>
+    <string name="load_again">Thử lại</string>
 </resources>

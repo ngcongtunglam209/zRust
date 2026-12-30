@@ -27,6 +27,14 @@ object RustCore : Core {
     external override fun loadMembers(groupId: Long): Boolean
     external override fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
     external override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean
+    external override fun sendPhoto(threadId: Long, isGroup: Boolean, path: String): Boolean
+    external override fun sendFile(threadId: Long, isGroup: Boolean, path: String, name: String): Boolean
+    external override fun sendVideo(
+        threadId: Long, isGroup: Boolean, path: String, poster: String, width: Int, height: Int, durationMs: Long,
+    ): Boolean
+    external override fun sendSticker(threadId: Long, isGroup: Boolean, id: Int, pack: Int, kind: Int): Boolean
+    external override fun loadStickerPack(pack: Int): Boolean
+    external override fun loadStickerPacks()
     external override fun loadPicture(url: String, maxSize: Int)
 }
 

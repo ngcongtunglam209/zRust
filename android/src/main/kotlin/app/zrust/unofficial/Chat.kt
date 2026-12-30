@@ -37,6 +37,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -56,6 +58,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -107,7 +110,9 @@ fun ChatScreen(state: AppState) {
         }
         Messages(state, thread, Modifier.weight(1f)) { link = it }
         SendFailureText(state)
-        MessageBox(chat, thread.id)
+        Attachment(state, thread)
+        MessageBox(state, thread.id)
+        if (state.stickers.open) StickerPanel(state)
     }
     if (link.isNotEmpty()) LinkDialog(link) { link = "" }
     if (photo != null) PhotoView(photo, state.pictures::closePhoto)
@@ -267,7 +272,7 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
     val onlyPicture = message.text == "[Photo]" || message.text == "[Sticker]"
     val time = when {
         copied -> stringResource(R.string.copied)
-        message.sending -> stringResource(R.string.sending)
+        message.sending -> state.chat.uploaded?.let { stringResource(R.string.uploading, it) } ?: stringResource(R.string.sending)
         else -> clock(message.tsMs)
     }
     val copyOrOpen = if (onlyPicture) {
@@ -368,12 +373,27 @@ private fun ChatPicture(message: Message, pictures: PictureState) {
 }
 
 @Composable
-private fun MessageBox(chat: ChatState, threadId: Long) {
+private fun MessageBox(state: AppState, threadId: Long) {
+    val chat = state.chat
+    val focus = LocalFocusManager.current
     val draft = chat.draft(threadId)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        // Text needs the width, and only one message is sent at a time.
+        if (draft.text.isBlank() && !chat.sending) {
+            Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                AttachButton(state.attach) {
+                    focus.clearFocus()
+                    state.stickers.close()
+                }
+                IconButton({
+                    focus.clearFocus()
+                    state.stickers.toggle()
+                }) { Icon(Symbols.sticker, stringResource(R.string.stickers)) }
+            }
+        }
         OutlinedTextField(
             draft,
-            Modifier.weight(1f),
+            Modifier.weight(1f).onFocusChanged { if (it.isFocused) state.stickers.close() },
             placeholder = { Text(stringResource(R.string.message)) },
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

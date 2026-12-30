@@ -45,6 +45,16 @@ class EventTest {
             ),
             all<Event.Older>(),
         )
+        assertEquals(listOf(Event.UploadProgress(2_097_152, 5_000_000_000)), all<Event.UploadProgress>())
+        assertEquals(
+            listOf(Event.StickerPacks(listOf(50, 0), null), Event.StickerPacks(listOf(0), "No")),
+            all<Event.StickerPacks>(),
+        )
+        val sticker = Sticker(900, 50, 7, "https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid=900&size=130")
+        assertEquals(
+            listOf(Event.StickerPack(50, "Bộ thử", listOf(sticker), null), Event.StickerPack(50, "", emptyList(), "No")),
+            all<Event.StickerPack>(),
+        )
         val choice = Choice("Bạn thử \"1\"", "https://example.com/1.jpg")
         assertEquals(
             listOf(Event.AskQuestion("Ai là bạn?", "Chọn 1", listOf(choice), 1, null)),

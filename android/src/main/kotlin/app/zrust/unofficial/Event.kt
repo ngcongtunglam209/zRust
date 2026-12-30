@@ -31,7 +31,12 @@ sealed interface Event {
     data object Connected : Event
     data class LiveDown(val on: Boolean) : Event
     data class Sending(val threadId: Long, val message: Message) : Event
-    /** `error` is null when Zalo confirmed the message. Otherwise the text belongs back in the draft. */
+    /** How many bytes Zalo has. At the total only its confirmation is missing. */
+    data class UploadProgress(val sent: Long, val total: Long) : Event
+    /**
+     * `error` is null when Zalo confirmed the message. Otherwise the text belongs back in the draft; it
+     * is empty if the message was not text.
+     */
     data class SendDone(val threadId: Long, val text: String, val error: String?) : Event
     /** All messages of the conversation. With an `error` there are none, and nothing changed. */
     data class Older(
@@ -47,6 +52,14 @@ sealed interface Event {
         val hidden: Boolean,
     ) : Event
     data class MembersFailed(val error: String) : Event
+    /** With an `error` there is only the built-in pack. */
+    data class StickerPacks(val packs: List<Int>, val error: String?) : Event
+    data class StickerPack(
+        val pack: Int,
+        val name: String,
+        val stickers: List<Sticker>,
+        val error: String?,
+    ) : Event
     /** `picture` is null when it could not be loaded. */
     class Picture(val url: String, val maxSize: Int, val picture: Pixels?) : Event
     /** The sign-in step failed, but its question or captcha stays for another try. */
@@ -54,6 +67,8 @@ sealed interface Event {
 }
 
 data class Choice(val label: String, val avatarUrl: String)
+
+data class Sticker(val id: Int, val pack: Int, val kind: Int, val picture: String)
 
 /** `role` is "Owner", "Admin" or empty. */
 data class Member(val id: Long, val name: String, val role: String)
@@ -124,6 +139,7 @@ fun readEvent(json: String, pixels: ByteArray): Event {
         "Connected" -> Event.Connected
         "LiveDown" -> Event.LiveDown(event.getBoolean("on"))
         "Sending" -> Event.Sending(event.getLong("thread_id"), message(event.getJSONObject("message")))
+        "UploadProgress" -> Event.UploadProgress(event.getLong("sent"), event.getLong("total"))
         "SendDone" -> Event.SendDone(event.getLong("thread_id"), event.getString("text"), event.text("error"))
         "Older" -> Event.Older(
             threadId = event.getLong("thread_id"),
@@ -140,6 +156,18 @@ fun readEvent(json: String, pixels: ByteArray): Event {
             hidden = event.getBoolean("hidden"),
         )
         "MembersFailed" -> Event.MembersFailed(event.getString("error"))
+        "StickerPacks" -> {
+            val packs = event.getJSONArray("packs")
+            Event.StickerPacks(List(packs.length()) { packs.getInt(it) }, event.text("error"))
+        }
+        "StickerPack" -> Event.StickerPack(
+            pack = event.getInt("pack"),
+            name = event.getString("name"),
+            stickers = event.getJSONArray("stickers").objects {
+                Sticker(it.getInt("id"), it.getInt("pack"), it.getInt("kind"), it.getString("picture"))
+            },
+            error = event.text("error"),
+        )
         "Picture" -> {
             val width = event.getInt("width")
             Event.Picture(

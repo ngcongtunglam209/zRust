@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 class ZrustApp : Application() {
     val state by lazy {
         val main = Handler(mainLooper)
+        attachFolder(this).deleteRecursively() // left if the process ended while sending
         AppState(createCore()).apply { start(filesDir.path) { main.post(it) } }
     }
 }

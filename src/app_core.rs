@@ -39,6 +39,8 @@ static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(Default::default);
 /// Messages and requests for the open chat socket. Sending fails once that socket is closed.
 static OUTBOX: Mutex<Option<mpsc::UnboundedSender<ToSocket>>> = Mutex::new(None);
 
+const NOT_CONNECTED: &str = "Not connected to Zalo, so nothing was sent. Try again in a moment.";
+
 /// Builds what goes over the socket, from the session's `CrypKey`.
 type BuildBody = Box<dyn FnOnce(&[u8]) -> Result<OutgoingBody, String> + Send>;
 
@@ -212,7 +214,13 @@ pub enum UiEvent {
         thread_id: i64,
         message: Message,
     },
-    /// Without an error Zalo confirmed the message. With one, the text belongs back in the draft.
+    /// How much of a photo, video or file Zalo has. At the total only its confirmation is missing.
+    UploadProgress {
+        sent: u64,
+        total: u64,
+    },
+    /// Without an error Zalo confirmed the message. With one, the text belongs back in the draft; it
+    /// is empty if the message was not text.
     SendDone {
         thread_id: i64,
         text: String,
@@ -224,6 +232,16 @@ pub enum UiEvent {
         result: Result<(Vec<Message>, bool), String>,
     },
     Members(Result<GroupMembers, String>),
+    /// The user's packs. With an error only the built-in one, which needs nothing from Zalo.
+    StickerPacks {
+        packs: Vec<i32>,
+        error: Option<String>,
+    },
+    /// The pack's name and stickers.
+    StickerPack {
+        pack: i32,
+        result: Result<(String, Vec<Sticker>), String>,
+    },
     /// The answer to `load_picture`; `None` if it failed.
     Picture {
         url: String,
@@ -249,7 +267,7 @@ pub struct Conversation {
     pub messages: Vec<Message>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Message {
     /// 0 until Zalo gives the message one.
     pub id: i64,
@@ -284,25 +302,18 @@ struct Flags {
     busy: bool,
     signed_in: bool,
     logging_out: bool,
-    /// Thread ID and text, so a reload does not drop the message.
-    sending: Option<(i64, String)>,
+    /// With its thread ID, so a reload does not drop the message.
+    sending: Option<(i64, Message)>,
     older_loading: bool,
+    /// From Zalo's last answer. No other pack may be asked for.
+    sticker_packs: Vec<i32>,
 }
 
 impl Flags {
     // shortcut: a sent one-to-one message can show twice until the next reload, if one finishes just
     // before `sending` is cleared; match them by client ID if it is noticed.
     fn sending_in(&self, thread_id: i64) -> Option<Message> {
-        self.sending.as_ref().filter(|(id, _)| *id == thread_id).map(|(_, text)| Message {
-            id: 0,
-            ts_ms: mobile::unix_ms() as i64,
-            sender: String::new(),
-            text: text.clone(),
-            link: mobile::first_link(text).to_string(),
-            picture: String::new(),
-            from_me: true,
-            sending: true,
-        })
+        self.sending.as_ref().filter(|(id, _)| *id == thread_id).map(|(_, message)| message.clone())
     }
 }
 
@@ -564,6 +575,7 @@ impl Core {
         self.set_busy(&mut flags, false);
         flags.signed_in = false;
         flags.sending = None;
+        flags.sticker_packs.clear();
         self.emit(UiEvent::SignedOut);
         self.emit(UiEvent::Status { text: note, error });
     }
@@ -728,39 +740,73 @@ impl Core {
         if text.is_empty() {
             return false;
         }
+        let message = outgoing(thread_id, is_group, "webchat", text.clone(), String::new());
+        let body = text.clone();
+        let build = move |crypt_key: &[u8]| mobile::outgoing_text(&body, is_group, crypt_key);
+        self.start_sending(&message, text, deliver(message.clone(), Box::new(build)))
+    }
+
+    /// Sends one of the stickers from `UiEvent::StickerPack`.
+    pub fn send_sticker(self: &Arc<Self>, thread_id: i64, is_group: bool, sticker: Sticker) -> bool {
+        let text = "[Sticker]".to_string();
+        let message = outgoing(thread_id, is_group, "chat.sticker", text, sticker.picture_url());
+        let build = move |_: &[u8]| Ok(mobile::outgoing_sticker(&sticker, is_group));
+        self.start_sending(&message, String::new(), deliver(message.clone(), Box::new(build)))
+    }
+
+    /// Uploads a photo, video or file and sends its message. Videos and files go unchanged, so the
+    /// interface must show `media::VIDEO_NOTE`, or `media::FILE_NOTE` and the name, before this. The
+    /// file at `path` must stay until `UiEvent::SendDone`.
+    pub fn send_media(
+        self: &Arc<Self>,
+        thread_id: i64,
+        is_group: bool,
+        path: PathBuf,
+        send_as: SendAs,
+    ) -> bool {
+        let kind = match send_as {
+            SendAs::Photo => "chat.photo",
+            SendAs::File { .. } => "chat.file",
+            SendAs::Video { .. } => "chat.video",
+        };
+        let message = outgoing(thread_id, is_group, kind, String::new(), String::new());
+        let core = self.clone();
+        let progress = move |sent, total| {
+            let flags = lock(&core.flags);
+            if flags.sending.is_some() {
+                core.emit(UiEvent::UploadProgress { sent, total });
+            }
+        };
+        let send = upload_and_deliver(self.env.clone(), message.clone(), path, send_as, progress);
+        self.start_sending(&message, String::new(), send)
+    }
+
+    /// Shows the message as being sent, runs `send` once, and reports how it ended. `draft` is what
+    /// comes back if it fails. Returns `false`, without running it, if nothing can be sent now.
+    fn start_sending(
+        self: &Arc<Self>,
+        message: &ChatMessage,
+        draft: String,
+        send: impl Future<Output = Result<(), String>> + Send + 'static,
+    ) -> bool {
+        let thread_id = message.thread_id;
         {
             let mut flags = lock(&self.flags);
             if flags.sending.is_some() || !flags.signed_in {
                 return false;
             }
-            flags.sending = Some((thread_id, text.clone()));
-            if let Some(message) = flags.sending_in(thread_id) {
-                self.emit(UiEvent::Sending { thread_id, message });
-            }
+            let mut shown = message_rows(std::slice::from_ref(message)).remove(0);
+            shown.ts_ms = mobile::unix_ms() as i64;
+            shown.sending = true;
+            flags.sending = Some((thread_id, shown.clone()));
+            self.emit(UiEvent::Sending { thread_id, message: shown });
         }
         let core = self.clone();
         RUNTIME
             .get()
             .expect("runtime is initialized")
             .spawn(async move {
-                let message = ChatMessage {
-                    id: 0,
-                    cli_id: 0,
-                    thread_id,
-                    is_group,
-                    is_self: true,
-                    ts_ms: 0,
-                    sender_name: String::new(),
-                    text: text.clone(),
-                    kind: "webchat".to_string(),
-                    picture: String::new(),
-                };
-                let body = text.clone();
-                let result = deliver(
-                    message,
-                    Box::new(move |crypt_key| mobile::outgoing_text(&body, is_group, crypt_key)),
-                )
-                .await;
+                let result = send.await;
                 if let Err(error) = &result {
                     log::warn!("Message not sent: {error}");
                 }
@@ -768,7 +814,44 @@ impl Core {
                 if flags.sending.take().is_none() {
                     return; // logged out meanwhile
                 }
-                core.emit(UiEvent::SendDone { thread_id, text, error: result.err() });
+                core.emit(UiEvent::SendDone { thread_id, text: draft, error: result.err() });
+            });
+        true
+    }
+
+    /// Answered by `UiEvent::StickerPacks`.
+    pub fn load_sticker_packs(self: &Arc<Self>) {
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let (packs, error) = match sticker_packs().await {
+                    Ok(packs) => (packs, None),
+                    Err(error) => (vec![0], Some(error)),
+                };
+                let mut flags = lock(&core.flags);
+                if flags.signed_in {
+                    flags.sticker_packs.clone_from(&packs);
+                    core.emit(UiEvent::StickerPacks { packs, error });
+                }
+            });
+    }
+
+    /// Loads one of the packs from `UiEvent::StickerPacks`; any other is refused.
+    pub fn load_sticker_pack(self: &Arc<Self>, pack: i32) -> bool {
+        if !lock(&self.flags).sticker_packs.contains(&pack) {
+            return false;
+        }
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let result = sticker_pack(pack).await;
+                if lock(&core.flags).signed_in {
+                    core.emit(UiEvent::StickerPack { pack, result });
+                }
             });
         true
     }
@@ -1077,13 +1160,40 @@ async fn run_live(
     }
 }
 
+/// A message from this phone. Its client ID and time are set when it is sent.
+fn outgoing(thread_id: i64, is_group: bool, kind: &str, text: String, picture: String) -> ChatMessage {
+    ChatMessage {
+        id: 0,
+        cli_id: 0,
+        thread_id,
+        is_group,
+        is_self: true,
+        ts_ms: 0,
+        sender_name: String::new(),
+        text,
+        kind: kind.to_string(),
+        picture,
+    }
+}
+
+/// Choosing a file in another app closes the chat socket with the screen, so wait until it is open again.
+async fn wait_connected() -> Result<(), String> {
+    for _ in 0..30 {
+        if lock(&OUTBOX).as_ref().is_some_and(|outbox| !outbox.is_closed()) {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(500)).await;
+    }
+    Err(NOT_CONNECTED.to_string())
+}
+
 /// Sends one message over the open chat socket. `Ok` only when Zalo confirmed it.
 async fn deliver(message: ChatMessage, body: BuildBody) -> Result<(), String> {
     let (reply, answer) = oneshot::channel();
     let outbox = lock(&OUTBOX).clone();
     let message = ToSocket::Message(Outgoing { message, body, reply });
     if !outbox.is_some_and(|outbox| outbox.send(message).is_ok()) {
-        return Err("Not connected to Zalo, so nothing was sent. Try again in a moment.".to_string());
+        return Err(NOT_CONNECTED.to_string());
     }
     match timeout(Duration::from_secs(20), answer).await {
         Ok(Ok(result)) => result,
@@ -1105,12 +1215,12 @@ async fn ask(request: OutgoingBody) -> Result<Frame, String> {
 }
 
 /// The IDs of the user's sticker packs, in their order.
-pub async fn sticker_packs() -> Result<Vec<i32>, String> {
+async fn sticker_packs() -> Result<Vec<i32>, String> {
     mobile::parse_sticker_packs(&ask(mobile::sticker_packs_request()).await?)
 }
 
 /// The name and stickers of one of the packs from `sticker_packs`; do not ask for any other pack.
-pub async fn sticker_pack(pack: i32) -> Result<(String, Vec<Sticker>), String> {
+async fn sticker_pack(pack: i32) -> Result<(String, Vec<Sticker>), String> {
     if pack == 0 {
         return Ok(("Built-in stickers".to_string(), mobile::built_in_stickers()));
     }
@@ -1124,65 +1234,32 @@ pub async fn sticker_pack(pack: i32) -> Result<(String, Vec<Sticker>), String> {
     Ok((name.unwrap_or_else(|_| "Stickers".to_string()), stickers))
 }
 
-/// Sends a sticker once. `Ok` only when Zalo confirmed it.
-pub async fn send_sticker(thread_id: i64, is_group: bool, sticker: Sticker) -> Result<(), String> {
-    let message = ChatMessage {
-        id: 0,
-        cli_id: 0,
-        thread_id,
-        is_group,
-        is_self: true,
-        ts_ms: 0,
-        sender_name: String::new(),
-        text: "[Sticker]".to_string(),
-        kind: "chat.sticker".to_string(),
-        picture: sticker.picture_url(),
-    };
-    deliver(message, Box::new(move |_| Ok(mobile::outgoing_sticker(&sticker, is_group)))).await
-}
-
-/// Uploads a photo, video or file from the phone, then sends its message to the chat. Videos and
-/// files go unchanged, so the caller must show `media::VIDEO_NOTE`, or `media::FILE_NOTE` and the
-/// name, before calling this.
-/// `progress` gets the bytes uploaded so far and the total; at the total only Zalo's confirmation is
-/// missing. To cancel, drop the future before that. `Ok` only when Zalo confirmed the message; an
-/// error is for the user, and nothing is sent again by itself.
-#[expect(dead_code, reason = "the app has no file picker yet")]
-async fn send_media(
-    env: &Env,
+/// Uploads a photo, video or file from the phone, then sends its message to the chat.
+/// `progress` gets the bytes uploaded so far and the total. `Ok` only when Zalo confirmed the
+/// message; an error is for the user, and nothing is sent again by itself.
+async fn upload_and_deliver(
+    env: Env,
+    mut message: ChatMessage,
     path: PathBuf,
     send_as: SendAs,
-    thread_id: i64,
-    is_group: bool,
     progress: impl Fn(u64, u64),
 ) -> Result<(), String> {
-    let chat = read_chat_session(env)?;
+    let chat = read_chat_session(&env)?;
     let mut media = tokio::task::spawn_blocking(move || media::read(&path, send_as))
         .await
         .map_err(|error| crashed("File", &error))??;
-    let uploaded =
-        MobileClient::new()?.upload(&chat, thread_id, is_group, &mut media, progress).await?;
-    let body = media::outgoing_media(&media, &uploaded, is_group)?;
-    let (kind, picture) = match media.kind {
-        Kind::Photo { .. } => ("chat.photo", uploaded.url),
-        Kind::File { .. } => ("chat.file", String::new()),
-        Kind::Video { .. } => ("chat.video", String::new()),
-    };
-    if !is_current_session(env, &chat) {
+    wait_connected().await?;
+    let uploaded = MobileClient::new()?
+        .upload(&chat, message.thread_id, message.is_group, &mut media, progress)
+        .await?;
+    let body = media::outgoing_media(&media, &uploaded, message.is_group)?;
+    if let Kind::Photo { .. } = media.kind {
+        message.picture = uploaded.url;
+    }
+    wait_connected().await?;
+    if !is_current_session(&env, &chat) {
         return Err("The account changed, so nothing was sent.".to_string());
     }
-    let message = ChatMessage {
-        id: 0,
-        cli_id: 0,
-        thread_id,
-        is_group,
-        is_self: true,
-        ts_ms: 0,
-        sender_name: String::new(),
-        text: String::new(),
-        kind: kind.to_string(),
-        picture,
-    };
     deliver(message, Box::new(move |_| Ok(body))).await
 }
 
@@ -2212,7 +2289,7 @@ mod tests {
 
         let mut flags = lock(&core.flags);
         assert!(flags.sending.is_none());
-        flags.sending = Some((7, "again".to_string()));
+        flags.sending = Some((7, Message { text: "again".to_string(), ..sent }));
         let preview = |thread_id| ChatPreview {
             title: String::new(),
             preview: String::new(),
@@ -2231,6 +2308,53 @@ mod tests {
         assert!(items[0].messages[0].sending && items[0].messages[0].text == "again");
         assert!(items[1].messages.is_empty());
         core.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn media_and_stickers_fail_once_and_leave_the_draft_alone() {
+        let (core, events, dir) = start("media");
+        let sticker = Sticker { id: 5, pack: 0, kind: 2 };
+        let send_file = |core: &Arc<Core>| {
+            core.send_media(7, false, dir.join("none"), SendAs::File { name: "a.pdf".to_string() })
+        };
+        assert!(!core.send_sticker(7, false, sticker) && !send_file(&core)); // signed out
+        lock(&core.flags).signed_in = true;
+        for (is_sticker, label) in [(true, "[Sticker]"), (false, "[File]")] {
+            assert!(if is_sticker { core.send_sticker(7, false, sticker) } else { send_file(&core) });
+            let sent = wait(&events, |event| match event {
+                UiEvent::Sending { thread_id: 7, message } => Some(message),
+                _ => None,
+            });
+            assert!(sent.sending && sent.from_me && sent.text.starts_with(label));
+            assert_eq!(sent.picture.is_empty(), !is_sticker);
+            let (text, error) = wait(&events, |event| match event {
+                UiEvent::SendDone { thread_id: 7, text, error } => Some((text, error)),
+                _ => None,
+            });
+            assert!(text.is_empty() && error.is_some());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_packs_from_the_list_are_asked_for() {
+        let (core, events, dir) = start("stickers");
+        lock(&core.flags).signed_in = true;
+        assert!(!core.load_sticker_pack(0));
+        core.load_sticker_packs();
+        // There is no socket, so only the built-in pack is left.
+        let (packs, error) = wait(&events, |event| match event {
+            UiEvent::StickerPacks { packs, error } => Some((packs, error)),
+            _ => None,
+        });
+        assert!(packs == [0] && error.is_some());
+        assert!(!core.load_sticker_pack(50) && core.load_sticker_pack(0));
+        let stickers = wait(&events, |event| match event {
+            UiEvent::StickerPack { pack: 0, result } => Some(result.unwrap().1),
+            _ => None,
+        });
+        assert_eq!(stickers, mobile::built_in_stickers());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

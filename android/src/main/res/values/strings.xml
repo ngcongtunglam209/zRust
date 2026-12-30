@@ -93,4 +93,24 @@
     <string name="try_again">try again</string>
     <string name="picture_failed">Picture could not be loaded. Tap to try again</string>
     <string name="picture_loading">Loading picture…</string>
+
+    <!-- Photos, videos, files and stickers. The two notes say the same as in src/media.rs. -->
+    <string name="attach">Attach</string>
+    <string name="photo_or_video">Photo or video</string>
+    <string name="file">File</string>
+    <string name="video">Video</string>
+    <string name="preparing">Preparing…</string>
+    <string name="unreadable">zrust could not read it. Choose it again, or choose another one.</string>
+    <string name="send_to">Send to %s?</string>
+    <string name="cancel">Cancel</string>
+    <string name="file_note">The file is sent unchanged, with its name. It can contain your location, your name or other details.</string>
+    <string name="video_note">The video is sent unchanged. It can contain your location or other details.</string>
+    <string name="uploading">Uploading… %d%%</string>
+    <string name="stickers">Stickers</string>
+    <string name="sticker_number">Sticker %d</string>
+    <string name="sticker_pack">Pack %d</string>
+    <string name="built_in_stickers">Built-in stickers</string>
+    <string name="loading_stickers">Loading stickers…</string>
+    <string name="no_stickers">No stickers here.</string>
+    <string name="load_again">Try again</string>
 </resources>

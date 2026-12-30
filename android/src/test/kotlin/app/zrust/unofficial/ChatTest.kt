@@ -1,5 +1,6 @@
 package app.zrust.unofficial
 
+import java.io.File
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +13,11 @@ class ChatTest {
     private val core = object : Core by FakeCore() {
         override fun sendText(threadId: Long, isGroup: Boolean, text: String) = calls.add("send $threadId $text")
         override fun loadOlder(threadId: Long, isGroup: Boolean) = calls.add("older $threadId")
+        override fun sendFile(threadId: Long, isGroup: Boolean, path: String, name: String) = calls.add("file $threadId $name")
+        override fun loadStickerPacks() {
+            calls.add("packs")
+        }
+        override fun loadStickerPack(pack: Int) = calls.add("pack $pack")
         override fun loadPicture(url: String, maxSize: Int) {
             calls.add("picture $url $maxSize")
         }
@@ -58,6 +64,52 @@ class ChatTest {
         state.onEvent(Event.SignedOut)
         assertEquals("", chat.draft(1).text.toString())
         assertNull(chat.failure)
+    }
+
+    @Test
+    fun aFileGoesOnceAndItsCopyIsDeleted() {
+        val copy = File.createTempFile("picked", null)
+        chat.draft(1).edit { append("nháp") }
+        state.attach.finish(Picked.Document(copy, "a.pdf"))
+        assertTrue(chat.send(state.attach.picked!!))
+        state.attach.sent()
+        state.onEvent(Event.Sending(1, sending.copy(text = "[File]")))
+        state.onEvent(Event.UploadProgress(1, 3))
+        assertEquals(33, chat.uploaded)
+        state.onEvent(Event.UploadProgress(3, 3))
+        assertNull(chat.uploaded)
+        assertTrue(copy.exists())
+        state.onEvent(Event.SendDone(1, "", "No"))
+        assertFalse(copy.exists())
+        assertEquals("nháp", chat.draft(1).text.toString())
+        assertEquals("No", chat.failure?.error)
+        assertEquals(listOf("file 1 a.pdf"), calls) // never again by itself
+    }
+
+    @Test
+    fun aPickedFileIsNotCarriedToAnotherConversation() {
+        val copy = File.createTempFile("picked", null)
+        state.attach.finish(Picked.Document(copy, "a.pdf"))
+        state.openThread(state.inbox.conversations[1])
+        assertNull(state.attach.picked)
+        assertFalse(copy.exists())
+    }
+
+    @Test
+    fun stickerPacksAreAskedForOnce() {
+        val stickers = state.stickers
+        repeat(3) { stickers.toggle() }
+        state.onEvent(Event.StickerPacks(listOf(5, 0), null))
+        stickers.choose(5) // still loading
+        state.onEvent(Event.StickerPack(5, "", emptyList(), "No"))
+        stickers.choose(5) // tries again
+        state.onEvent(Event.StickerPack(5, "Bộ", listOf(Sticker(1, 5, 2, "")), null))
+        stickers.choose(5)
+        assertEquals("Bộ", stickers[5]?.name)
+        assertEquals(listOf("packs", "pack 5", "pack 5"), calls)
+        state.onEvent(Event.SignedOut)
+        state.onEvent(Event.StickerPacks(listOf(5), null)) // of the account before
+        assertNull(stickers.packs)
     }
 
     @Test

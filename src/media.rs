@@ -24,7 +24,7 @@ const UPLOAD_CONFIG: &str = "https://photo.talk.zing.vn/api/v1/video/upload-conf
 /// Takes uploads only. Pictures must not load from it, so it is not in `is_zalo_url`.
 const UPLOAD_HOST: &str = "photo.talk.zing.vn";
 const MAX_FILE_BYTES: u64 = 100 << 20;
-// shortcut: the whole photo is decoded in memory, so 200-megapixel ones are refused; let Android scale them when there is a picker.
+// shortcut: the whole photo is decoded in memory, so 200-megapixel ones are refused; Android scales them first from version 9, do it for older ones if they turn up.
 const MAX_DECODED_BYTES: u64 = 400 << 20;
 const PHOTO_SIDE: u32 = 2048;
 const PIECE_BYTES: u64 = 2 << 20;
@@ -450,6 +450,13 @@ pub fn outgoing_media(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The notes that the user sees before sending are texts of the Kotlin interface.
+    #[test]
+    fn the_interface_shows_the_notes() {
+        let texts = include_str!("../android/src/main/res/values/strings.xml");
+        assert!(texts.contains(FILE_NOTE) && texts.contains(VIDEO_NOTE));
+    }
 
     fn photo() -> Media {
         Media {
