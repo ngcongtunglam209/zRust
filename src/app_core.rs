@@ -8,15 +8,12 @@ use crate::{
     },
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
-    times,
 };
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock},
     time::Duration,
@@ -28,12 +25,6 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout},
 };
 
-// shortcut: a child module, so it can use what is private here; move it to lib.rs once the core has no Slint.
-#[path = "slint_ui.rs"]
-pub mod slint_ui;
-use slint_ui::*;
-
-slint::include_modules!();
 
 const INTERRUPTED: &str = "This sign-in was interrupted. Start over.";
 const SESSION_FILE: &str = "zalo-session.json";
@@ -47,16 +38,6 @@ static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(Default::default);
 
 /// Messages and requests for the open chat socket. Sending fails once that socket is closed.
 static OUTBOX: Mutex<Option<mpsc::UnboundedSender<ToSocket>>> = Mutex::new(None);
-
-thread_local! {
-    /// Unsent text of the conversations that are not open, by thread ID.
-    static DRAFTS: RefCell<HashMap<SharedString, SharedString>> = RefCell::default();
-    /// Thread ID and text of the message being sent, so a reload does not drop its bubble.
-    static SENDING: RefCell<Option<(SharedString, SharedString)>> = const { RefCell::new(None) };
-}
-
-/// Shown in place of the time, and how the bubble of the message being sent is found again.
-const SENDING_LABEL: &str = "Sending...";
 
 /// Builds what goes over the socket, from the session's `CrypKey`.
 type BuildBody = Box<dyn FnOnce(&[u8]) -> Result<OutgoingBody, String> + Send>;
@@ -226,6 +207,17 @@ pub enum UiEvent {
     Connected,
     /// Whether new messages do not arrive by themselves.
     LiveDown(bool),
+    /// The message is on its way, and `SendDone` follows. Until then `Inbox` and `Older` have it too.
+    Sending {
+        thread_id: i64,
+        message: Message,
+    },
+    /// Without an error Zalo confirmed the message. With one, the text belongs back in the draft.
+    SendDone {
+        thread_id: i64,
+        text: String,
+        error: Option<String>,
+    },
     /// All messages of the conversation, and whether Zalo may have even older ones.
     Older {
         thread_id: i64,
@@ -269,6 +261,8 @@ pub struct Message {
     /// Address of the photo or sticker.
     pub picture: String,
     pub from_me: bool,
+    /// Zalo has not confirmed it yet.
+    pub sending: bool,
 }
 
 /// Everything behind the interface. Its commands return at once and answer with `UiEvent`s.
@@ -289,8 +283,26 @@ struct Flags {
     busy: bool,
     signed_in: bool,
     logging_out: bool,
-    sending: bool,
+    /// Thread ID and text, so a reload does not drop the message.
+    sending: Option<(i64, String)>,
     older_loading: bool,
+}
+
+impl Flags {
+    // shortcut: a sent one-to-one message can show twice until the next reload, if one finishes just
+    // before `sending` is cleared; match them by client ID if it is noticed.
+    fn sending_in(&self, thread_id: i64) -> Option<Message> {
+        self.sending.as_ref().filter(|(id, _)| *id == thread_id).map(|(_, text)| Message {
+            id: 0,
+            ts_ms: mobile::unix_ms() as i64,
+            sender: String::new(),
+            text: text.clone(),
+            link: mobile::first_link(text).to_string(),
+            picture: String::new(),
+            from_me: true,
+            sending: true,
+        })
+    }
 }
 
 impl Core {
@@ -332,6 +344,13 @@ impl Core {
     fn set_busy(self: &Arc<Self>, flags: &mut Flags, busy: bool) {
         flags.busy = busy;
         self.emit(UiEvent::Busy(busy));
+    }
+
+    fn emit_inbox(self: &Arc<Self>, flags: &Flags, mut items: Vec<Conversation>) {
+        for item in &mut items {
+            item.messages.extend(flags.sending_in(item.id));
+        }
+        self.emit(UiEvent::Inbox(items));
     }
 
     /// Says something that nobody asked for, unless it would replace the text of a running task.
@@ -543,6 +562,7 @@ impl Core {
         self.emit(UiEvent::LoggingOut(false));
         self.set_busy(&mut flags, false);
         flags.signed_in = false;
+        flags.sending = None;
         self.emit(UiEvent::SignedOut);
         self.emit(UiEvent::Status { text: note, error });
     }
@@ -599,7 +619,7 @@ impl Core {
                 match result {
                     Ok((items, note, complete)) => {
                         core.emit(UiEvent::LoadFailed(!complete));
-                        core.emit(UiEvent::Inbox(items));
+                        core.emit_inbox(&flags, items);
                         core.emit(UiEvent::Status { text: note, error: false });
                     }
                     Err(message) => {
@@ -681,11 +701,65 @@ impl Core {
                 if let Err(error) = &result {
                     log::warn!("Could not load older messages: {error}");
                 }
-                lock(&core.flags).older_loading = false;
-                core.emit(UiEvent::Older {
-                    thread_id,
-                    result: result.map(|(messages, more)| (message_rows(&messages), more)),
+                let mut flags = lock(&core.flags);
+                flags.older_loading = false;
+                let result = result.map(|(messages, more)| {
+                    let mut messages = message_rows(&messages);
+                    messages.extend(flags.sending_in(thread_id));
+                    (messages, more)
                 });
+                core.emit(UiEvent::Older { thread_id, result });
+            });
+        true
+    }
+
+    /// Sends a text once. `false` if it was refused, and then the draft must stay as it is.
+    pub fn send_text(self: &Arc<Self>, thread_id: i64, is_group: bool, text: &str) -> bool {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return false;
+        }
+        {
+            let mut flags = lock(&self.flags);
+            if flags.sending.is_some() || !flags.signed_in {
+                return false;
+            }
+            flags.sending = Some((thread_id, text.clone()));
+            if let Some(message) = flags.sending_in(thread_id) {
+                self.emit(UiEvent::Sending { thread_id, message });
+            }
+        }
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let message = ChatMessage {
+                    id: 0,
+                    cli_id: 0,
+                    thread_id,
+                    is_group,
+                    is_self: true,
+                    ts_ms: 0,
+                    sender_name: String::new(),
+                    text: text.clone(),
+                    kind: "webchat".to_string(),
+                    picture: String::new(),
+                };
+                let body = text.clone();
+                let result = deliver(
+                    message,
+                    Box::new(move |crypt_key| mobile::outgoing_text(&body, is_group, crypt_key)),
+                )
+                .await;
+                if let Err(error) = &result {
+                    log::warn!("Message not sent: {error}");
+                }
+                let mut flags = lock(&core.flags);
+                if flags.sending.take().is_none() {
+                    return; // logged out meanwhile
+                }
+                core.emit(UiEvent::SendDone { thread_id, text, error: result.err() });
             });
         true
     }
@@ -746,6 +820,7 @@ fn message_rows(messages: &[ChatMessage]) -> Vec<Message> {
             link: mobile::message_link(message),
             picture: message.picture.clone(),
             from_me: message.is_self,
+            sending: false,
         })
         .collect()
 }
@@ -978,7 +1053,7 @@ async fn run_live(
                 let flags = lock(&core.flags);
                 if flags.signed_in {
                     core.emit(UiEvent::LoadFailed(false));
-                    core.emit(UiEvent::Inbox(items));
+                    core.emit_inbox(&flags, items);
                     core.emit(UiEvent::Status { text: note, error: false });
                 }
                 None
@@ -1100,94 +1175,6 @@ async fn send_media(
         picture,
     };
     deliver(message, Box::new(move |_| Ok(body))).await
-}
-
-fn send_message(ui: &AppWindow, core: &Arc<Core>, thread_id: SharedString, is_group: bool, text: &str) {
-    let (Ok(id), text) = (thread_id.parse::<i64>(), text.trim().to_string()) else {
-        return;
-    };
-    if text.is_empty() {
-        return;
-    }
-    {
-        let mut flags = lock(&core.flags);
-        if flags.sending || !flags.signed_in {
-            return;
-        }
-        flags.sending = true;
-    }
-    ui.set_sending(true);
-    ui.set_draft(SharedString::default());
-    ui.set_send_note(SharedString::default());
-    let open = ui.get_open_thread();
-    let title = open.title;
-    if let Some(rows) = open.messages.as_any().downcast_ref::<VecModel<ThreadMessage>>() {
-        push_sending(rows, text.as_str().into());
-    }
-    SENDING.set(Some((thread_id.clone(), text.as_str().into())));
-    let weak = ui.as_weak();
-    let core = core.clone();
-    RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(async move {
-            let message = ChatMessage {
-                id: 0,
-                cli_id: 0,
-                thread_id: id,
-                is_group,
-                is_self: true,
-                ts_ms: 0,
-                sender_name: String::new(),
-                text: text.clone(),
-                kind: "webchat".to_string(),
-                picture: String::new(),
-            };
-            let body = text.clone();
-            let result = deliver(
-                message,
-                Box::new(move |crypt_key| mobile::outgoing_text(&body, is_group, crypt_key)),
-            )
-            .await;
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                lock(&core.flags).sending = false;
-                ui.set_sending(false);
-                if SENDING.take().is_none() {
-                    return; // logged out meanwhile
-                }
-                let open = ui.get_open_thread();
-                let still_open = open.thread_id == thread_id;
-                let item = if still_open {
-                    Some(open)
-                } else {
-                    ui.get_messages().iter().find(|item| item.thread_id == thread_id)
-                };
-                if let Some(item) = item {
-                    // The reload that follows a sent message replaces the whole list.
-                    finish_sending(&item.messages, result.is_ok());
-                }
-                if let Err(error) = result {
-                    log::warn!("Message not sent: {error}");
-                    // Put it back in front of anything typed meanwhile.
-                    let put_back = |draft: SharedString| -> SharedString {
-                        format!("{text} {draft}").trim_end().into()
-                    };
-                    let named = format!("Message to {title}: {error}");
-                    if still_open {
-                        ui.set_draft(put_back(ui.get_draft()));
-                        ui.set_send_note(error.into());
-                    } else {
-                        DRAFTS.with_borrow_mut(|drafts| {
-                            let draft = drafts.remove(&thread_id).unwrap_or_default();
-                            drafts.insert(thread_id, put_back(draft));
-                        });
-                        ui.set_send_note(named.as_str().into());
-                    }
-                    ui.set_status(named.into());
-                    ui.set_error(true);
-                }
-            });
-        });
 }
 
 /// The conversation with its new messages, and whether Zalo may have even older ones.
@@ -2114,4 +2101,160 @@ fn question_metadata_key(key: &str) -> bool {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::Receiver;
+
+    /// A core with its own folder, and what it says. Nothing here may reach Zalo.
+    fn start(name: &str) -> (Arc<Core>, Receiver<UiEvent>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("zrust-core-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (sender, events) = std::sync::mpsc::channel();
+        let core = Core::start(&dir, move |_, event| {
+            let _ = sender.send(event);
+        })
+        .unwrap();
+        (core, events, dir)
+    }
+
+    fn wait<T>(events: &Receiver<UiEvent>, pick: impl Fn(UiEvent) -> Option<T>) -> T {
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(10)).expect("the event never came");
+            if let Some(found) = pick(event) {
+                return found;
+            }
+        }
+    }
+
+    fn status(event: UiEvent) -> Option<(String, bool)> {
+        match event {
+            UiEvent::Status { text, error } => Some((text, error)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_saved_session_is_restored_and_removed_by_logging_out() {
+        for delete_messages in [false, true] {
+            let (core, events, dir) = start(&format!("session-{delete_messages}"));
+            assert_eq!(core.restore_session(), None);
+            // Without a user ID every request stops before the network.
+            let session = r#"{"session_key":"k","display_name":" Test ","data":{}}"#;
+            write_private(&dir.join(SESSION_FILE), session.as_bytes()).unwrap();
+            write_private(&dir.join(HISTORY_FILE), b"{}").unwrap();
+            assert_eq!(core.restore_session().as_deref(), Some("Test"));
+            assert_eq!(wait(&events, status), ("Loading messages...".to_string(), false));
+            assert!(wait(&events, status).1);
+
+            core.log_out(delete_messages);
+            wait(&events, |event| matches!(event, UiEvent::SignedOut).then_some(()));
+            assert!(wait(&events, status).0.starts_with("Logged out on this phone, but"));
+            assert!(!dir.join(SESSION_FILE).exists());
+            assert_eq!(dir.join(HISTORY_FILE).exists(), !delete_messages);
+            assert!(!core.send_text(1, false, "hi"));
+            core.stop();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn commands_are_refused_when_signed_out_or_busy() {
+        let (core, events, dir) = start("refused");
+        while events.try_recv().is_ok() {}
+        core.load_messages();
+        core.log_out(true);
+        assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "hi"));
+        assert!(events.try_recv().is_err());
+
+        core.sign_in("0900000000", "");
+        assert_eq!(status(events.try_recv().unwrap()).unwrap().0, "Enter your phone number and password.");
+        assert!(!lock(&core.flags).busy);
+
+        *lock(&core.flags) = Flags { busy: true, signed_in: true, older_loading: true, ..Flags::default() };
+        core.sign_in("0900000000", "password");
+        core.cancel_sign_in();
+        core.toggle_choice(0);
+        core.load_messages();
+        assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "  "));
+        assert!(events.try_recv().is_err());
+        core.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_message_being_sent_survives_a_reload_and_comes_back_when_it_fails() {
+        let (core, events, dir) = start("send");
+        lock(&core.flags).signed_in = true;
+        assert!(core.send_text(7, false, " hi "));
+        let sent = wait(&events, |event| match event {
+            UiEvent::Sending { thread_id: 7, message } => Some(message),
+            _ => None,
+        });
+        assert!(sent.sending && sent.text == "hi");
+        // There is no socket, so it is not sent.
+        let error = wait(&events, |event| match event {
+            UiEvent::SendDone { thread_id: 7, text, error } if text == "hi" => error,
+            _ => None,
+        });
+        assert!(error.starts_with("Not connected to Zalo"));
+
+        let mut flags = lock(&core.flags);
+        assert!(flags.sending.is_none());
+        flags.sending = Some((7, "again".to_string()));
+        let preview = |thread_id| ChatPreview {
+            title: String::new(),
+            preview: String::new(),
+            last_ts_ms: 0,
+            thread_id,
+            is_group: false,
+            messages: Vec::new(),
+        };
+        core.emit_inbox(&flags, conversations(vec![preview(7), preview(8)]));
+        drop(flags);
+        assert!(!core.send_text(8, false, "second"));
+        let items = wait(&events, |event| match event {
+            UiEvent::Inbox(items) => Some(items),
+            _ => None,
+        });
+        assert!(items[0].messages[0].sending && items[0].messages[0].text == "again");
+        assert!(items[1].messages.is_empty());
+        core.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn choices_follow_the_question() {
+        let choice = |id: &str| Choice {
+            id: id.to_string(),
+            label: String::new(),
+            avatar_url: String::new(),
+        };
+        let mut attempt = Attempt {
+            question: Some(Question {
+                content: String::new(),
+                note: String::new(),
+                question_type: String::new(),
+                answer_type: 1,
+                choices: vec![choice("a"), choice("b")],
+            }),
+            selected: vec![false; 2],
+            mode: Mode::VerifyAccount,
+            verification_token: "accepted".to_string(),
+            ..Attempt::default()
+        };
+        assert_eq!(attempt.toggle(2), None);
+        assert!(attempt.mode == Mode::VerifyAccount);
+        assert_eq!(attempt.toggle(0), Some(vec![true, false]));
+        // The accepted answer no longer counts.
+        assert!(attempt.mode == Mode::H5 && attempt.verification_token.is_empty());
+        assert_eq!(attempt.toggle(1), Some(vec![false, true]));
+        assert_eq!(attempt.toggle(1), Some(vec![false, false]));
+        attempt.question.as_mut().unwrap().answer_type = 2;
+        attempt.toggle(0);
+        attempt.toggle(1);
+        assert_eq!(attempt.answer_value(), "a,b");
+    }
 }

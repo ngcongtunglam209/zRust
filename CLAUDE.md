@@ -36,8 +36,9 @@ cargo test                          # app crate
 cargo test password_encryption      # APK password-padding vector
 ```
 
-- Host `cargo test` compiles `src/mobile.rs`, `src/store.rs`, and `ui/app.slint` (through `build.rs`), but not `src/app_core.rs` and `src/slint_ui.rs`, which are `cfg(target_os = "android")`. Only the APK build type-checks the Android state machine, and behaviour needs a physical device.
-- The host build's ~33 dead-code warnings are expected: the only caller of most of `src/mobile.rs` is `src/app_core.rs`. Do not delete "unused" items there on the strength of those warnings.
+- Host `cargo test` compiles everything except `src/slint_ui.rs`, which is `cfg(target_os = "android")`. Only the APK build type-checks that file. The chat socket loop, the answers of the real Zalo and the interface need a physical device.
+- Tests of `src/app_core.rs` must not reach Zalo: a session without a user ID stops every request before the network.
+- The host build's ~11 dead-code warnings are expected: no screen uses those items yet, or only `src/slint_ui.rs` does. Do not delete "unused" items there on the strength of those warnings.
 - `analysis/`, `tools/`, `signing/`, `dist/` and `target/` are git-ignored, so a root search skips them. To search the decompiled APK, pass `analysis/` as the path.
 
 ## Architecture
@@ -49,8 +50,8 @@ cargo test password_encryption      # APK password-padding vector
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
 - `src/media.rs`: host-testable photo, video and file sending: what leaves the phone, the upload over HTTP, and the message body.
 - `src/times.rs`: host-testable times and day labels, in the phone's own time zone (`chrono::Local`).
-- `src/app_core.rs`: Android-only state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. It is being split from Slint, so put no new Slint types in it.
-- `src/slint_ui.rs`: the Slint side: the window, its callbacks, and turning messages, choices and pictures into models.
+- `src/app_core.rs`: host-testable state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. Any interface can drive it, so keep Slint and Android types out of it.
+- `src/slint_ui.rs`: Android-only Slint side: the window, its callbacks, and turning messages, choices and pictures into models.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
 - `APK_ANALYSIS.md`: protocol findings behind `src/mobile.rs` (request fields, Zalo error codes, live-login observations). Read it before changing a request or challenge.
 
@@ -90,14 +91,14 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 - Refresh shows only while `live-down` (from a failed connection until the next one works) or `load-failed` is set. Closing the socket with the screen is not a failure.
 - The socket sends no delivered or seen receipts.
 
-### Sending (`send_message` + `run_live` in `src/app_core.rs`)
+### Sending (`Core::send_text` + `run_live` in `src/app_core.rs`)
 
-The UI calls `send_message`, which calls `deliver`: it hands the message and a function that builds its body to `run_live` through `OUTBOX` and waits 20 seconds. Anything else to send goes through `deliver` too. One-to-one text and My Cloud use command 113 with a `CrypKey`-encrypted body, groups use command 201 with plain UTF-8 (`mobile::outgoing_text`).
+The UI calls `Core::send_text`, which calls `deliver`: it hands the message and a function that builds its body to `run_live` through `OUTBOX` and waits 20 seconds. Anything else to send goes through `deliver` too. One-to-one text and My Cloud use command 113 with a `CrypKey`-encrypted body, groups use command 201 with plain UTF-8 (`mobile::outgoing_text`).
 
 - Only an answer of message type 4 with code 0 and the same `seq` means sent. Anything else is shown as refused or unconfirmed, and the draft stays; never resend automatically.
 - A confirmed one-to-one message is saved with `id` 0, because `femc` does not return it; `add_pushed` fills in the ID by `cli_id` when Zalo sends it back. Group and My Cloud messages come back with the reload instead.
-- The open conversation's draft is the `draft` property; the others are in `DRAFTS`, in memory only. A failed message goes back to the draft of its own conversation.
-- The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `thread_messages` adds it again from `SENDING` after a reload. If the message fails, the bubble goes and the text returns to the draft.
+- The open conversation's draft is the `draft` property; the others are in `DRAFTS` in `src/slint_ui.rs`, in memory only. A failed message goes back to the draft of its own conversation.
+- The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `Flags::sending_in` adds it again to every `Inbox` and `Older` event. If the message fails, the bubble goes and the text returns to the draft.
 - `TextEdit.text` (and `LineEdit.text`) leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
 
