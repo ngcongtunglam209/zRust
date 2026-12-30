@@ -308,6 +308,12 @@ export component AppWindow inherits Window {
                                 enabled: !root.busy;
                                 height: 46px;
                             }
+                            Text {
+                                text: "Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.";
+                                font-size: 14px;
+                                color: #334155;
+                                wrap: word-wrap;
+                            }
                             Button {
                                 text: root.busy ? "Signing in..." : "Sign in";
                                 primary: true;
@@ -407,17 +413,6 @@ export component AppWindow inherits Window {
                             text: root.status;
                             font-size: 14px;
                             color: root.error ? #b42318 : #334155;
-                            wrap: word-wrap;
-                        }
-
-                        Rectangle {
-                            height: 1px;
-                            background: #dbe4f0;
-                        }
-                        Text {
-                            text: "Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.";
-                            font-size: 12px;
-                            color: #64748b;
                             wrap: word-wrap;
                         }
                     }
