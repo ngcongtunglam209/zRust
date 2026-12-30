@@ -195,7 +195,10 @@ impl MobileClient {
                 .filter_map(|cert| reqwest::Certificate::from_der(cert.as_ref()).ok()),
         );
         Ok(Self {
-            client: builder.build().map_err(|e| e.to_string())?,
+            client: builder.build().map_err(|error| {
+                log::error!("Could not start the HTTP client: {error:?}");
+                "zrust could not start its connection. Close the app and open it again.".to_string()
+            })?,
         })
     }
 
@@ -238,38 +241,24 @@ impl MobileClient {
             ("sig", signature.as_str()),
             ("sdkId", ""),
         ];
-        let response = self
+        let request = self
             .client
             .post(format!("{HOST_CENTRALIZED}/id/mobile/android"))
             .header("User-Agent", android_user_agent())
-            .form(&body)
-            .send()
-            .await
-            .map_err(|e| format!("Could not register mobile device: {e}"))?;
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|e| format!("Could not read device response: {e}"))?;
-        if !status.is_success() {
-            return Err(format!("Zalo device service returned HTTP {status}."));
-        }
-        let parsed: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("Zalo device service returned invalid JSON: {e}"))?;
+            .form(&body);
+        let parsed = read_json("device registration", request).await?;
         let error = parsed.get("error").and_then(Value::as_i64).unwrap_or(-1);
         if error != 0 {
-            let message = parsed
-                .get("errorMsg")
-                .and_then(Value::as_str)
-                .unwrap_or("device registration failed");
-            return Err(format!("Could not register mobile device: {message}"));
+            let reason = parsed.get("errorMsg").and_then(Value::as_str).unwrap_or_default();
+            log::warn!("device registration: error {error}, {reason}");
+            return Err("Zalo did not accept this device. Try again later.".to_string());
         }
         parsed
             .pointer("/data/deviceId")
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
             .map(str::to_string)
-            .ok_or_else(|| "Zalo device service did not return a device ID.".to_string())
+            .ok_or_else(|| bad_answer("device registration", "no device ID"))
     }
 
     pub async fn login_password(
@@ -437,7 +426,7 @@ impl MobileClient {
             // Fixed, not read from the phone: Wi-Fi, no SIM.
             .header("networktype", "0")
             .header("operator", "-1");
-        read_response(request).await
+        read_response("log-out", request).await
     }
 
     pub async fn h5_question(
@@ -446,15 +435,15 @@ impl MobileClient {
         secure_url: &str,
         session_token: &str,
     ) -> Result<Value, String> {
-        let url = Url::parse(secure_url).map_err(|e| format!("Invalid security-check URL: {e}"))?;
+        let url = Url::parse(secure_url).map_err(|e| bad_answer("security check", e))?;
         let host = url
             .host_str()
-            .ok_or_else(|| "Security-check URL has no host.".to_string())?;
+            .ok_or_else(|| bad_answer("security check", "address without a host"))?;
         let session = url
             .query_pairs()
             .find(|(key, _)| key == "session")
             .map(|(_, value)| value.into_owned())
-            .ok_or_else(|| "Security-check URL has no session.".to_string())?;
+            .ok_or_else(|| bad_answer("security check", "address without a session"))?;
         let cookie = format!("zacc_session={session_token}; zlink3rd={secure_url}");
         // The H5 check-session endpoint warms the server-side session. Its body is
         // ignored; the next call is the one that returns the question.
@@ -466,8 +455,7 @@ impl MobileClient {
             &cookie,
             &[("session", session.as_str())],
         )
-        .await
-        .map_err(|e| format!("Security check failed: {e}"))?;
+        .await?;
         let text = self
             .h5_post_raw(
                 host,
@@ -477,10 +465,8 @@ impl MobileClient {
                 &cookie,
                 &[("session", session.as_str())],
             )
-            .await
-            .map_err(|e| format!("Could not load security question: {e}"))?;
-        serde_json::from_str(&text)
-            .map_err(|e| format!("Security question was not valid JSON: {e}"))
+            .await?;
+        serde_json::from_str(&text).map_err(|e| bad_answer("security question", e))
     }
 
     pub async fn h5_answer(
@@ -491,15 +477,15 @@ impl MobileClient {
         question_type: &str,
         answers: &[String],
     ) -> Result<Value, String> {
-        let url = Url::parse(secure_url).map_err(|e| format!("Invalid security-check URL: {e}"))?;
+        let url = Url::parse(secure_url).map_err(|e| bad_answer("security check", e))?;
         let host = url
             .host_str()
-            .ok_or_else(|| "Security-check URL has no host.".to_string())?;
+            .ok_or_else(|| bad_answer("security check", "address without a host"))?;
         let session = url
             .query_pairs()
             .find(|(key, _)| key == "session")
             .map(|(_, value)| value.into_owned())
-            .ok_or_else(|| "Security-check URL has no session.".to_string())?;
+            .ok_or_else(|| bad_answer("security check", "address without a session"))?;
         let cookie = format!("zacc_session={session_token}; zlink3rd={secure_url}");
         let answers = answers.join(",");
         let text = self
@@ -515,10 +501,8 @@ impl MobileClient {
                 ("answers", answers.as_str()),
                 ],
             )
-            .await
-            .map_err(|e| format!("Could not submit security answer: {e}"))?;
-        serde_json::from_str(&text)
-            .map_err(|e| format!("Security answer was not valid JSON: {e}"))
+            .await?;
+        serde_json::from_str(&text).map_err(|e| bad_answer("security answer", e))
     }
 
     /// Sends no cookies, tokens or device headers: the URL comes from server data and may be any host.
@@ -552,22 +536,14 @@ impl MobileClient {
         cookie: &str,
         form: &[(&str, &str)],
     ) -> Result<String, String> {
-        let response = self
+        let request = self
             .client
             .post(format!("https://{host}{path}"))
             .header("User-Agent", user_agent)
             .header("Referer", referer)
             .header("Cookie", cookie)
-            .form(form)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let status = response.status();
-        let text = response.text().await.map_err(|e| e.to_string())?;
-        if !status.is_success() {
-            return Err(format!("HTTP {status}"));
-        }
-        Ok(text)
+            .form(form);
+        read_body(path, request).await
     }
 
     pub async fn chat_femc(
@@ -713,7 +689,7 @@ impl MobileClient {
             .chat_plain_get(chat, HOST_GROUP_API, "/group/info", params, Some(key_suffix))
             .await?;
         parse_group_members(&data, chat.uid)
-            .ok_or_else(|| "Zalo did not return a member list for this group.".to_string())
+            .ok_or_else(|| "Zalo did not send a member list for this group. Try again later.".to_string())
     }
 
     pub async fn chat_profile_name(
@@ -812,7 +788,7 @@ impl MobileClient {
         );
         params.insert("encryptParams".into(), json!(true));
         let secured = apply_chat_api_security(params, &chat.zcid)?;
-        let response = self
+        let request = self
             .client
             .post(format!("{host}{path}"))
             .header("User-Agent", &chat.user_agent)
@@ -823,29 +799,13 @@ impl MobileClient {
             .header("Cookie", format!("session_key={}", chat.session_key))
             .header("v", "v2")
             .header("retry", "0")
-            .form(&secured)
-            .send()
-            .await
-            .map_err(|e| format!("Chat network error: {e}"))?;
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|e| format!("Could not read chat response: {e}"))?;
-        if !status.is_success() {
-            return Err(format!("Zalo chat returned HTTP {status}."));
-        }
-        let parsed: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("Zalo chat returned invalid JSON: {e}"))?;
-        let response = MobileResponse::from_json(parsed);
+            .form(&secured);
+        let response = read_response(path, request).await?;
         if response.code != 0 {
-            return Err(format!(
-                "Zalo chat error {}: {}",
-                response.code,
-                response.error_text()
-            ));
+            return Err(refused(path, &response));
         }
         decode_chat_data(response.data.unwrap_or(Value::Null), &chat.zcid)
+            .map_err(|error| bad_answer(path, error))
     }
 
     async fn chat_plain_get(
@@ -861,7 +821,7 @@ impl MobileClient {
             .get("sig")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let response = self
+        let request = self
             .client
             .get(format!("{host}{path}"))
             .query(&secured)
@@ -875,40 +835,23 @@ impl MobileClient {
                     "session_key={}; api_key={}; sig={}",
                     chat.session_key, ZALO_API_KEY, signature
                 ),
-            )
-            .send()
-            .await
-            .map_err(|e| format!("Chat directory network error: {e}"))?;
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|e| format!("Could not read chat directory response: {e}"))?;
-        if !status.is_success() {
-            return Err(format!("Zalo chat directory returned HTTP {status}."));
-        }
-        let parsed: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("Zalo chat directory returned invalid JSON: {e}"))?;
+            );
+        let parsed = read_json(path, request).await?;
         let noised = parsed.get("isNoised").and_then(value_to_i64).unwrap_or(0) == 1;
         let response = MobileResponse::from_json(parsed);
         if response.code != 0 {
-            return Err(format!(
-                "Zalo chat directory error {}: {}",
-                response.code,
-                response.error_text()
-            ));
+            return Err(refused(path, &response));
         }
         let data = response.data.unwrap_or(Value::Null);
         if noised {
-            let key_suffix = noised_key_suffix.ok_or_else(|| {
-                "Zalo returned a noised directory without a public key.".to_string()
-            })?;
-            let encoded = data.as_str().ok_or_else(|| {
-                "Zalo returned a noised directory in an unexpected shape.".to_string()
-            })?;
-            return decrypt_noised_group_data(encoded, chat.uid, &key_suffix);
+            let key_suffix =
+                noised_key_suffix.ok_or_else(|| bad_answer(path, "noised without a public key"))?;
+            let encoded =
+                data.as_str().ok_or_else(|| bad_answer(path, "noised data is not text"))?;
+            return decrypt_noised_group_data(encoded, chat.uid, &key_suffix)
+                .map_err(|error| bad_answer(path, error));
         }
-        decode_chat_data(data, &chat.zcid)
+        decode_chat_data(data, &chat.zcid).map_err(|error| bad_answer(path, error))
     }
 
     async fn send(
@@ -931,26 +874,46 @@ impl MobileClient {
             .header("zcid", zcid_without_prefix(&device.zcid))
             .header("v", "v2")
             .header("retry", "0");
-        read_response(request).await
+        read_response(path, request).await
     }
 }
 
-async fn read_response(request: reqwest::RequestBuilder) -> Result<MobileResponse, String> {
-    let response = request
-        .send()
-        .await
-        .map_err(|e| format!("Network error while contacting Zalo: {e}"))?;
+/// Logs why Zalo could not be reached and says what to do. The address is left out: it carries the request.
+fn no_answer(name: &str, error: reqwest::Error) -> String {
+    log::warn!("{name}: {:?}", error.without_url());
+    "Could not reach Zalo. Check your internet connection, then try again.".to_string()
+}
+
+fn bad_answer(name: &str, reason: impl std::fmt::Display) -> String {
+    log::warn!("{name}: {reason}");
+    "Zalo sent an answer zrust could not use. Try again in a moment.".to_string()
+}
+
+fn refused(name: &str, response: &MobileResponse) -> String {
+    log::warn!("{name}: Zalo error {}", response.code);
+    response.error_text()
+}
+
+/// Sends a request and returns the answer's text. `name` is only for the log.
+async fn read_body(name: &str, request: reqwest::RequestBuilder) -> Result<String, String> {
+    let response = request.send().await.map_err(|error| no_answer(name, error))?;
     let status = response.status();
-    let text = response
-        .text()
-        .await
-        .map_err(|e| format!("Could not read Zalo response: {e}"))?;
+    let text = response.text().await.map_err(|error| no_answer(name, error))?;
     if !status.is_success() {
-        return Err(format!("Zalo returned HTTP {status}."));
+        return Err(bad_answer(name, format!("HTTP {status}")));
     }
-    let parsed: Value =
-        serde_json::from_str(&text).map_err(|e| format!("Zalo returned invalid JSON: {e}"))?;
-    Ok(MobileResponse::from_json(parsed))
+    Ok(text)
+}
+
+async fn read_json(name: &str, request: reqwest::RequestBuilder) -> Result<Value, String> {
+    serde_json::from_str(&read_body(name, request).await?).map_err(|error| bad_answer(name, error))
+}
+
+async fn read_response(
+    name: &str,
+    request: reqwest::RequestBuilder,
+) -> Result<MobileResponse, String> {
+    Ok(MobileResponse::from_json(read_json(name, request).await?))
 }
 
 impl MobileResponse {
@@ -984,9 +947,10 @@ impl MobileResponse {
         }
     }
 
+    /// Zalo's own words, or a plain sentence if it gave none. The caller logs the code.
     pub fn error_text(&self) -> String {
         if self.message.is_empty() {
-            format!("Zalo returned error {}.", self.code)
+            "Zalo refused this without saying why. Try again later.".to_string()
         } else {
             self.message.clone()
         }
@@ -1085,10 +1049,10 @@ pub fn h5_rejection(value: &Value) -> Option<String> {
         Some(0) => None,
         // Zalo sends this code with an empty message when the wrong friends were selected.
         Some(-1003) => Some("Wrong answer.".to_string()),
-        code => Some(text_field(value, &["error_message"]).unwrap_or_else(|| match code {
-            Some(code) => format!("Zalo rejected the answer (code {code})."),
-            None => "Zalo rejected the answer.".to_string(),
-        })),
+        _ => Some(
+            text_field(value, &["error_message"])
+                .unwrap_or_else(|| "Zalo did not accept the answer.".to_string()),
+        ),
     }
 }
 
@@ -1671,7 +1635,7 @@ pub fn outgoing_text(text: &str, is_group: bool, crypt_key: &[u8]) -> Result<Out
         let cipher = cbc::Encryptor::<Aes128>::new_from_slices(crypt_key, &iv)
             .map_err(|_| "Invalid AES-128 chat key".to_string())?
             .encrypt_padded_vec_mut::<Pkcs7>(text.as_bytes());
-        let len = u16::try_from(cipher.len()).map_err(|_| "The message is too long.".to_string())?;
+        let len = u16::try_from(cipher.len()).map_err(|_| "The message is too long. Shorten it, then send it again.".to_string())?;
         body.push(1);
         body.extend(iv);
         body.extend(len.to_le_bytes());
@@ -2295,7 +2259,7 @@ mod tests {
         };
         assert_eq!(reason(-1003, "").as_deref(), Some("Wrong answer."));
         assert_eq!(reason(-5, "Expired").as_deref(), Some("Expired"));
-        assert_eq!(reason(-5, "").as_deref(), Some("Zalo rejected the answer (code -5)."));
+        assert_eq!(reason(-5, "").as_deref(), Some("Zalo did not accept the answer."));
         assert_eq!(reason(0, "Thành công"), None);
     }
 

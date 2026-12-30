@@ -28,6 +28,7 @@ use tokio::{
 
 slint::include_modules!();
 
+const INTERRUPTED: &str = "This sign-in was interrupted. Start over.";
 const SESSION_FILE: &str = "zalo-session.json";
 const DEVICE_ID_FILE: &str = "mobile-advertising-id";
 const HISTORY_FILE: &str = "messages.json";
@@ -227,7 +228,11 @@ pub fn run(app: slint::android::AndroidApp) {
     {
         Ok(env) => env,
         Err(error) => {
-            ui.set_status(format!("Cannot prepare app storage: {error}").into());
+            log::error!("Could not prepare app storage: {error}");
+            ui.set_status(
+                "zrust cannot use its storage on this phone. Free some space, then open the app again."
+                    .into(),
+            );
             ui.set_error(true);
             let _ = ui.run();
             return;
@@ -529,7 +534,8 @@ fn finish_log_out(
     if let Err(error) = std::fs::remove_file(env.data_dir.join(SESSION_FILE))
         && error.kind() != std::io::ErrorKind::NotFound
     {
-        ui.set_status(format!("Could not remove the saved session: {error}").into());
+        log::error!("Could not remove the saved session: {error}");
+        ui.set_status("You are still signed in, because the saved session could not be removed. Try again.".into());
         ui.set_error(true);
         return;
     }
@@ -553,7 +559,8 @@ fn finish_log_out(
     ui.set_error(!ended);
     // After the session is gone, so a load that is still running cannot save them again.
     if delete_messages && let Err(error) = clear_history(&env.data_dir) {
-        note.push_str(&format!(" Saved messages could not be deleted: {error}"));
+        log::error!("Could not delete saved messages: {error}");
+        note.push_str(" Saved messages could not be deleted. To remove them, clear zrust's storage in Android settings.");
         ui.set_error(true);
     }
     ui.set_status(note.into());
@@ -601,9 +608,7 @@ fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: St
             .await
             {
                 Ok(event) => event,
-                Err(error) => UiEvent::Failed {
-                    message: format!("Sign-in task failed: {error}"),
-                },
+                Err(error) => UiEvent::Failed { message: crashed("Sign-in", &error) },
             };
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
@@ -614,6 +619,12 @@ fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: St
                 }
             });
         });
+}
+
+/// The panic text can quote a message, so it stays out of the log.
+fn crashed(task: &str, error: &tokio::task::JoinError) -> String {
+    log::error!("{task} task failed, panicked={}", error.is_panic());
+    "Something went wrong in zrust. Try again.".to_string()
 }
 
 fn load_messages(weak: slint::Weak<AppWindow>, env: Env) {
@@ -633,9 +644,7 @@ fn load_messages(weak: slint::Weak<AppWindow>, env: Env) {
             let event = match tokio::spawn(finish_load_messages(env)).await {
                 Ok(Ok((items, note, complete))) => UiEvent::Messages { items, note, complete },
                 Ok(Err(message)) => UiEvent::MessagesFailed { message },
-                Err(error) => UiEvent::MessagesFailed {
-                    message: format!("Message task failed: {error}"),
-                },
+                Err(error) => UiEvent::MessagesFailed { message: crashed("Inbox", &error) },
             };
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
@@ -669,14 +678,12 @@ async fn keep_live(weak: slint::Weak<AppWindow>, env: Env) {
         }
         failures += 1;
         let (note, delay) = match error {
-            SocketError::Rejected(code) => (
-                format!(
-                    "Live updates are off (Zalo error {code}). Sign in again to turn them on, or use Refresh."
-                ),
+            SocketError::Rejected(_) => (
+                "Live updates are off for this session. Sign in again to turn them on, or use Refresh.",
                 300,
             ),
             SocketError::Lost(_) => (
-                "Reconnecting for live updates. You can still use Refresh.".to_string(),
+                "Reconnecting for live updates. You can still use Refresh.",
                 (1 << failures.min(6)).min(60),
             ),
         };
@@ -786,7 +793,7 @@ async fn run_live(
                         keep_pushed(env, &chat, vec![message]).map_err(SocketError::Lost)?;
                         reload_at = Some(Instant::now());
                     } else {
-                        let _ = reply.send(Err(format!("Zalo refused the message (error {code}).")));
+                        let _ = reply.send(Err("Zalo refused this message, so it was not sent. Try again later.".to_string()));
                     }
                 }
                 continue;
@@ -938,7 +945,7 @@ fn load_members(weak: slint::Weak<AppWindow>, env: Env, group_id: &str) {
                 MobileClient::new()?.chat_group_members(&chat, group_id).await
             })
             .await
-            .unwrap_or_else(|error| Err(format!("Member task failed: {error}")));
+            .unwrap_or_else(|error| Err(crashed("Member", &error)));
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     apply_event(&ui, UiEvent::Members(result));
@@ -964,7 +971,7 @@ fn load_older(ui: &AppWindow, env: Env, thread_id: SharedString, is_group: bool)
         .spawn(async move {
             let result = tokio::spawn(finish_load_older(env.clone(), id, is_group))
                 .await
-                .unwrap_or_else(|error| Err(format!("Older-message task failed: {error}")));
+                .unwrap_or_else(|error| Err(crashed("Older-message", &error)));
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_older_loading(false);
                 let mut open = ui.get_open_thread();
@@ -1076,7 +1083,10 @@ fn open_history(history: &mut History, env: &Env, uid: i64) -> Result<(), String
         return Ok(());
     }
     *history = History::read(&env.data_dir.join(HISTORY_FILE), uid)
-        .map_err(|e| format!("saved messages: {e}"))?;
+        .map_err(|error| {
+            log::error!("Could not read saved messages: {error}");
+            "The messages saved on this phone could not be read. Close zrust, then open it again."
+        })?;
     log::info!("Opened {} saved messages", history.messages.len());
     Ok(())
 }
@@ -1109,20 +1119,29 @@ fn clear_history(data_dir: &Path) -> std::io::Result<()> {
 }
 
 fn read_saved_session(env: &Env) -> Result<SavedSession, String> {
+    let unreadable = |error: String| {
+        log::error!("Could not read the saved session: {error}");
+        "The saved session could not be read. Log out, then sign in again.".to_string()
+    };
     let text = read_text(&env.data_dir.join(SESSION_FILE))
-        .map_err(|e| format!("Could not read the saved session: {e}"))?
-        .ok_or_else(|| "No saved session. Sign in again.".to_string())?;
-    serde_json::from_str(&text).map_err(|e| format!("The saved session is unreadable: {e}"))
+        .map_err(|error| unreadable(error.to_string()))?
+        .ok_or_else(|| "There is no saved session. Log out, then sign in again.".to_string())?;
+    // The full error can quote a value from the file.
+    serde_json::from_str(&text).map_err(|error| unreadable(format!("{:?}", error.classify())))
+}
+
+fn save_session(env: &Env, saved: &SavedSession) -> std::io::Result<()> {
+    write_private(&env.data_dir.join(SESSION_FILE), &serde_json::to_vec_pretty(saved)?)
 }
 
 fn read_chat_session(env: &Env) -> Result<mobile::ChatSession, String> {
     let mut saved = read_saved_session(env)?;
     let (chat, zcid_changed) = build_chat_session(&mut saved, env)?;
     if zcid_changed {
-        let bytes = serde_json::to_vec_pretty(&saved)
-            .map_err(|e| format!("Could not encode the saved session: {e}"))?;
-        write_private(&env.data_dir.join(SESSION_FILE), &bytes)
-            .map_err(|e| format!("Could not update the saved session: {e}"))?;
+        save_session(env, &saved).map_err(|error| {
+            log::error!("Could not update the saved session: {error}");
+            "zrust could not save to this phone. Free some space, then try again."
+        })?;
     }
     Ok(chat)
 }
@@ -1138,7 +1157,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
             groups
         }
         Err(error) => {
-            errors.push(format!("group list: {error}"));
+            errors.push(error);
             Vec::new()
         }
     };
@@ -1172,7 +1191,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
                 }
             }
             Err(error) => {
-                errors.push(format!("FEMC: {error}"));
+                errors.push(error);
                 break;
             }
         }
@@ -1204,7 +1223,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
                         mobile::parse_chat_messages(last, chat.uid, &group_ids, &chat.crypt_key);
                 }
             }
-            Err(error) => errors.push(format!("preload: {error}")),
+            Err(error) => errors.push(error),
         }
     }
     let thread_count: HashSet<i64> = messages.iter().map(|message| message.thread_id).collect();
@@ -1261,7 +1280,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
         }
     }
     if items.is_empty() && !errors.is_empty() {
-        return Err(errors.join("; "));
+        return Err(errors.swap_remove(0));
     }
     let note = if items.is_empty() {
         "No recent conversations.".to_string()
@@ -1275,7 +1294,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
     if errors.is_empty() {
         return Ok((items, note, true));
     }
-    Ok((items, format!("{note}. Some messages could not be loaded: {}", errors.join("; ")), false))
+    Ok((items, format!("{note}. Some messages could not be loaded. {}", errors[0]), false))
 }
 
 fn build_chat_session(
@@ -1294,14 +1313,14 @@ fn build_chat_session(
     let uid = mobile::extract_text(&saved.data, &["user_id", "userId", "uid"])
         .and_then(|value| value.trim().parse::<i64>().ok())
         .or_else(|| saved.uid.trim().parse::<i64>().ok())
-        .ok_or_else(|| "The saved session has no numeric user ID. Sign in again.".to_string())?;
+        .ok_or_else(|| "The saved session is incomplete. Log out, then sign in again.".to_string())?;
     let session_key = if saved.session_key.trim().is_empty() {
         mobile::extract_text(&saved.data, &["session_key", "sessionKey"]).unwrap_or_default()
     } else {
         saved.session_key.clone()
     };
     if session_key.is_empty() {
-        return Err("The saved session is incomplete. Sign in again.".to_string());
+        return Err("The saved session is incomplete. Log out, then sign in again.".to_string());
     }
     let crypt_key = saved
         .data
@@ -1367,7 +1386,7 @@ fn validate_input(
             let question = state
                 .question
                 .as_ref()
-                .ok_or_else(|| "No security question is active.".to_string())?;
+                .ok_or_else(|| INTERRUPTED.to_string())?;
             let required = question.answer_type.max(1);
             if state.selected_count() < required {
                 return Err(if required == 1 {
@@ -1398,9 +1417,7 @@ async fn finish_attempt(
     let api = match MobileClient::new() {
         Ok(api) => api,
         Err(error) => {
-            return UiEvent::Failed {
-                message: format!("Could not start the mobile HTTP client: {error}"),
-            };
+            return UiEvent::Failed { message: error };
         }
     };
 
@@ -1418,7 +1435,7 @@ async fn finish_attempt(
         state.mode = Mode::Password;
     } else if state.device.is_none() {
         return UiEvent::Failed {
-            message: "The mobile device registration was lost. Start over.".to_string(),
+            message: INTERRUPTED.to_string(),
         };
     }
 
@@ -1450,7 +1467,7 @@ async fn finish_attempt(
         Mode::Question => {
             let Some(question) = state.question.as_ref() else {
                 return UiEvent::Failed {
-                    message: "The security question was lost. Start over.".to_string(),
+                    message: INTERRUPTED.to_string(),
                 };
             };
             api.active_password_with_question(
@@ -1480,12 +1497,12 @@ async fn finish_attempt(
         Mode::H5 => {
             let Some(h5) = state.h5.as_ref() else {
                 return UiEvent::Failed {
-                    message: "The security check session was lost. Start over.".to_string(),
+                    message: INTERRUPTED.to_string(),
                 };
             };
             let Some(question) = state.question.as_ref() else {
                 return UiEvent::Failed {
-                    message: "The security question was lost. Start over.".to_string(),
+                    message: INTERRUPTED.to_string(),
                 };
             };
             let answers = state.selected_ids();
@@ -1524,7 +1541,7 @@ async fn finish_attempt(
                     }
                     Err(error) => UiEvent::Failed {
                         message: format!(
-                            "{} Could not load another question: {error} Try again or start over.",
+                            "{} Another question could not be loaded. {error}",
                             rejection.unwrap_or_default()
                         )
                         .trim_start()
@@ -1639,7 +1656,7 @@ async fn handle_response(
                 Ok(bytes) => bytes,
                 Err(error) => {
                     return UiEvent::Failed {
-                        message: format!("Zalo sent an unreadable captcha: {error}"),
+                        message: unreadable_captcha(&error),
                     };
                 }
             };
@@ -1657,7 +1674,7 @@ async fn handle_response(
                 }
                 Err(error) => {
                     return UiEvent::Failed {
-                        message: format!("Zalo sent a captcha that this build cannot decode: {error}"),
+                        message: unreadable_captcha(&error),
                     };
                 }
             }
@@ -1666,13 +1683,18 @@ async fn handle_response(
 
     if response.code == 0 {
         return UiEvent::Failed {
-            message: "Zalo accepted the password but did not return a mobile session. Try again."
+            message: "Zalo accepted the password but did not finish the sign-in. Try again."
                 .to_string(),
         };
     }
     UiEvent::Failed {
         message: response.error_text(),
     }
+}
+
+fn unreadable_captcha(error: &dyn std::fmt::Display) -> String {
+    log::error!("Could not read the captcha: {error}");
+    "zrust could not show Zalo's captcha. Try again.".to_string()
 }
 
 /// Loads the current H5 question, which also replaces the list after a rejected answer.
@@ -1688,7 +1710,7 @@ async fn ask_h5_question(
         .await?;
     log_question_shape("H5", &response);
     let question = mobile::parse_h5_question(&response)
-        .ok_or("Zalo returned an unsupported friend-verification question.")?;
+        .ok_or("Zalo asked for a security check that zrust does not support. Try signing in again.")?;
     let title = question.content.clone();
     let message = question_hint(&question);
     let choices = question.choices.clone();
@@ -1718,13 +1740,15 @@ fn save_signed_in(data: &Value, phone_num: &str, env: &Env, zcid: &str) -> UiEve
         zcid: zcid.to_string(),
         data: data.clone(),
     };
-    let note = match serde_json::to_vec_pretty(&saved) {
-        Ok(bytes) => match write_private(&env.data_dir.join(SESSION_FILE), &bytes) {
-            Ok(()) => "Mobile session saved on this phone.".to_string(),
-            Err(error) => format!("Signed in, but the session could not be saved: {error}"),
-        },
-        Err(error) => format!("Signed in, but the session could not be encoded: {error}"),
-    };
+    // Every later request reads the saved session, so without it nothing would load.
+    if let Err(error) = save_session(env, &saved) {
+        log::error!("Could not save the session: {error}");
+        return UiEvent::Failed {
+            message: "zrust could not save the sign-in on this phone. Free some space, then try again."
+                .to_string(),
+        };
+    }
+    let note = "Mobile session saved on this phone.".to_string();
     log::info!("Mobile sign-in succeeded");
     UiEvent::SignedIn { account: saved.account_name().to_string(), note }
 }
