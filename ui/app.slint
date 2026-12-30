@@ -290,6 +290,7 @@ export component AppWindow inherits Window {
     callback send-message(string, bool, string); // thread ID, is a group, text
     callback switch-draft(string, string); // thread ID to keep the draft for, thread ID to show the draft of
     // The version is only there to ask again once a picture has loaded.
+    pure callback filtered([MessageItem], string) -> [MessageItem]; // titles that contain every word
     pure callback picture(string, int) -> image; // address, picture-version
     in-out property <int> picture-version;
 
@@ -558,6 +559,7 @@ export component AppWindow inherits Window {
 
         if root.signed-in && !root.thread-open : inbox := VerticalLayout {
             property <bool> confirm-log-out: false;
+            property <[MessageItem]> shown: root.filtered(root.messages, filter.text + " " + filter.preedit-text);
 
             vertical-stretch: 1;
             padding-top: 16px;
@@ -596,6 +598,39 @@ export component AppWindow inherits Window {
                     clicked => { root.refresh-messages(); }
                 }
             }
+            Rectangle {
+                height: max(48px, filter.preferred-height + 16px);
+                border-width: filter.has-focus ? 2px : 1px;
+                border-color: filter.has-focus ? Palette.accent-background : Theme.secondary;
+                border-radius: 4px;
+                clip: true;
+
+                // Not a LineEdit: that hides the word an Android keyboard is still composing.
+                filter := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: 100%;
+                    font-size: 1.05rem;
+                    color: Theme.text;
+                    selection-background-color: Palette.selection-background;
+                    selection-foreground-color: Palette.selection-foreground;
+                    vertical-alignment: center;
+                    accessible-label: "Search conversations";
+                }
+                if filter.text == "" && filter.preedit-text == "" : Text {
+                    x: 12px;
+                    text: "Search conversations";
+                    font-size: 1.05rem;
+                    color: Theme.secondary;
+                    accessible-role: none;
+                }
+            }
+            if inbox.shown.length == 0 && root.messages.length > 0 : Text {
+                text: "No conversation has this name.";
+                font-size: 1rem;
+                color: Theme.label;
+                wrap: word-wrap;
+            }
             // Grey rows while the first load runs, so the page is not blank.
             if root.busy && root.messages.length == 0 : VerticalLayout {
                 vertical-stretch: 1;
@@ -630,7 +665,7 @@ export component AppWindow inherits Window {
             if !(root.busy && root.messages.length == 0) : list := ListView {
                 vertical-stretch: 1;
 
-                for item in root.messages : row := Rectangle {
+                for item in inbox.shown : row := Rectangle {
                     height: max(66px, self.preferred-height);
                     border-width: focus.has-focus ? 2px : 0px;
                     border-color: Palette.accent-background;

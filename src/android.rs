@@ -11,7 +11,8 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slint::{
-    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+    ComponentHandle, FilterModel, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    VecModel,
 };
 use std::{
     cell::RefCell,
@@ -451,6 +452,12 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             let weak = ui.as_weak();
             let client = Arc::new(client);
             ui.on_picture(move |url, _version| picture(&weak, &client, url));
+            // A FilterModel, not a copy, so older messages added to a row reach the filtered list.
+            ui.on_filtered(|messages, search| {
+                ModelRc::new(FilterModel::new(messages, move |item: &MessageItem| {
+                    mobile::title_matches(&item.title, &search)
+                }))
+            });
         }
         Err(error) => log::warn!("Could not start the picture client: {error}"),
     }
