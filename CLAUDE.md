@@ -90,14 +90,14 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 - Refresh shows only while `live-down` (from a failed connection until the next one works) or `load-failed` is set. Closing the socket with the screen is not a failure.
 - The socket sends no delivered or seen receipts.
 
-### Sending (`send_message` + `run_live` in `src/app_core.rs`)
+### Sending (`Core::send_text` + `run_live` in `src/app_core.rs`)
 
-The UI calls `send_message`, which calls `deliver`: it hands the message and a function that builds its body to `run_live` through `OUTBOX` and waits 20 seconds. Anything else to send goes through `deliver` too. One-to-one text and My Cloud use command 113 with a `CrypKey`-encrypted body, groups use command 201 with plain UTF-8 (`mobile::outgoing_text`).
+The UI calls `Core::send_text`, which calls `deliver`: it hands the message and a function that builds its body to `run_live` through `OUTBOX` and waits 20 seconds. Anything else to send goes through `deliver` too. One-to-one text and My Cloud use command 113 with a `CrypKey`-encrypted body, groups use command 201 with plain UTF-8 (`mobile::outgoing_text`).
 
 - Only an answer of message type 4 with code 0 and the same `seq` means sent. Anything else is shown as refused or unconfirmed, and the draft stays; never resend automatically.
 - A confirmed one-to-one message is saved with `id` 0, because `femc` does not return it; `add_pushed` fills in the ID by `cli_id` when Zalo sends it back. Group and My Cloud messages come back with the reload instead.
-- The open conversation's draft is the `draft` property; the others are in `DRAFTS`, in memory only. A failed message goes back to the draft of its own conversation.
-- The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `thread_messages` adds it again from `SENDING` after a reload. If the message fails, the bubble goes and the text returns to the draft.
+- The open conversation's draft is the `draft` property; the others are in `DRAFTS` in `src/slint_ui.rs`, in memory only. A failed message goes back to the draft of its own conversation.
+- The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `Flags::sending_in` adds it again to every `Inbox` and `Older` event. If the message fails, the bubble goes and the text returns to the draft.
 - `TextEdit.text` (and `LineEdit.text`) leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
 
