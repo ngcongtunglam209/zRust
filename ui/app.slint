@@ -286,14 +286,14 @@ export component AppWindow inherits Window {
                             spacing: 8px;
 
                             Text {
-                                text: "Phone number";
+                                text: "Phone number (abroad: 00 + country code)";
                                 font-size: 13px;
                                 color: #334155;
                             }
                             phone-input := LineEdit {
                                 text <=> root.phone;
                                 placeholder-text: "0912345678";
-                                input-type: InputType.text;
+                                input-type: InputType.decimal; // `number` would refuse a pasted +84 number
                                 enabled: !root.busy;
                                 height: 46px;
                             }

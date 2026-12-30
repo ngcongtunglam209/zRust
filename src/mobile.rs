@@ -1187,6 +1187,10 @@ pub fn normalize_phone(phone: &str) -> String {
     if trimmed.starts_with('+') {
         return format!("+{digits}");
     }
+    // The number keyboard has no +.
+    if let Some(international) = digits.strip_prefix("00") {
+        return format!("+{international}");
+    }
     if digits.starts_with('0') && digits.len() >= 10 {
         return format!("+84{}", &digits[1..]);
     }
@@ -2123,6 +2127,7 @@ mod tests {
         assert_eq!(normalize_phone("0912345678"), "+84912345678");
         assert_eq!(normalize_phone("+84 912 345 678"), "+84912345678");
         assert_eq!(normalize_phone("84912345678"), "+84912345678");
+        assert_eq!(normalize_phone("0014155550123"), "+14155550123");
     }
 
     #[test]
