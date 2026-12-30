@@ -206,6 +206,37 @@ component WrapButton inherits Rectangle {
     }
 }
 
+// Lies over what it activates, which keeps its own look.
+component TapArea inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    border-radius: 10px;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Palette.accent-background;
+
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        width: 0px; // keyboard only; touches go to the TouchArea
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
 component BackButton inherits Rectangle {
     callback clicked();
 
@@ -323,6 +354,8 @@ export component AppWindow inherits Window {
     // The version is only there to ask again once a picture has loaded.
     pure callback filtered([MessageItem], string) -> [MessageItem]; // titles that contain every word
     pure callback picture(string, int) -> image; // address, picture-version
+    pure callback picture-failed(string, int) -> bool; // address, picture-version
+    callback retry-pictures();
     in-out property <int> picture-version;
 
     VerticalLayout {
@@ -898,11 +931,6 @@ export component AppWindow inherits Window {
                 thread-scope.focus(); // keeps the word still being composed in the draft
                 root.thread-open = false;
             }
-            function open-members() {
-                thread-scope.focus(); // keeps the word still being composed in the draft
-                root.load-members(root.open-thread.group-id);
-                root.members-open = true;
-            }
 
             vertical-stretch: 1;
             init => { self.focus(); } // so the Android back button reaches key-pressed
@@ -929,9 +957,6 @@ export component AppWindow inherits Window {
                     }
                     Rectangle {
                         horizontal-stretch: 1;
-                        border-radius: 10px;
-                        border-width: members-focus.has-focus ? 2px : 0px;
-                        border-color: Palette.accent-background;
 
                         VerticalLayout {
                             padding-left: 8px;
@@ -953,23 +978,13 @@ export component AppWindow inherits Window {
                                 accessible-role: none;
                             }
                         }
-                        if root.open-thread.group-id != "" : TouchArea {
+                        if root.open-thread.group-id != "" : TapArea {
+                            label: root.open-thread.title + ", see members";
                             enabled: !root.busy;
-                            accessible-role: button;
-                            accessible-label: root.open-thread.title + ", see members";
-                            accessible-enabled: self.enabled;
-                            accessible-action-default => { self.clicked(); }
-                            clicked => { thread-scope.open-members(); }
-                        }
-                        members-focus := FocusScope {
-                            width: 0px; // keyboard only; touches go to the TouchArea
-                            enabled: root.open-thread.group-id != "" && !root.busy;
-                            key-pressed(event) => {
-                                if event.text == Key.Space || event.text == Key.Return {
-                                    thread-scope.open-members();
-                                    return accept;
-                                }
-                                return reject;
+                            clicked => {
+                                thread-scope.focus(); // keeps the word still being composed in the draft
+                                root.load-members(root.open-thread.group-id);
+                                root.members-open = true;
                             }
                         }
                     }
@@ -1100,12 +1115,22 @@ export component AppWindow inherits Window {
                                         accessible-label: message.from-me ? "You: " + message.text : message.text;
 
                                         // Only near the screen, because a long thread can hold hundreds.
-                                        if self.top > -root.height && self.top < 2 * root.height : Rectangle {
+                                        if self.top > -root.height && self.top < 2 * root.height : shown := Rectangle {
+                                            property <bool> failed: root.picture-failed(message.picture, root.picture-version);
+
                                             Text {
-                                                text: loaded.source.width == 0 ? "Picture not loaded yet" : "";
+                                                width: 100%;
+                                                text: shown.failed ? "Picture could not be loaded. Tap to try again"
+                                                    : loaded.source.width == 0 ? "Loading picture..." : "";
                                                 font-size: 0.85rem;
                                                 color: Theme.secondary;
+                                                horizontal-alignment: center;
+                                                wrap: word-wrap;
                                                 accessible-role: none;
+                                            }
+                                            if shown.failed : TapArea {
+                                                label: "Picture could not be loaded. Try again";
+                                                clicked => { root.retry-pictures(); }
                                             }
                                             loaded := Image {
                                                 width: 100%;

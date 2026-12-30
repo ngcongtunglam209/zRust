@@ -56,8 +56,15 @@ const SENDING_LABEL: &str = "Sending...";
 const HELD_PICTURES: usize = 40;
 
 thread_local! {
-    /// By address, oldest first. `None` while loading.
-    static PICTURES: RefCell<VecDeque<(SharedString, Option<Image>)>> = const { RefCell::new(VecDeque::new()) };
+    /// By address, oldest first.
+    static PICTURES: RefCell<VecDeque<(SharedString, Picture)>> = const { RefCell::new(VecDeque::new()) };
+}
+
+#[derive(Clone)]
+enum Picture {
+    Loading,
+    Loaded(Image),
+    Failed,
 }
 
 struct Outgoing {
@@ -467,6 +474,13 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             let weak = ui.as_weak();
             let client = Arc::new(client);
             ui.on_picture(move |url, _version| picture(&weak, &client, url));
+            ui.on_picture_failed(|url, _version| picture_failed(&url));
+            let weak = ui.as_weak();
+            ui.on_retry_pictures(move || {
+                if let Some(ui) = weak.upgrade() {
+                    retry_pictures(&ui);
+                }
+            });
         }
         Err(error) => log::warn!("Could not start the picture client: {error}"),
     }
@@ -738,7 +752,10 @@ async fn run_live(
     )
     .await?;
     log::info!("Live updates connected");
-    let _ = weak.upgrade_in_event_loop(|ui| ui.set_live_down(false));
+    let _ = weak.upgrade_in_event_loop(|ui| {
+        ui.set_live_down(false);
+        retry_pictures(&ui);
+    });
     let newest_saved = keep_pushed(env, &chat, Vec::new()).map_err(SocketError::Lost)?;
     socket.request_missed(newest_saved, true).await?;
     // Zalo resends every message we never confirmed, even saved ones, so page by its answers.
@@ -2104,12 +2121,14 @@ fn picture(weak: &slint::Weak<AppWindow>, client: &Arc<MobileClient>, url: Share
             if pictures.len() >= HELD_PICTURES {
                 pictures.pop_front();
             }
-            pictures.push_back((url.clone(), None));
+            pictures.push_back((url.clone(), Picture::Loading));
         }
         held
     });
-    if let Some(image) = held {
-        return image.unwrap_or_default();
+    match held {
+        Some(Picture::Loaded(image)) => return image,
+        Some(_) => return Image::default(),
+        None => {}
     }
     let weak = weak.clone();
     let client = client.clone();
@@ -2118,25 +2137,38 @@ fn picture(weak: &slint::Weak<AppWindow>, client: &Arc<MobileClient>, url: Share
         .expect("runtime is initialized")
         .spawn(async move {
             let result = client.fetch_picture(&url, 640).await;
-            let _ = weak.upgrade_in_event_loop(move |ui| match result {
-                Ok(picture) => {
-                    log::info!("Loaded a chat picture, {}x{}", picture.width(), picture.height());
-                    let image = to_image(&picture);
-                    PICTURES.with_borrow_mut(|pictures| {
-                        if let Some(held) = pictures.iter_mut().find(|(held, _)| *held == url) {
-                            held.1 = Some(image);
-                        }
-                    });
-                    ui.set_picture_version(ui.get_picture_version() + 1);
-                }
-                Err(error) => {
-                    log::warn!("Could not load a chat picture: {error}");
-                    // Forgotten, so it is tried again when it comes back into view.
-                    PICTURES.with_borrow_mut(|pictures| pictures.retain(|(held, _)| *held != url));
-                }
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                let picture = match result {
+                    Ok(picture) => {
+                        log::info!("Loaded a chat picture, {}x{}", picture.width(), picture.height());
+                        Picture::Loaded(to_image(&picture))
+                    }
+                    Err(error) => {
+                        log::warn!("Could not load a chat picture: {error}");
+                        Picture::Failed
+                    }
+                };
+                PICTURES.with_borrow_mut(|pictures| {
+                    if let Some(held) = pictures.iter_mut().find(|(held, _)| *held == url) {
+                        held.1 = picture;
+                    }
+                });
+                ui.set_picture_version(ui.get_picture_version() + 1);
             });
         });
     Image::default()
+}
+
+fn picture_failed(url: &str) -> bool {
+    PICTURES.with_borrow(|pictures| {
+        pictures.iter().any(|(held, picture)| held == url && matches!(picture, Picture::Failed))
+    })
+}
+
+/// Forgets the failed pictures, so that those on screen are asked for again.
+fn retry_pictures(ui: &AppWindow) {
+    PICTURES.with_borrow_mut(|pictures| pictures.retain(|(_, picture)| !matches!(picture, Picture::Failed)));
+    ui.set_picture_version(ui.get_picture_version() + 1);
 }
 
 fn question_hint(question: &Question) -> String {
