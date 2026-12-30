@@ -1,11 +1,13 @@
 package app.zrust.unofficial
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
@@ -22,10 +24,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -61,16 +66,21 @@ fun Modifier.screenPadding() =
 fun TitleBar(title: String, onBack: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         BackButton(onBack)
-        Text(
-            title,
-            Modifier.weight(1f).semantics { heading() },
-            fontSize = 22.sp,
-            lineHeight = 28.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Title(title, Modifier.weight(1f))
     }
+}
+
+@Composable
+fun Title(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier.semantics { heading() },
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -97,15 +107,17 @@ fun WideButton(text: String, onClick: () -> Unit, primary: Boolean = false, enab
     }
 }
 
-/** The symbol, or else the first letter of the name. Decoration: the name beside it says the same. */
+/** The picture, the symbol, or else the first letter of the name. Decoration: the name beside it says the same. */
 @Composable
-fun Avatar(name: String, symbol: ImageVector? = null) {
+fun Avatar(name: String, symbol: ImageVector? = null, picture: ImageBitmap? = null) {
     Box(
-        Modifier.size(40.dp).background(MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant),
         contentAlignment = Alignment.Center,
     ) {
         val trimmed = name.trim()
-        if (symbol != null || trimmed.isEmpty() || trimmed == UNKNOWN_CONTACT) {
+        if (picture != null) {
+            Image(picture, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else if (symbol != null || trimmed.isEmpty() || trimmed == UNKNOWN_CONTACT) {
             Icon(symbol ?: Symbols.person, contentDescription = null)
         } else {
             // The circle does not grow with the phone's text size, so the letter must not either.
