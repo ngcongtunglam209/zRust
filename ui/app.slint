@@ -1,4 +1,4 @@
-import { Button, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
 
 // The app's own colours. Accents and tints come from the widgets' `Palette`.
 global Theme {
@@ -972,17 +972,41 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
 
-                    message-input := LineEdit {
-                        placeholder-text: "Message";
-                        text <=> root.draft;
+                    Rectangle {
                         horizontal-stretch: 1;
-                        accepted => { thread-scope.send(); }
+                        height: max(56px, min(measure.preferred-height, 5.1rem) + 36px); // up to four lines, plus TextEdit's padding
+
+                        // TextEdit does not report how tall its text is once it has room to spare.
+                        measure := Text {
+                            visible: false;
+                            width: message-input.visible-width;
+                            text: root.draft + "|"; // so a new empty line counts
+                            font-size: message-input.font-size;
+                            wrap: word-wrap;
+                            accessible-role: none;
+                        }
+                        message-input := TextEdit {
+                            width: 100%;
+                            height: 100%;
+                            placeholder-text: "Message";
+                            font-size: 1.05rem;
+                            text <=> root.draft;
+                            // It scrolls to the cursor before the box has grown, and does not scroll back.
+                            changed visible-height => {
+                                self.content-y = max(self.content-y, self.visible-height - self.content-height);
+                            }
+                        }
                     }
-                    Button {
-                        text: root.sending ? "Sending..." : "Send";
-                        primary: true;
-                        enabled: !root.sending; // the draft can look empty while a word is being composed
-                        clicked => { thread-scope.send(); }
+                    VerticalLayout {
+                        alignment: end;
+
+                        Button {
+                            text: root.sending ? "Sending..." : "Send";
+                            primary: true;
+                            min-height: 56px;
+                            enabled: !root.sending; // the draft can look empty while a word is being composed
+                            clicked => { thread-scope.send(); }
+                        }
                     }
                 }
             }
