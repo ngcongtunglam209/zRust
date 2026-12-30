@@ -1,6 +1,6 @@
 use crate::{
     mobile::{
-        self, MobileClient, MobileDevice, Question,
+        self, Choice, MobileClient, MobileDevice, Question,
     },
     store::{read_text, write_private},
 };
@@ -8,7 +8,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slint::{
-    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
 use std::{
     collections::HashSet,
@@ -113,7 +113,8 @@ enum UiEvent {
     AskQuestion {
         title: String,
         message: String,
-        choices: Vec<String>,
+        choices: Vec<Choice>,
+        rejection: Option<String>,
     },
     AskCaptcha {
         width: u32,
@@ -272,7 +273,7 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             if ui.get_busy() {
                 return;
             }
-            let labels = {
+            let selected = {
                 let mut state = lock(&attempt);
                 let Some(question) = state.question.clone() else {
                     return;
@@ -288,9 +289,24 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
                 } else {
                     state.selected[index] = !state.selected[index];
                 }
-                choice_labels(&question, &state.selected)
+                // A changed answer has to be sent again instead of reusing the old answer's token.
+                if state.mode == Mode::VerifyAccount {
+                    state.mode = Mode::H5;
+                    state.verification_token.clear();
+                }
+                state.selected.clone()
             };
-            set_choices(&ui, labels);
+            // Rows are updated in place so pictures that already loaded stay visible.
+            let choices = ui.get_choices();
+            for (row, selected) in selected.iter().enumerate() {
+                if let Some(mut item) = choices.row_data(row)
+                    && item.selected != *selected
+                {
+                    item.selected = *selected;
+                    choices.set_row_data(row, item);
+                }
+            }
+            ui.set_selected_count(selected.iter().filter(|selected| **selected).count() as i32);
         });
     }
     {
@@ -804,21 +820,28 @@ async fn finish_attempt(
             )
             .unwrap_or_default();
             if token.is_empty() {
-                let detail = mobile::extract_text(
-                    &h5_response,
-                    &["error_message", "errorMessage", "error", "message"],
-                )
-                .unwrap_or_default();
-                return UiEvent::Failed {
-                    message: if detail.is_empty() {
-                        "Zalo did not return a verification token. Try again.".to_string()
-                    } else {
-                        format!("Zalo did not return a verification token: {detail}")
+                let rejection = mobile::h5_rejection(&h5_response);
+                let h5 = h5.clone();
+                return match ask_h5_question(&api, &device, &mut state, h5, rejection.clone()).await
+                {
+                    Ok(event) => {
+                        *lock(&attempt) = state;
+                        event
+                    }
+                    Err(error) => UiEvent::Failed {
+                        message: format!(
+                            "{} Could not load another question: {error} Try again or start over.",
+                            rejection.unwrap_or_default()
+                        )
+                        .trim_start()
+                        .to_string(),
                     },
                 };
             }
             state.verification_token = token;
             state.mode = Mode::VerifyAccount;
+            // Keep the accepted answer now so a network error below does not lose it.
+            *lock(&attempt) = state.clone();
             api.verify_account(
                 &device,
                 &phone_e164,
@@ -881,38 +904,13 @@ async fn handle_response(
                     state.pwd_token = token;
                 }
             }
-            let question_response = match api
-                .h5_question(&device.user_agent, &secure_url, &session_token)
+            let h5 = H5State {
+                secure_url,
+                session_token,
+            };
+            return ask_h5_question(&api, &device, state, h5, None)
                 .await
-            {
-                Ok(value) => value,
-                Err(error) => return UiEvent::Failed { message: error },
-            };
-            log_question_shape("H5", &question_response);
-            let Some(question) = mobile::parse_h5_question(&question_response) else {
-                return UiEvent::Failed {
-                    message: "Zalo returned an unsupported friend-verification question.".to_string(),
-                };
-            };
-            let title = question.content.clone();
-            let message = question_hint(&question, true);
-            let labels = {
-                state.mode = Mode::H5;
-                state.h5 = Some(H5State {
-                    secure_url,
-                    session_token,
-                });
-                state.selected = vec![false; question.choices.len()];
-                let labels = choice_labels(&question, &state.selected);
-                state.question = Some(question);
-                labels
-            };
-            return UiEvent::AskQuestion {
-                title,
-                message,
-                choices: labels,
-            }
-            .into();
+                .unwrap_or_else(|message| UiEvent::Failed { message });
         }
 
         if let Some(question) = mobile::parse_native_question(data) {
@@ -928,21 +926,18 @@ async fn handle_response(
                 }
             }
             let title = question.content.clone();
-            let message = question_hint(&question, false);
-            let labels = {
-                state.mode = Mode::Question;
-                state.h5 = None;
-                state.selected = vec![false; question.choices.len()];
-                let labels = choice_labels(&question, &state.selected);
-                state.question = Some(question);
-                labels
-            };
+            let message = question_hint(&question);
+            let choices = question.choices.clone();
+            state.mode = Mode::Question;
+            state.h5 = None;
+            state.selected = vec![false; choices.len()];
+            state.question = Some(question);
             return UiEvent::AskQuestion {
                 title,
                 message,
-                choices: labels,
-            }
-            .into();
+                choices,
+                rejection: None,
+            };
         }
 
         if let Some((bitmap, token)) = mobile::captcha_from_data(data) {
@@ -986,6 +981,35 @@ async fn handle_response(
     }
 }
 
+/// Loads the current H5 question, which also replaces the list after a rejected answer.
+async fn ask_h5_question(
+    api: &MobileClient,
+    device: &MobileDevice,
+    state: &mut Attempt,
+    h5: H5State,
+    rejection: Option<String>,
+) -> Result<UiEvent, String> {
+    let response = api
+        .h5_question(&device.user_agent, &h5.secure_url, &h5.session_token)
+        .await?;
+    log_question_shape("H5", &response);
+    let question = mobile::parse_h5_question(&response)
+        .ok_or("Zalo returned an unsupported friend-verification question.")?;
+    let title = question.content.clone();
+    let message = question_hint(&question);
+    let choices = question.choices.clone();
+    state.mode = Mode::H5;
+    state.h5 = Some(h5);
+    state.selected = vec![false; choices.len()];
+    state.question = Some(question);
+    Ok(UiEvent::AskQuestion {
+        title,
+        message,
+        choices,
+        rejection,
+    })
+}
+
 fn save_signed_in(data: &Value, phone_num: &str, env: &Env, zcid: &str) -> UiEvent {
     let session_key =
         mobile::extract_text(data, &["session_key", "sessionKey"]).unwrap_or_default();
@@ -1023,14 +1047,22 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             title,
             message,
             choices,
+            rejection,
         } => {
             ui.set_show_question(true);
             ui.set_show_captcha(false);
             ui.set_question_title(title.into());
             ui.set_question_message(message.into());
-            set_choices(ui, choices);
-            ui.set_error(false);
-            ui.set_status("Zalo needs a security answer before this sign-in can continue.".into());
+            set_choices(ui, &choices);
+            load_avatars(ui, &choices);
+            ui.set_error(rejection.is_some());
+            ui.set_status(
+                match rejection {
+                    Some(reason) => format!("{reason} The list was reloaded, please choose again."),
+                    None => "Zalo needs a security answer before this sign-in can continue.".to_string(),
+                }
+                .into(),
+            );
         }
         UiEvent::AskCaptcha {
             width,
@@ -1087,28 +1119,97 @@ fn clear_challenges(ui: &AppWindow) {
     ui.set_show_captcha(false);
     ui.set_question_title(SharedString::default());
     ui.set_question_message(SharedString::default());
-    ui.set_choices(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+    set_choices(ui, &[]);
     ui.set_captcha_answer(SharedString::default());
 }
 
-fn set_choices(ui: &AppWindow, labels: Vec<String>) {
-    let labels: Vec<SharedString> = labels.into_iter().map(SharedString::from).collect();
-    ui.set_choices(ModelRc::new(VecModel::from(labels)));
+fn set_choices(ui: &AppWindow, choices: &[Choice]) {
+    let items: Vec<ChoiceItem> = choices
+        .iter()
+        .map(|choice| ChoiceItem {
+            label: choice.label.as_str().into(),
+            initial: choice
+                .label
+                .trim()
+                .chars()
+                .take(1)
+                .flat_map(char::to_uppercase)
+                .collect::<String>()
+                .into(),
+            avatar: Image::default(),
+            avatar_url: choice.avatar_url.as_str().into(),
+            selected: false,
+        })
+        .collect();
+    ui.set_choices(ModelRc::new(VecModel::from(items)));
+    ui.set_selected_count(0);
 }
 
-fn question_hint(question: &Question, h5: bool) -> String {
+/// Pictures are optional: a failure leaves the initial in place and never blocks the sign-in.
+fn load_avatars(ui: &AppWindow, choices: &[Choice]) {
+    let urls: HashSet<String> = choices
+        .iter()
+        .map(|choice| choice.avatar_url.clone())
+        .filter(|url| !url.is_empty())
+        .collect();
+    log::info!("Loading {} pictures for {} choices", urls.len(), choices.len());
+    if urls.is_empty() {
+        return;
+    }
+    let client = match MobileClient::new() {
+        Ok(client) => Arc::new(client),
+        Err(error) => {
+            log::warn!("Could not start the picture client: {error}");
+            return;
+        }
+    };
+    for url in urls {
+        let weak = ui.as_weak();
+        let client = client.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let picture = match client.fetch_avatar(&url).await {
+                    Ok(picture) => picture,
+                    Err(error) => {
+                        log::warn!("Could not load a choice picture: {error}");
+                        return;
+                    }
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else {
+                        return;
+                    };
+                    let image = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+                        picture.as_raw(),
+                        picture.width(),
+                        picture.height(),
+                    ));
+                    // Matched by URL because a newer question may have replaced the rows.
+                    let choices = ui.get_choices();
+                    for row in 0..choices.row_count() {
+                        if let Some(mut item) = choices.row_data(row)
+                            && item.avatar_url.as_str() == url
+                        {
+                            item.avatar = image.clone();
+                            choices.set_row_data(row, item);
+                        }
+                    }
+                });
+            });
+    }
+}
+
+fn question_hint(question: &Question) -> String {
     let mut lines = Vec::new();
     if !question.note.trim().is_empty() {
         lines.push(question.note.trim().to_string());
     }
-    if question.answer_type > 1 {
-        lines.push(format!("Select {} answers.", question.answer_type));
-    } else if h5 {
-        lines.push(if question.answer_type == 0 {
-            "Select one or more friends.".to_string()
-        } else {
-            "Select the friend you know.".to_string()
-        });
+    match question.answer_type {
+        0 => {}
+        1 => lines.push("Select 1 answer.".to_string()),
+        count => lines.push(format!("Select {count} answers.")),
     }
     lines.join("\n")
 }
@@ -1139,7 +1240,14 @@ fn describe_object(value: &Value) -> String {
 
 fn describe_field(key: &str, value: &Value) -> String {
     match value {
-        Value::Array(items) => format!("{key}[{}]", items.len()),
+        Value::Array(items) => match items.first() {
+            Some(Value::Object(first)) => format!(
+                "{key}[{}]{{{}}}",
+                items.len(),
+                first.keys().cloned().collect::<Vec<_>>().join(",")
+            ),
+            _ => format!("{key}[{}]", items.len()),
+        },
         Value::Object(object) => format!(
             "{key}{{{}}}",
             object.keys().cloned().collect::<Vec<_>>().join(",")
@@ -1149,7 +1257,9 @@ fn describe_field(key: &str, value: &Value) -> String {
             format!("{key}={text:?}")
         }
         Value::String(text) => format!("{key}:str({})", text.chars().count()),
-        Value::Number(number) => format!("{key}={number}"),
+        // Session data holds numeric secrets such as ssPriKey, so only known-safe keys show a value.
+        Value::Number(number) if question_metadata_key(key) => format!("{key}={number}"),
+        Value::Number(_) => format!("{key}:number"),
         Value::Bool(flag) => format!("{key}={flag}"),
         Value::Null => format!("{key}=null"),
     }
@@ -1203,22 +1313,6 @@ fn question_metadata_key(key: &str) -> bool {
             | "help"
             | "subtitle"
     )
-}
-
-fn choice_labels(question: &Question, selected: &[bool]) -> Vec<String> {
-    question
-        .choices
-        .iter()
-        .enumerate()
-        .map(|(index, choice)| {
-            let mark = if selected.get(index).copied().unwrap_or(false) {
-                "[x]"
-            } else {
-                "[ ]"
-            };
-            format!("{mark} {}", choice.label)
-        })
-        .collect()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

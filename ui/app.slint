@@ -5,10 +5,119 @@ export struct MessageItem {
     preview: string,
 }
 
+export struct ChoiceItem {
+    label: string,
+    initial: string,
+    avatar: image,
+    avatar-url: string,
+    selected: bool,
+}
+
+component ChoiceRow inherits Rectangle {
+    in property <ChoiceItem> item;
+    in property <bool> enabled;
+    callback toggled();
+
+    accessible-role: checkbox;
+    accessible-label: root.item.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.item.selected;
+    accessible-action-default => { root.toggled(); }
+
+    min-height: 56px;
+    border-radius: 10px;
+    border-width: root.item.selected || focus.has-focus ? 2px : 1px;
+    border-color: root.item.selected || focus.has-focus ? #2563eb : #cbd5e1;
+    background: root.item.selected ? #eff6ff : #ffffff;
+    opacity: root.enabled ? 1 : 0.6;
+
+    HorizontalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                clip: true;
+                background: #dbe4f0;
+
+                Text {
+                    text: root.item.initial;
+                    font-size: 17px;
+                    font-weight: 600;
+                    color: #334155;
+                    accessible-role: none;
+                }
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.item.avatar;
+                    image-fit: cover;
+                    accessible-role: none;
+                }
+            }
+        }
+        Text {
+            text: root.item.label;
+            color: #0f172a;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                border-width: root.item.selected ? 0px : 2px;
+                border-color: #64748b;
+                background: root.item.selected ? #2563eb : transparent;
+
+                if root.item.selected : Path {
+                    width: 24px;
+                    height: 24px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M 7 12.5 L 10.5 16 L 17 9";
+                    stroke: #ffffff;
+                    stroke-width: 2px;
+                }
+            }
+        }
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.toggled(); }
+    }
+    focus := FocusScope {
+        width: 0px; // keyboard only; touches go to the TouchArea
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "zrust";
-    width: 360px;
-    height: 720px;
+    preferred-width: 360px;
+    preferred-height: 720px;
     background: #f4f7fb;
     default-font-size: 15px;
 
@@ -24,7 +133,8 @@ export component AppWindow inherits Window {
     in-out property <bool> show-question: false;
     in-out property <string> question-title;
     in-out property <string> question-message;
-    in-out property <[string]> choices: [];
+    in-out property <[ChoiceItem]> choices: [];
+    in-out property <int> selected-count: 0;
     in-out property <bool> show-captcha: false;
     in-out property <image> captcha-image;
     in-out property <string> captcha-answer;
@@ -40,104 +150,203 @@ export component AppWindow inherits Window {
     callback forget-session();
     callback refresh-messages();
 
-    if !root.signed-in : ScrollView {
-        VerticalLayout {
-            padding-top: 32px;
-            padding-bottom: 32px;
-            padding-left: 24px;
-            padding-right: 24px;
-            spacing: 12px;
-            alignment: start;
+    VerticalLayout {
+        // Android draws white status-bar icons over the app, so they need a dark strip behind them.
+        Rectangle {
+            height: root.safe-area-insets.top;
+            background: #0f172a;
+        }
 
-            Text {
-                text: "zrust";
-                font-size: 36px;
-                font-weight: 700;
-                color: #0f172a;
-            }
-            Text {
-                text: "Unofficial Zalo client";
-                font-size: 14px;
-                color: #64748b;
-            }
-            Rectangle {
-                height: 1px;
-                background: #dbe4f0;
-            }
+        if !root.signed-in : ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
 
-            if !root.show-question && !root.show-captcha : VerticalLayout {
-                spacing: 8px;
+            VerticalLayout {
+                padding-top: 24px;
+                padding-bottom: 32px;
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 12px;
+                alignment: start;
 
                 Text {
-                    text: "Phone number";
-                    font-size: 13px;
-                    color: #334155;
-                }
-                phone-input := LineEdit {
-                    text <=> root.phone;
-                    placeholder-text: "0912345678";
-                    input-type: InputType.text;
-                    enabled: !root.busy;
-                    height: 46px;
+                    text: "zrust";
+                    font-size: 36px;
+                    font-weight: 700;
+                    color: #0f172a;
                 }
                 Text {
-                    text: "Password";
-                    font-size: 13px;
-                    color: #334155;
+                    text: "Unofficial Zalo client";
+                    font-size: 14px;
+                    color: #64748b;
                 }
-                password-input := LineEdit {
-                    text <=> root.password;
-                    input-type: InputType.password;
-                    enabled: !root.busy;
-                    height: 46px;
+                Rectangle {
+                    height: 1px;
+                    background: #dbe4f0;
                 }
-                Button {
-                    text: root.busy ? "Signing in..." : "Sign in";
-                    enabled: !root.busy;
-                    height: 48px;
-                    clicked => {
-                        // Android keyboards hold back text still being composed until the field loses focus.
-                        phone-input.clear-focus();
-                        password-input.clear-focus();
-                        root.login();
+
+                if !root.show-question && !root.show-captcha : VerticalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Phone number";
+                        font-size: 13px;
+                        color: #334155;
+                    }
+                    phone-input := LineEdit {
+                        text <=> root.phone;
+                        placeholder-text: "0912345678";
+                        input-type: InputType.text;
+                        enabled: !root.busy;
+                        height: 46px;
+                    }
+                    Text {
+                        text: "Password";
+                        font-size: 13px;
+                        color: #334155;
+                    }
+                    password-input := LineEdit {
+                        text <=> root.password;
+                        input-type: InputType.password;
+                        enabled: !root.busy;
+                        height: 46px;
+                    }
+                    Button {
+                        text: root.busy ? "Signing in..." : "Sign in";
+                        primary: true;
+                        enabled: !root.busy;
+                        height: 48px;
+                        clicked => {
+                            // Android keyboards hold back text still being composed until the field loses focus.
+                            phone-input.clear-focus();
+                            password-input.clear-focus();
+                            root.login();
+                        }
                     }
                 }
+
+                if root.show-question : VerticalLayout {
+                    spacing: 10px;
+
+                    Text {
+                        text: "Security verification";
+                        font-size: 13px;
+                        color: #2563eb;
+                    }
+                    Text {
+                        text: root.question-title;
+                        font-size: 19px;
+                        font-weight: 600;
+                        color: #0f172a;
+                        wrap: word-wrap;
+                    }
+                    if root.question-message != "" : Text {
+                        text: root.question-message;
+                        font-size: 14px;
+                        color: #475569;
+                        wrap: word-wrap;
+                    }
+                    for choice[idx] in root.choices : ChoiceRow {
+                        item: choice;
+                        enabled: !root.busy;
+                        toggled => { root.toggle-choice(idx); }
+                    }
+                }
+
+                if root.show-captcha : VerticalLayout {
+                    spacing: 10px;
+
+                    Text {
+                        text: "Security check";
+                        font-size: 13px;
+                        color: #2563eb;
+                    }
+                    Text {
+                        text: "Type the characters shown in the image.";
+                        font-size: 16px;
+                        color: #0f172a;
+                        wrap: word-wrap;
+                    }
+                    Image {
+                        source: root.captcha-image;
+                        height: 96px;
+                        image-fit: contain;
+                    }
+                    captcha-input := LineEdit {
+                        text <=> root.captcha-answer;
+                        placeholder-text: "Characters in the image";
+                        enabled: !root.busy;
+                        height: 46px;
+                        accepted => {
+                            captcha-input.clear-focus(); // commits composed text, as in sign-in
+                            root.submit-captcha(captcha-input.text);
+                        }
+                    }
+                    Button {
+                        text: root.busy ? "Checking..." : "Submit captcha";
+                        primary: true;
+                        enabled: !root.busy;
+                        height: 48px;
+                        clicked => {
+                            captcha-input.clear-focus(); // commits composed text, as in sign-in
+                            root.submit-captcha(captcha-input.text);
+                        }
+                    }
+                    Button {
+                        text: "Start over";
+                        enabled: !root.busy;
+                        clicked => { root.cancel-challenge(); }
+                    }
+                }
+
+                if root.show-question || root.show-captcha : Text {
+                    text: "Your password stays in memory only for this sign-in attempt.";
+                    font-size: 12px;
+                    color: #64748b;
+                    wrap: word-wrap;
+                }
+
+                if root.status != "" && !root.show-question : Text {
+                    text: root.status;
+                    font-size: 14px;
+                    color: root.error ? #b42318 : #334155;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: #dbe4f0;
+                }
+                Text {
+                    text: "Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.";
+                    font-size: 12px;
+                    color: #64748b;
+                    wrap: word-wrap;
+                }
             }
+        }
 
-            if root.show-question : VerticalLayout {
-                spacing: 10px;
+        // Outside the ScrollView so errors and Submit stay visible however long the list is.
+        if !root.signed-in && root.show-question : Rectangle {
+            vertical-stretch: 0;
+            background: #ffffff;
 
-                Text {
-                    text: "Security verification";
-                    font-size: 13px;
-                    color: #2563eb;
-                }
-                Text {
-                    text: root.question-title;
-                    font-size: 19px;
-                    font-weight: 600;
-                    color: #0f172a;
-                    wrap: word-wrap;
-                }
-                if root.question-message != "" : Text {
-                    text: root.question-message;
+            VerticalLayout {
+                padding-top: 12px;
+                padding-bottom: 12px + root.safe-area-insets.bottom;
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 8px;
+
+                if root.status != "" : Text {
+                    text: root.status;
                     font-size: 14px;
-                    color: #475569;
+                    color: root.error ? #b42318 : #334155;
                     wrap: word-wrap;
-                }
-                Text {
-                    text: "Select the matching answer or answers:";
-                    font-size: 14px;
-                    color: #334155;
-                    wrap: word-wrap;
-                }
-                for choice[idx] in root.choices : Button {
-                    text: choice;
-                    enabled: !root.busy;
-                    clicked => { root.toggle-choice(idx); }
                 }
                 Button {
-                    text: root.busy ? "Checking..." : "Submit answer";
+                    text: root.busy ? "Checking..." : root.selected-count > 0 ? "Submit answer (" + root.selected-count + " selected)" : "Submit answer";
+                    primary: true;
                     enabled: !root.busy;
                     height: 48px;
                     clicked => { root.submit-question(); }
@@ -145,156 +354,93 @@ export component AppWindow inherits Window {
                 Button {
                     text: "Start over";
                     enabled: !root.busy;
-                    clicked => { root.cancel-challenge(); }
-                }
-            }
-
-            if root.show-captcha : VerticalLayout {
-                spacing: 10px;
-
-                Text {
-                    text: "Security check";
-                    font-size: 13px;
-                    color: #2563eb;
-                }
-                Text {
-                    text: "Type the characters shown in the image.";
-                    font-size: 16px;
-                    color: #0f172a;
-                    wrap: word-wrap;
-                }
-                Image {
-                    source: root.captcha-image;
-                    height: 96px;
-                    image-fit: contain;
-                }
-                captcha-input := LineEdit {
-                    text <=> root.captcha-answer;
-                    placeholder-text: "Characters in the image";
-                    enabled: !root.busy;
-                    height: 46px;
-                    accepted => {
-                        captcha-input.clear-focus(); // commits composed text, as in sign-in
-                        root.submit-captcha(captcha-input.text);
-                    }
-                }
-                Button {
-                    text: root.busy ? "Checking..." : "Submit captcha";
-                    enabled: !root.busy;
                     height: 48px;
-                    clicked => {
-                        captcha-input.clear-focus(); // commits composed text, as in sign-in
-                        root.submit-captcha(captcha-input.text);
-                    }
-                }
-                Button {
-                    text: "Start over";
-                    enabled: !root.busy;
                     clicked => { root.cancel-challenge(); }
                 }
             }
+        }
 
-            if root.show-question || root.show-captcha : Text {
-                text: "Your password stays in memory only for this sign-in attempt.";
+        if root.signed-in : VerticalLayout {
+            vertical-stretch: 1;
+            padding-top: 16px;
+            padding-bottom: 16px + root.safe-area-insets.bottom;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: "Messages";
+                    font-size: 28px;
+                    font-weight: 700;
+                    color: #0f172a;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: root.busy ? "Loading..." : "Refresh";
+                    enabled: !root.busy;
+                    clicked => { root.refresh-messages(); }
+                }
+            }
+            Text {
+                text: "Signed in as " + root.account-id;
                 font-size: 12px;
                 color: #64748b;
-                wrap: word-wrap;
             }
-
             if root.status != "" : Text {
                 text: root.status;
                 font-size: 14px;
                 color: root.error ? #b42318 : #334155;
                 wrap: word-wrap;
             }
+            ListView {
+                vertical-stretch: 1;
 
-            Rectangle {
-                height: 1px;
-                background: #dbe4f0;
+                for item in root.messages : Rectangle {
+                    height: 66px;
+                    border-width: 1px;
+                    border-color: #e2e8f0;
+                    border-radius: 10px;
+                    background: #ffffff;
+
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 2px;
+                        alignment: center;
+
+                        Text {
+                            text: item.title;
+                            overflow: elide;
+                            font-size: 15px;
+                            font-weight: 600;
+                            color: #0f172a;
+                        }
+                        Text {
+                            text: item.preview;
+                            overflow: elide;
+                            font-size: 13px;
+                            color: #475569;
+                        }
+                    }
+                }
+            }
+            Button {
+                text: "Forget local session";
+                height: 42px;
+                clicked => { root.forget-session(); }
             }
             Text {
-                text: "Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.";
+                text: "This only removes the saved session from this phone; it does not log out the Zalo server session.";
                 font-size: 12px;
                 color: #64748b;
                 wrap: word-wrap;
             }
-        }
-    }
-
-    if root.signed-in : VerticalLayout {
-        padding: 16px;
-        spacing: 8px;
-        alignment: start;
-
-        HorizontalLayout {
-            spacing: 8px;
-
-            Text {
-                text: "Messages";
-                font-size: 28px;
-                font-weight: 700;
-                color: #0f172a;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-            }
-            Button {
-                text: root.busy ? "Loading..." : "Refresh";
-                enabled: !root.busy;
-                clicked => { root.refresh-messages(); }
-            }
-        }
-        Text {
-            text: "Signed in as " + root.account-id;
-            font-size: 12px;
-            color: #64748b;
-        }
-        if root.status != "" : Text {
-            text: root.status;
-            font-size: 14px;
-            color: root.error ? #b42318 : #334155;
-            wrap: word-wrap;
-        }
-        ListView {
-            height: 360px;
-            for item in root.messages : Rectangle {
-                height: 66px;
-                border-width: 1px;
-                border-color: #e2e8f0;
-                border-radius: 10px;
-                background: #ffffff;
-
-                VerticalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
-                    spacing: 2px;
-                    alignment: center;
-
-                    Text {
-                        text: item.title;
-                        font-size: 15px;
-                        font-weight: 600;
-                        color: #0f172a;
-                    }
-                    Text {
-                        text: item.preview;
-                        font-size: 13px;
-                        color: #475569;
-                    }
-                }
-            }
-        }
-        Button {
-            text: "Forget local session";
-            height: 42px;
-            clicked => { root.forget-session(); }
-        }
-        Text {
-            text: "This only removes the saved session from this phone; it does not log out the Zalo server session.";
-            font-size: 12px;
-            color: #64748b;
-            wrap: word-wrap;
         }
     }
 }

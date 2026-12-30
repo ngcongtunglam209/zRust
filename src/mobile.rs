@@ -901,6 +901,19 @@ pub fn parse_h5_question(value: &Value) -> Option<Question> {
     ))
 }
 
+/// Why an H5 answer produced no token, or `None` when Zalo accepted it and simply wants another one.
+pub fn h5_rejection(value: &Value) -> Option<String> {
+    match value.get("error_code").and_then(value_to_i64) {
+        Some(0) => None,
+        // Zalo sends this code with an empty message when the wrong friends were selected.
+        Some(-1003) => Some("Wrong answer.".to_string()),
+        code => Some(text_field(value, &["error_message"]).unwrap_or_else(|| match code {
+            Some(code) => format!("Zalo rejected the answer (code {code})."),
+            None => "Zalo rejected the answer.".to_string(),
+        })),
+    }
+}
+
 fn build_question(
     root: &Value,
     data: &Value,
@@ -1743,6 +1756,17 @@ mod tests {
         .unwrap();
         let urls: Vec<&str> = question.choices.iter().map(|c| c.avatar_url.as_str()).collect();
         assert_eq!(urls, ["https://cdn/a.jpg", "https://cdn/b.jpg", ""]);
+    }
+
+    #[test]
+    fn h5_rejection_explains_the_code() {
+        let reason = |code: i64, message: &str| {
+            h5_rejection(&json!({"error_code": code, "error_message": message}))
+        };
+        assert_eq!(reason(-1003, "").as_deref(), Some("Wrong answer."));
+        assert_eq!(reason(-5, "Expired").as_deref(), Some("Expired"));
+        assert_eq!(reason(-5, "").as_deref(), Some("Zalo rejected the answer (code -5)."));
+        assert_eq!(reason(0, "Thành công"), None);
     }
 
     #[test]

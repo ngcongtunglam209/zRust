@@ -119,6 +119,11 @@ the selected friends returned `data.access_token`; calling
 `/api/register/verifyAccount` with it returned `error_code: 0`, and the app
 saved the mobile session.
 
+Each choice is `{thumb, title, value}`; all 13 had a picture. A wrong selection
+makes `seq/answer` return `error_code: -1003` with an empty message and no data.
+Calling `check-session` and `seq/get-question` again on the same session returns
+a fresh question, and a correct answer to that one completes the sign-in.
+
 ### Mobile inbox (main screen, 2026-12-30)
 
 The APK's chat path is implemented mostly in native/socket code, so the Rust

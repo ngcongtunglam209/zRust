@@ -38,7 +38,7 @@ cargo test password_encryption      # APK password-padding vector
 
 - Host `cargo test` compiles `src/mobile.rs`, `src/store.rs`, and `ui/app.slint` (through `build.rs`), but not `src/android.rs`, which is `cfg(target_os = "android")`. Only the APK build type-checks the Android state machine, and behaviour needs a physical device.
 - The host build's ~33 dead-code warnings are expected: the only caller of most of `src/mobile.rs` is `src/android.rs`. Do not delete "unused" items there on the strength of those warnings.
-- Scope searches to `src/` and `ui/`. This is not a git repository, so ripgrep ignores `.gitignore` and a root search walks the decompiled APK in `analysis/` plus `tools/` and `target/`.
+- `analysis/`, `tools/`, `signing/`, `dist/` and `target/` are git-ignored, so a root search skips them. To search the decompiled APK, pass `analysis/` as the path.
 
 ## Architecture
 
@@ -57,7 +57,9 @@ UI callback -> `start_attempt(Step)` -> Tokio `RUNTIME` -> `finish_attempt` -> `
 On every fresh attempt the app registers a ZAID Android device identity. It then sends a `GET` to `/api/register/activeAccountByPassword` with Android app parameters. Zalo can answer with a native security question, an H5 friend-selection challenge, or a captcha bitmap. Challenge state (device profile, question choices, selected answers, `pwd_token`, captcha token/answer, H5 secure URL/session token, verification token) is carried between steps in the shared `Attempt` mutex, in memory only.
 
 - `Step` is what the user just submitted; `Attempt.mode` picks the endpoint. A captcha can interrupt any mode, so `Step::Captcha` retries the current mode's request.
-- `finish_attempt` works on a clone of `Attempt` and writes it back only when the final request returns a response, so a transport error leaves the previous step's state for a retry.
+- `finish_attempt` works on a clone of `Attempt` and writes it back only when the final request returns a response, so a transport error leaves the previous step's state for a retry. The exception is an accepted H5 answer: its token is saved before `verifyAccount`, and changing the selection discards it (`VerifyAccount` goes back to `H5`).
+- A wrong H5 answer comes back as `error_code: -1003` with an empty message. `ask_h5_question` then fetches the question again on the same H5 session and replaces the list.
+- Choice pictures (`thumb`/`avatar`) load after the question is shown and are matched to rows by URL. They are optional: a failure must never block sign-in.
 - `handle_response` recognises challenges by the fields in the response, not by error code: the same H5 challenge has been seen under different codes.
 - Phone and password are re-read from the UI on every step, so do not clear them while a challenge is showing.
 

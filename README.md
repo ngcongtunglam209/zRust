@@ -16,7 +16,8 @@ where you are authorised to do so.
   `/id/mobile/android`) so the client presents an Android device identity.
 - Password login with Zalo's Android password cipher.
 - Native security-question challenge with selectable answers and retry.
-- H5 friend-selection verification challenge with selectable friends.
+- H5 friend-selection verification challenge with friends' pictures. A wrong
+  answer reloads the list so you can choose again.
 - Captcha image display and retry when Zalo returns a captcha bitmap.
 - Main screen after sign-in showing recent conversations and their latest
   message preview (groups and one-to-one threads), with a refresh action.
