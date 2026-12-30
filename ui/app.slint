@@ -222,205 +222,247 @@ export component AppWindow inherits Window {
             background: #0f172a;
         }
 
-        if !root.signed-in : ScrollView {
+        if !root.signed-in : login := FocusScope {
+            property <bool> confirm-start-over: false;
+            property <bool> busy: root.busy;
+
             vertical-stretch: 1;
-            content-width: self.visible-width;
-
-            VerticalLayout {
-                padding-top: 24px;
-                padding-bottom: 32px;
-                padding-left: 24px;
-                padding-right: 24px;
-                spacing: 12px;
-                alignment: start;
-
-                Text {
-                    text: "zrust";
-                    font-size: 36px;
-                    font-weight: 700;
-                    color: #0f172a;
-                }
-                Text {
-                    text: "Unofficial Zalo client";
-                    font-size: 14px;
-                    color: #64748b;
-                }
-                Rectangle {
-                    height: 1px;
-                    background: #dbe4f0;
-                }
-
-                if !root.show-question && !root.show-captcha : VerticalLayout {
-                    spacing: 8px;
-
-                    Text {
-                        text: "Phone number";
-                        font-size: 13px;
-                        color: #334155;
-                    }
-                    phone-input := LineEdit {
-                        text <=> root.phone;
-                        placeholder-text: "0912345678";
-                        input-type: InputType.text;
-                        enabled: !root.busy;
-                        height: 46px;
-                    }
-                    Text {
-                        text: "Password";
-                        font-size: 13px;
-                        color: #334155;
-                    }
-                    password-input := LineEdit {
-                        text <=> root.password;
-                        input-type: InputType.password;
-                        enabled: !root.busy;
-                        height: 46px;
-                    }
-                    Button {
-                        text: root.busy ? "Signing in..." : "Sign in";
-                        primary: true;
-                        enabled: !root.busy;
-                        height: 48px;
-                        clicked => {
-                            // Android keyboards hold back text still being composed until the field loses focus.
-                            phone-input.clear-focus();
-                            password-input.clear-focus();
-                            root.login();
-                        }
-                    }
-                }
-
-                if root.show-question : VerticalLayout {
-                    spacing: 10px;
-
-                    Text {
-                        text: "Security verification";
-                        font-size: 13px;
-                        color: #2563eb;
-                    }
-                    Text {
-                        text: root.question-title;
-                        font-size: 19px;
-                        font-weight: 600;
-                        color: #0f172a;
-                        wrap: word-wrap;
-                    }
-                    if root.question-message != "" : Text {
-                        text: root.question-message;
-                        font-size: 14px;
-                        color: #475569;
-                        wrap: word-wrap;
-                    }
-                    for choice[idx] in root.choices : ChoiceRow {
-                        item: choice;
-                        enabled: !root.busy;
-                        toggled => { root.toggle-choice(idx); }
-                    }
-                }
-
-                if root.show-captcha : VerticalLayout {
-                    spacing: 10px;
-
-                    Text {
-                        text: "Security check";
-                        font-size: 13px;
-                        color: #2563eb;
-                    }
-                    Text {
-                        text: "Type the characters shown in the image.";
-                        font-size: 16px;
-                        color: #0f172a;
-                        wrap: word-wrap;
-                    }
-                    Image {
-                        source: root.captcha-image;
-                        height: 96px;
-                        image-fit: contain;
-                    }
-                    captcha-input := LineEdit {
-                        text <=> root.captcha-answer;
-                        placeholder-text: "Characters in the image";
-                        enabled: !root.busy;
-                        height: 46px;
-                        accepted => {
-                            captcha-input.clear-focus(); // commits composed text, as in sign-in
-                            root.submit-captcha(captcha-input.text);
-                        }
-                    }
-                    Button {
-                        text: root.busy ? "Checking..." : "Submit captcha";
-                        primary: true;
-                        enabled: !root.busy;
-                        height: 48px;
-                        clicked => {
-                            captcha-input.clear-focus(); // commits composed text, as in sign-in
-                            root.submit-captcha(captcha-input.text);
-                        }
-                    }
-                    Button {
-                        text: "Start over";
-                        enabled: !root.busy;
-                        clicked => { root.cancel-challenge(); }
-                    }
-                }
-
-                if root.show-question || root.show-captcha : Text {
-                    text: "Your password stays in memory only for this sign-in attempt.";
-                    font-size: 12px;
-                    color: #64748b;
-                    wrap: word-wrap;
-                }
-
-                if root.status != "" && !root.show-question : Text {
-                    text: root.status;
-                    font-size: 14px;
-                    color: root.error ? #b42318 : #334155;
-                    wrap: word-wrap;
-                }
-
-                Rectangle {
-                    height: 1px;
-                    background: #dbe4f0;
-                }
-                Text {
-                    text: "Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.";
-                    font-size: 12px;
-                    color: #64748b;
-                    wrap: word-wrap;
-                }
+            // The Android back button reaches key-pressed only while something in here has the focus,
+            // and disabling or removing the focused button drops it.
+            changed busy => {
+                self.confirm-start-over = false;
+                self.focus();
             }
-        }
-
-        // Outside the ScrollView so errors and Submit stay visible however long the list is.
-        if !root.signed-in && root.show-question : Rectangle {
-            vertical-stretch: 0;
-            background: #ffffff;
+            changed confirm-start-over => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Back && (root.show-question || root.show-captcha) {
+                    self.confirm-start-over = !self.confirm-start-over && !root.busy;
+                    return accept;
+                }
+                return reject;
+            }
 
             VerticalLayout {
-                padding-top: 12px;
-                padding-bottom: 12px + root.safe-area-insets.bottom;
-                padding-left: 24px;
-                padding-right: 24px;
-                spacing: 8px;
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
 
-                if root.status != "" : Text {
-                    text: root.status;
-                    font-size: 14px;
-                    color: root.error ? #b42318 : #334155;
-                    wrap: word-wrap;
+                    VerticalLayout {
+                        padding-top: 24px;
+                        padding-bottom: 32px;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        spacing: 12px;
+                        alignment: start;
+
+                        Text {
+                            text: "zrust";
+                            font-size: 36px;
+                            font-weight: 700;
+                            color: #0f172a;
+                        }
+                        Text {
+                            text: "Unofficial Zalo client";
+                            font-size: 14px;
+                            color: #64748b;
+                        }
+                        Rectangle {
+                            height: 1px;
+                            background: #dbe4f0;
+                        }
+
+                        if !root.show-question && !root.show-captcha : VerticalLayout {
+                            spacing: 8px;
+
+                            Text {
+                                text: "Phone number";
+                                font-size: 13px;
+                                color: #334155;
+                            }
+                            phone-input := LineEdit {
+                                text <=> root.phone;
+                                placeholder-text: "0912345678";
+                                input-type: InputType.text;
+                                enabled: !root.busy;
+                                height: 46px;
+                            }
+                            Text {
+                                text: "Password";
+                                font-size: 13px;
+                                color: #334155;
+                            }
+                            password-input := LineEdit {
+                                text <=> root.password;
+                                input-type: InputType.password;
+                                enabled: !root.busy;
+                                height: 46px;
+                            }
+                            Button {
+                                text: root.busy ? "Signing in..." : "Sign in";
+                                primary: true;
+                                enabled: !root.busy;
+                                height: 48px;
+                                clicked => {
+                                    // Android keyboards hold back text still being composed until the field loses focus.
+                                    phone-input.clear-focus();
+                                    password-input.clear-focus();
+                                    root.login();
+                                }
+                            }
+                        }
+
+                        if root.show-question : VerticalLayout {
+                            spacing: 10px;
+
+                            Text {
+                                text: "Security verification";
+                                font-size: 13px;
+                                color: #2563eb;
+                            }
+                            Text {
+                                text: root.question-title;
+                                font-size: 19px;
+                                font-weight: 600;
+                                color: #0f172a;
+                                wrap: word-wrap;
+                            }
+                            if root.question-message != "" : Text {
+                                text: root.question-message;
+                                font-size: 14px;
+                                color: #475569;
+                                wrap: word-wrap;
+                            }
+                            for choice[idx] in root.choices : ChoiceRow {
+                                item: choice;
+                                enabled: !root.busy;
+                                toggled => { root.toggle-choice(idx); }
+                            }
+                        }
+
+                        if root.show-captcha : VerticalLayout {
+                            spacing: 10px;
+
+                            Text {
+                                text: "Security check";
+                                font-size: 13px;
+                                color: #2563eb;
+                            }
+                            Text {
+                                text: "Type the characters shown in the image.";
+                                font-size: 16px;
+                                color: #0f172a;
+                                wrap: word-wrap;
+                            }
+                            Image {
+                                source: root.captcha-image;
+                                height: 96px;
+                                image-fit: contain;
+                            }
+                            captcha-input := LineEdit {
+                                text <=> root.captcha-answer;
+                                placeholder-text: "Characters in the image";
+                                enabled: !root.busy;
+                                height: 46px;
+                                accepted => {
+                                    login.focus(); // commits composed text, as in sign-in, and keeps Back working
+                                    root.submit-captcha(captcha-input.text);
+                                }
+                            }
+                            if !login.confirm-start-over : Button {
+                                text: root.busy ? "Checking..." : "Submit captcha";
+                                primary: true;
+                                enabled: !root.busy;
+                                height: 48px;
+                                clicked => {
+                                    login.focus(); // commits composed text, as in sign-in, and keeps Back working
+                                    root.submit-captcha(captcha-input.text);
+                                }
+                            }
+                            if !login.confirm-start-over : Button {
+                                text: "Start over";
+                                enabled: !root.busy;
+                                clicked => { root.cancel-challenge(); }
+                            }
+                        }
+
+                        if root.show-question || root.show-captcha : Text {
+                            text: "Your password stays in memory only for this sign-in attempt.";
+                            font-size: 12px;
+                            color: #64748b;
+                            wrap: word-wrap;
+                        }
+
+                        if root.status != "" && !root.show-question : Text {
+                            text: root.status;
+                            font-size: 14px;
+                            color: root.error ? #b42318 : #334155;
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: #dbe4f0;
+                        }
+                        Text {
+                            text: "Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.";
+                            font-size: 12px;
+                            color: #64748b;
+                            wrap: word-wrap;
+                        }
+                    }
                 }
-                Button {
-                    text: root.busy ? "Checking..." : root.selected-count > 0 ? "Submit answer (" + root.selected-count + " selected)" : "Submit answer";
-                    primary: true;
-                    enabled: !root.busy;
-                    height: 48px;
-                    clicked => { root.submit-question(); }
+
+                // Outside the ScrollView so errors and Submit stay visible however long the list is.
+                if root.show-question && !login.confirm-start-over : Rectangle {
+                    vertical-stretch: 0;
+                    background: #ffffff;
+
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 12px + root.safe-area-insets.bottom;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        spacing: 8px;
+
+                        if root.status != "" : Text {
+                            text: root.status;
+                            font-size: 14px;
+                            color: root.error ? #b42318 : #334155;
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            text: root.busy ? "Checking..." : root.selected-count > 0 ? "Submit answer (" + root.selected-count + " selected)" : "Submit answer";
+                            primary: true;
+                            enabled: !root.busy;
+                            height: 48px;
+                            clicked => { root.submit-question(); }
+                        }
+                        Button {
+                            text: "Start over";
+                            enabled: !root.busy;
+                            height: 48px;
+                            clicked => { root.cancel-challenge(); }
+                        }
+                    }
                 }
-                Button {
-                    text: "Start over";
-                    enabled: !root.busy;
-                    height: 48px;
-                    clicked => { root.cancel-challenge(); }
+                if login.confirm-start-over : Rectangle {
+                    vertical-stretch: 0;
+                    background: #ffffff;
+
+                    ConfirmPanel {
+                        padding-top: 12px;
+                        padding-bottom: 12px + root.safe-area-insets.bottom;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        text: "Start over? This ends the security check, and you will have to enter your password again.";
+                        keep-text: "Continue the check";
+                        confirm-text: "Start over";
+                        keep => { login.confirm-start-over = false; }
+                        confirm => {
+                            login.confirm-start-over = false;
+                            root.cancel-challenge();
+                        }
+                    }
                 }
             }
         }
