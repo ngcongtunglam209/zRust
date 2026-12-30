@@ -52,6 +52,7 @@ cargo test password_encryption      # APK password-padding vector
 - `src/times.rs`: host-testable times and day labels, in the phone's own time zone (`chrono::Local`).
 - `src/app_core.rs`: host-testable state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. Any interface can drive it, so keep Slint and Android types out of it.
 - `src/slint_ui.rs`: Android-only Slint side: the window, its callbacks, and turning messages, choices and pictures into models.
+- `src/bridge.rs` + `src/events.rs`: the core for the Kotlin interface in `android/`, built only with `--no-default-features --features kotlin-ui` (`.\android\build.ps1` makes `dist\zrust-kotlin.apk` and the made-up-data `dist\zrust-kotlin-test.apk`). `events.rs` is host-tested; the JSON carries names and messages, so never log it. Read `android/README.md` before adding a screen. Slint stays the default build until the Kotlin interface has every screen.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
 - `APK_ANALYSIS.md`: protocol findings behind `src/mobile.rs` (request fields, Zalo error codes, live-login observations). Read it before changing a request or challenge.
 
