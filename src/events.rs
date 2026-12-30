@@ -1,0 +1,179 @@
+//! `UiEvent` as JSON for the Kotlin interface. It carries names and message texts: never log it.
+//! `Events.kt` reads it, and both sides are tested with `android/src/test/resources/events.jsonl`.
+
+use crate::app_core::UiEvent;
+use serde_json::json;
+
+/// The event, and the RGBA bytes of its picture if it has one.
+pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
+    let mut pixels = Vec::new();
+    let value = match event {
+        UiEvent::Busy(on) => json!({ "type": "Busy", "on": on }),
+        UiEvent::Status { text, error } => json!({ "type": "Status", "text": text, "error": error }),
+        UiEvent::AskQuestion { title, message, choices, required, rejection } => {
+            let choices: Vec<_> = choices
+                .iter()
+                .map(|choice| json!({ "label": choice.label, "avatar_url": choice.avatar_url }))
+                .collect();
+            json!({
+                "type": "AskQuestion",
+                "title": title,
+                "message": message,
+                "choices": choices,
+                "required": required,
+                "rejection": rejection,
+            })
+        }
+        UiEvent::ChoicesSelected(selected) => json!({ "type": "ChoicesSelected", "selected": selected }),
+        UiEvent::AskCaptcha { width, height, rgba } => {
+            pixels = rgba;
+            json!({ "type": "AskCaptcha", "width": width, "height": height })
+        }
+        UiEvent::SignedIn { account } => json!({ "type": "SignedIn", "account": account }),
+        UiEvent::SignInCancelled => json!({ "type": "SignInCancelled" }),
+        UiEvent::LoggingOut(on) => json!({ "type": "LoggingOut", "on": on }),
+        UiEvent::SignedOut => json!({ "type": "SignedOut" }),
+        UiEvent::Inbox(conversations) => json!({ "type": "Inbox", "conversations": conversations }),
+        UiEvent::LoadFailed(on) => json!({ "type": "LoadFailed", "on": on }),
+        UiEvent::Connected => json!({ "type": "Connected" }),
+        UiEvent::LiveDown(on) => json!({ "type": "LiveDown", "on": on }),
+        UiEvent::Sending { thread_id, message } => {
+            json!({ "type": "Sending", "thread_id": thread_id, "message": message })
+        }
+        UiEvent::SendDone { thread_id, text, error } => {
+            json!({ "type": "SendDone", "thread_id": thread_id, "text": text, "error": error })
+        }
+        UiEvent::Older { thread_id, result } => {
+            let (messages, more, error) = match result {
+                Ok((messages, more)) => (messages, more, None),
+                Err(error) => (Vec::new(), false, Some(error)),
+            };
+            json!({
+                "type": "Older",
+                "thread_id": thread_id,
+                "messages": messages,
+                "more": more,
+                "error": error,
+            })
+        }
+        UiEvent::Members(Ok(list)) => {
+            let members: Vec<_> = list
+                .members
+                .iter()
+                .map(|member| json!({ "id": member.id, "name": member.name, "role": member.role }))
+                .collect();
+            json!({
+                "type": "Members",
+                "members": members,
+                "received": list.received,
+                "total": list.total,
+                "hidden": list.hidden,
+            })
+        }
+        UiEvent::Members(Err(error)) => json!({ "type": "MembersFailed", "error": error }),
+        UiEvent::Picture { url, max_size, picture } => {
+            let (width, height) = picture.as_ref().map_or((0, 0), |picture| picture.dimensions());
+            pixels = picture.map(|picture| picture.into_raw()).unwrap_or_default();
+            // Without a size it failed.
+            json!({ "type": "Picture", "url": url, "max_size": max_size, "width": width, "height": height })
+        }
+        UiEvent::Failed { message } => json!({ "type": "Failed", "message": message }),
+    };
+    (value.to_string(), pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        app_core::{Conversation, Message},
+        mobile::{Choice, GroupMember, GroupMembers},
+    };
+
+    fn message(id: i64, text: &str) -> Message {
+        Message {
+            id,
+            ts_ms: 1_900_000_000_123,
+            sender: "Trần Ví Dụ".to_string(),
+            text: text.to_string(),
+            link: "https://example.com/a?b=1".to_string(),
+            picture: String::new(),
+            from_me: false,
+            sending: id == 0,
+        }
+    }
+
+    /// Every event once. After a change here, run the tests with `ZRUST_WRITE_EVENTS` set to a file
+    /// name, put that file in place of `events.jsonl`, then make the Kotlin test pass.
+    #[test]
+    fn kotlin_reads_the_same_events() {
+        let choice = Choice {
+            id: "1".to_string(),
+            label: "Bạn thử \"1\"".to_string(),
+            avatar_url: "https://example.com/1.jpg".to_string(),
+        };
+        let conversation = Conversation {
+            id: 9_007_199_254_740_993, // does not fit a double
+            is_group: true,
+            title: "Nhóm thử 👋🏽".to_string(),
+            preview: "Dòng 1\nDòng 2".to_string(),
+            last_ts_ms: 1_900_000_000_123,
+            unread: true,
+            loads_older: true,
+            messages: vec![message(5, "Xin chào"), message(0, "Đang gửi")],
+        };
+        let members = GroupMembers {
+            members: vec![GroupMember { id: 3, name: "Lê Giả Định".to_string(), role: "Owner" }],
+            received: 1,
+            total: 30,
+            hidden: true,
+        };
+        let picture = image::RgbaImage::from_pixel(1, 2, image::Rgba([1, 2, 3, 255]));
+        let url = "https://example.com/p.jpg".to_string();
+        let events = [
+            UiEvent::Busy(true),
+            UiEvent::Status { text: "Loading".to_string(), error: false },
+            UiEvent::AskQuestion {
+                title: "Ai là bạn?".to_string(),
+                message: "Chọn 1".to_string(),
+                choices: vec![choice],
+                required: 1,
+                rejection: None,
+            },
+            UiEvent::ChoicesSelected(vec![true, false]),
+            UiEvent::AskCaptcha { width: 1, height: 1, rgba: vec![9, 8, 7, 255] },
+            UiEvent::SignedIn { account: "Tài khoản thử".to_string() },
+            UiEvent::SignInCancelled,
+            UiEvent::LoggingOut(true),
+            UiEvent::SignedOut,
+            UiEvent::Inbox(vec![conversation]),
+            UiEvent::LoadFailed(true),
+            UiEvent::Connected,
+            UiEvent::LiveDown(true),
+            UiEvent::Sending { thread_id: 7, message: message(0, "Đang gửi") },
+            UiEvent::SendDone { thread_id: 7, text: "Đã gửi".to_string(), error: None },
+            UiEvent::SendDone { thread_id: 7, text: "Chưa gửi".to_string(), error: Some("No".to_string()) },
+            UiEvent::Older { thread_id: 7, result: Ok((vec![message(4, "Cũ")], true)) },
+            UiEvent::Older { thread_id: 7, result: Err("No".to_string()) },
+            UiEvent::Members(Ok(members)),
+            UiEvent::Members(Err("No".to_string())),
+            UiEvent::Picture { url: url.clone(), max_size: 640, picture: Some(picture) },
+            UiEvent::Picture { url, max_size: 640, picture: None },
+            UiEvent::Failed { message: "No".to_string() },
+        ];
+        let mut lines = String::new();
+        let mut sizes = Vec::new();
+        for event in events {
+            let (json, pixels) = encode(event);
+            lines += &json;
+            lines.push('\n');
+            sizes.push(pixels.len());
+        }
+        assert_eq!((sizes[4], sizes[20], sizes.iter().sum::<usize>()), (4, 8, 12));
+        if let Some(path) = std::env::var_os("ZRUST_WRITE_EVENTS") {
+            std::fs::write(path, &lines).unwrap();
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/android/src/test/resources/events.jsonl");
+        assert_eq!(std::fs::read_to_string(path).unwrap().replace("\r\n", "\n"), lines);
+    }
+}

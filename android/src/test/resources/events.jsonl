@@ -1,0 +1,23 @@
+{"on":true,"type":"Busy"}
+{"error":false,"text":"Loading","type":"Status"}
+{"choices":[{"avatar_url":"https://example.com/1.jpg","label":"Bạn thử \"1\""}],"message":"Chọn 1","rejection":null,"required":1,"title":"Ai là bạn?","type":"AskQuestion"}
+{"selected":[true,false],"type":"ChoicesSelected"}
+{"height":1,"type":"AskCaptcha","width":1}
+{"account":"Tài khoản thử","type":"SignedIn"}
+{"type":"SignInCancelled"}
+{"on":true,"type":"LoggingOut"}
+{"type":"SignedOut"}
+{"conversations":[{"id":9007199254740993,"is_group":true,"last_ts_ms":1900000000123,"loads_older":true,"messages":[{"from_me":false,"id":5,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":false,"text":"Xin chào","ts_ms":1900000000123},{"from_me":false,"id":0,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":true,"text":"Đang gửi","ts_ms":1900000000123}],"preview":"Dòng 1\nDòng 2","title":"Nhóm thử 👋🏽","unread":true}],"type":"Inbox"}
+{"on":true,"type":"LoadFailed"}
+{"type":"Connected"}
+{"on":true,"type":"LiveDown"}
+{"message":{"from_me":false,"id":0,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":true,"text":"Đang gửi","ts_ms":1900000000123},"thread_id":7,"type":"Sending"}
+{"error":null,"text":"Đã gửi","thread_id":7,"type":"SendDone"}
+{"error":"No","text":"Chưa gửi","thread_id":7,"type":"SendDone"}
+{"error":null,"messages":[{"from_me":false,"id":4,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":false,"text":"Cũ","ts_ms":1900000000123}],"more":true,"thread_id":7,"type":"Older"}
+{"error":"No","messages":[],"more":false,"thread_id":7,"type":"Older"}
+{"hidden":true,"members":[{"id":3,"name":"Lê Giả Định","role":"Owner"}],"received":1,"total":30,"type":"Members"}
+{"error":"No","type":"MembersFailed"}
+{"height":2,"max_size":640,"type":"Picture","url":"https://example.com/p.jpg","width":1}
+{"height":0,"max_size":640,"type":"Picture","url":"https://example.com/p.jpg","width":0}
+{"message":"No","type":"Failed"}

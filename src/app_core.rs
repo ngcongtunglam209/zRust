@@ -236,6 +236,7 @@ pub enum UiEvent {
     },
 }
 
+#[derive(Serialize)]
 pub struct Conversation {
     pub id: i64,
     pub is_group: bool,
@@ -248,9 +249,9 @@ pub struct Conversation {
     pub messages: Vec<Message>,
 }
 
+#[derive(Serialize)]
 pub struct Message {
     /// 0 until Zalo gives the message one.
-    #[expect(dead_code, reason = "Slint's list has no keys; another interface needs one")]
     pub id: i64,
     pub ts_ms: i64,
     /// Only set for other people's messages in a group.
