@@ -8,6 +8,21 @@ const AVATAR_SIZE: u32 = 160;
 const PICTURE_SIZE: u32 = 640;
 const PHOTO_SIZE: u32 = 2048;
 
+/// Pictures kept in memory; about 50 MB of photos at most.
+const HELD_PICTURES: usize = 40;
+
+thread_local! {
+    /// By address, oldest first.
+    static PICTURES: RefCell<VecDeque<(SharedString, Picture)>> = const { RefCell::new(VecDeque::new()) };
+}
+
+#[derive(Clone)]
+enum Picture {
+    Loading,
+    Loaded(Image),
+    Failed,
+}
+
 pub fn run(app: slint::android::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
@@ -45,8 +60,7 @@ pub fn run(app: slint::android::AndroidApp) {
             return;
         }
     };
-    let attempt = Arc::new(Mutex::new(Attempt::default()));
-    wire_callbacks(&ui, &core, &attempt);
+    wire_callbacks(&ui, &core);
     ui.set_status("Sign in with your Zalo phone number and password.".into());
     if let Some(account) = core.restore_session() {
         ui.set_signed_in(true);
@@ -57,104 +71,45 @@ pub fn run(app: slint::android::AndroidApp) {
     result.expect("run Slint event loop");
 }
 
-fn wire_callbacks(ui: &AppWindow, core: &Arc<Core>, attempt: &Arc<Mutex<Attempt>>) {
+fn wire_callbacks(ui: &AppWindow, core: &Arc<Core>) {
     {
         let weak = ui.as_weak();
         let core = core.clone();
-        let attempt = attempt.clone();
         ui.on_login(move || {
             if let Some(ui) = weak.upgrade() {
-                start_attempt(ui, core.clone(), attempt.clone(), Step::Fresh);
+                core.sign_in(&ui.get_phone(), &ui.get_password());
             }
         });
     }
     {
         let weak = ui.as_weak();
         let core = core.clone();
-        let attempt = attempt.clone();
         ui.on_submit_question(move || {
             if let Some(ui) = weak.upgrade() {
-                start_attempt(ui, core.clone(), attempt.clone(), Step::Question);
+                core.answer_question(&ui.get_phone(), &ui.get_password());
             }
         });
     }
     {
         let weak = ui.as_weak();
         let core = core.clone();
-        let attempt = attempt.clone();
         ui.on_submit_captcha(move |answer| {
             if let Some(ui) = weak.upgrade() {
-                log::info!("Captcha answer received ({} characters)", answer.chars().count());
-                lock(&attempt).captcha_answer = answer.to_string();
-                start_attempt(ui, core.clone(), attempt.clone(), Step::Captcha);
+                core.answer_captcha(&ui.get_phone(), &ui.get_password(), &answer);
             }
         });
     }
     {
-        let weak = ui.as_weak();
         let core = core.clone();
-        let attempt = attempt.clone();
         ui.on_toggle_choice(move |index| {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            if lock(&core.flags).busy {
-                return;
+            if let Ok(index) = usize::try_from(index) {
+                core.toggle_choice(index);
             }
-            let selected = {
-                let mut state = lock(&attempt);
-                let Some(question) = state.question.clone() else {
-                    return;
-                };
-                let index = usize::try_from(index).unwrap_or(usize::MAX);
-                if index >= question.choices.len() || index >= state.selected.len() {
-                    return;
-                }
-                if question.answer_type == 1 {
-                    let was_selected = state.selected[index];
-                    state.selected.fill(false);
-                    state.selected[index] = !was_selected;
-                } else {
-                    state.selected[index] = !state.selected[index];
-                }
-                // A changed answer has to be sent again instead of reusing the old answer's token.
-                if state.mode == Mode::VerifyAccount {
-                    state.mode = Mode::H5;
-                    state.verification_token.clear();
-                }
-                state.selected.clone()
-            };
-            // Rows are updated in place so pictures that already loaded stay visible.
-            let choices = ui.get_choices();
-            for (row, selected) in selected.iter().enumerate() {
-                if let Some(mut item) = choices.row_data(row)
-                    && item.selected != *selected
-                {
-                    item.selected = *selected;
-                    choices.set_row_data(row, item);
-                }
-            }
-            ui.set_selected_count(selected.iter().filter(|selected| **selected).count() as i32);
         });
     }
     {
-        let weak = ui.as_weak();
         let core = core.clone();
-        let attempt = attempt.clone();
-        ui.on_cancel_challenge(move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            if lock(&core.flags).busy {
-                return;
-            }
-            lock(&attempt).clear();
-            clear_challenges(&ui);
-            ui.set_password(SharedString::default());
-            ui.set_captcha_answer(SharedString::default());
-            ui.set_status("Sign-in cancelled. Enter your phone number and password.".into());
-            ui.set_error(false);
-        });
+        ui.on_cancel_challenge(move || core.cancel_sign_in());
     }
     {
         let core = core.clone();
@@ -251,22 +206,14 @@ fn wire_callbacks(ui: &AppWindow, core: &Arc<Core>, attempt: &Arc<Mutex<Attempt>
         });
     }
     {
-        let weak = ui.as_weak();
         let core = core.clone();
-        let attempt = attempt.clone();
-        ui.on_log_out(move |delete_messages| {
-            if let Some(ui) = weak.upgrade() {
-                log_out(&ui, &core, attempt.clone(), delete_messages);
-            }
-        });
+        ui.on_log_out(move |delete_messages| core.log_out(delete_messages));
     }
 }
 
 fn apply_event(ui: &AppWindow, core: &Arc<Core>, event: UiEvent) {
     match event {
         UiEvent::Busy(busy) => ui.set_busy(busy),
-        // Sent just before the log-out, which must keep its note and empty list.
-        UiEvent::Inbox(_) | UiEvent::LoadFailed(_) | UiEvent::Status { .. } if !ui.get_signed_in() => {}
         UiEvent::Status { text, error } => {
             ui.set_status(text.into());
             ui.set_error(error);
@@ -294,6 +241,19 @@ fn apply_event(ui: &AppWindow, core: &Arc<Core>, event: UiEvent) {
                 .into(),
             );
         }
+        UiEvent::ChoicesSelected(selected) => {
+            // Rows are updated in place so pictures that already loaded stay visible.
+            let choices = ui.get_choices();
+            for (row, selected) in selected.iter().enumerate() {
+                if let Some(mut item) = choices.row_data(row)
+                    && item.selected != *selected
+                {
+                    item.selected = *selected;
+                    choices.set_row_data(row, item);
+                }
+            }
+            ui.set_selected_count(selected.iter().filter(|selected| **selected).count() as i32);
+        }
         UiEvent::AskCaptcha {
             width,
             height,
@@ -317,7 +277,23 @@ fn apply_event(ui: &AppWindow, core: &Arc<Core>, event: UiEvent) {
             ui.set_phone(SharedString::default());
             ui.set_password(SharedString::default());
             ui.set_captcha_answer(SharedString::default());
-            log::info!("Phone sign-in succeeded");
+        }
+        UiEvent::SignInCancelled => {
+            clear_challenges(ui);
+            ui.set_password(SharedString::default());
+        }
+        UiEvent::LoggingOut(logging_out) => ui.set_logging_out(logging_out),
+        UiEvent::SignedOut => {
+            ui.set_signed_in(false);
+            ui.set_account_id(SharedString::default());
+            ui.set_password(SharedString::default());
+            ui.set_messages(ModelRc::default());
+            ui.set_open_thread(MessageItem::default());
+            PICTURES.with_borrow_mut(VecDeque::clear);
+            DRAFTS.with_borrow_mut(HashMap::clear);
+            SENDING.set(None);
+            ui.set_draft(SharedString::default());
+            ui.set_send_note(SharedString::default());
         }
         UiEvent::Inbox(items) => show_messages(ui, items),
         UiEvent::LoadFailed(failed) => ui.set_load_failed(failed),
@@ -359,7 +335,6 @@ fn apply_event(ui: &AppWindow, core: &Arc<Core>, event: UiEvent) {
             ui.set_members_error(true);
         }
         UiEvent::Failed { message } => {
-            log::error!("Sign-in failed: {message}");
             ui.set_status(message.into());
             ui.set_error(true);
         }

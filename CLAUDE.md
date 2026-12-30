@@ -56,18 +56,18 @@ cargo test password_encryption      # APK password-padding vector
 
 ### Login flow (`src/app_core.rs`)
 
-UI callback -> `start_attempt(Step)` -> Tokio `RUNTIME` -> `finish_attempt` -> `handle_response` -> `UiEvent` -> `Core::emit` -> `apply_event` on the UI thread. Async code never touches the UI directly; it emits a `UiEvent`.
+UI callback -> `Core::sign_in`, `answer_question` or `answer_captcha` -> `start_attempt(Step)` -> Tokio `RUNTIME` -> `finish_attempt` -> `handle_response` -> `UiEvent` -> `Core::emit` -> `apply_event` on the UI thread. Async code never touches the UI directly; it emits a `UiEvent`.
 
 `Core`'s methods are the commands of any interface. `Core.flags` decides whether a command is refused; the window's `busy`, `sending` and similar properties only mirror it. `on_event` can run with `flags` locked, so it must only post the event to the UI thread.
 
-On every fresh attempt the app registers a ZAID Android device identity. It then sends a `GET` to `/api/register/activeAccountByPassword` with Android app parameters. Zalo can answer with a native security question, an H5 friend-selection challenge, or a captcha bitmap. Challenge state (device profile, question choices, selected answers, `pwd_token`, captcha token/answer, H5 secure URL/session token, verification token) is carried between steps in the shared `Attempt` mutex, in memory only.
+On every fresh attempt the app registers a ZAID Android device identity. It then sends a `GET` to `/api/register/activeAccountByPassword` with Android app parameters. Zalo can answer with a native security question, an H5 friend-selection challenge, or a captcha bitmap. Challenge state (device profile, question choices, selected answers, `pwd_token`, captcha token/answer, H5 secure URL/session token, verification token) is carried between steps in `Core.attempt`, in memory only.
 
 - `Step` is what the user just submitted; `Attempt.mode` picks the endpoint. A captcha can interrupt any mode, so `Step::Captcha` retries the current mode's request.
 - `finish_attempt` works on a clone of `Attempt` and writes it back only when the final request returns a response, so a transport error leaves the previous step's state for a retry. The exception is an accepted H5 answer: its token is saved before `verifyAccount`, and changing the selection discards it (`VerifyAccount` goes back to `H5`).
 - A wrong H5 answer comes back as `error_code: -1003` with an empty message. `ask_h5_question` then fetches the question again on the same H5 session and replaces the list.
 - Choice pictures (`thumb`/`avatar`) load after the question is shown and are matched to rows by URL. They are optional: a failure must never block sign-in.
 - `handle_response` recognises challenges by the fields in the response, not by error code: the same H5 challenge has been seen under different codes.
-- Phone and password are re-read from the UI on every step, so do not clear them while a challenge is showing.
+- The interface passes phone and password again with every step, so do not clear them while a challenge is showing.
 
 The app is a **mobile** client, not desktop/web: `type=2`, `client_type=1`, distributor `GOO`, app version `261202911`. The password cipher uses the APK's AES-128-ECB zero-padding rule, not PKCS#7. The mobile advertising ID is persisted in `mobile-advertising-id`; the completed session is in `zalo-session.json`.
 

@@ -58,21 +58,6 @@ thread_local! {
 /// Shown in place of the time, and how the bubble of the message being sent is found again.
 const SENDING_LABEL: &str = "Sending...";
 
-/// Pictures kept in memory; about 50 MB of photos at most.
-const HELD_PICTURES: usize = 40;
-
-thread_local! {
-    /// By address, oldest first.
-    static PICTURES: RefCell<VecDeque<(SharedString, Picture)>> = const { RefCell::new(VecDeque::new()) };
-}
-
-#[derive(Clone)]
-enum Picture {
-    Loading,
-    Loaded(Image),
-    Failed,
-}
-
 /// Builds what goes over the socket, from the session's `CrypKey`.
 type BuildBody = Box<dyn FnOnce(&[u8]) -> Result<OutgoingBody, String> + Send>;
 
@@ -181,6 +166,20 @@ impl Attempt {
         self.selected_ids().join(",")
     }
 
+    /// The new selection, or `None` if there is no such choice.
+    fn toggle(&mut self, index: usize) -> Option<Vec<bool>> {
+        let selected = *self.selected.get(index)?;
+        if self.question.as_ref()?.answer_type == 1 {
+            self.selected.fill(false);
+        }
+        self.selected[index] = !selected;
+        // A changed answer has to be sent again instead of reusing the old answer's token.
+        if self.mode == Mode::VerifyAccount {
+            self.mode = Mode::H5;
+            self.verification_token.clear();
+        }
+        Some(self.selected.clone())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -204,6 +203,8 @@ pub enum UiEvent {
         required: usize,
         rejection: Option<String>,
     },
+    /// Which choices are selected now, in the order of the question.
+    ChoicesSelected(Vec<bool>),
     AskCaptcha {
         width: u32,
         height: u32,
@@ -212,6 +213,11 @@ pub enum UiEvent {
     SignedIn {
         account: String,
     },
+    /// The sign-in is back at the phone number and password.
+    SignInCancelled,
+    LoggingOut(bool),
+    /// Everything of the account must leave the screen.
+    SignedOut,
     /// Replaces the whole list, latest conversation first.
     Inbox(Vec<Conversation>),
     /// Whether the last load missed something, so the list can be out of date.
@@ -232,6 +238,7 @@ pub enum UiEvent {
         max_size: u32,
         picture: Option<image::RgbaImage>,
     },
+    /// The sign-in step failed, but its question or captcha stays for another try.
     Failed {
         message: String,
     },
@@ -268,6 +275,7 @@ pub struct Message {
 pub struct Core {
     env: Env,
     flags: Mutex<Flags>,
+    attempt: Mutex<Attempt>,
     pictures: Result<MobileClient, String>,
     live: OnceLock<AbortHandle>,
     /// Called with `flags` locked, so it must only hand the event to the interface's own thread.
@@ -299,6 +307,7 @@ impl Core {
         let core = Arc::new(Self {
             env: prepare_env(data_dir)?,
             flags: Mutex::default(),
+            attempt: Mutex::default(),
             pictures: MobileClient::new(),
             live: OnceLock::new(),
             on_event: Box::new(on_event),
@@ -370,6 +379,171 @@ impl Core {
         self.load_messages();
         LIVE.send_modify(|live| live.signed_in = true);
         Some(session.account_name().to_string())
+    }
+
+    pub fn sign_in(self: &Arc<Self>, phone: &str, password: &str) {
+        self.start_attempt(Step::Fresh, phone, password, None);
+    }
+
+    /// Submits the selected choices.
+    pub fn answer_question(self: &Arc<Self>, phone: &str, password: &str) {
+        self.start_attempt(Step::Question, phone, password, None);
+    }
+
+    pub fn answer_captcha(self: &Arc<Self>, phone: &str, password: &str, answer: &str) {
+        log::info!("Captcha answer received ({} characters)", answer.chars().count());
+        self.start_attempt(Step::Captcha, phone, password, Some(answer));
+    }
+
+    fn start_attempt(
+        self: &Arc<Self>,
+        step: Step,
+        phone: &str,
+        password: &str,
+        captcha_answer: Option<&str>,
+    ) {
+        let phone = phone.trim().to_string();
+        let password = password.to_string();
+        {
+            let mut flags = lock(&self.flags);
+            if flags.busy {
+                return;
+            }
+            let mut attempt = lock(&self.attempt);
+            if step == Step::Fresh {
+                attempt.clear();
+            }
+            if let Some(answer) = captcha_answer {
+                attempt.captcha_answer = answer.to_string();
+            }
+            if let Err(message) = validate_input(&phone, &password, &attempt, step) {
+                log::warn!("Sign-in input rejected: {message}");
+                self.emit(UiEvent::Status { text: message, error: true });
+                return;
+            }
+            self.set_busy(&mut flags, true);
+            let text = match step {
+                Step::Fresh => "Signing in with your phone and password...",
+                Step::Question => "Checking the security answer...",
+                Step::Captcha => "Checking the captcha...",
+            };
+            self.emit(UiEvent::Status { text: text.to_string(), error: false });
+        }
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let event = match tokio::spawn(finish_attempt(step, phone, password, core.clone())).await
+                {
+                    Ok(event) => event,
+                    Err(error) => UiEvent::Failed { message: crashed("Sign-in", &error) },
+                };
+                if let UiEvent::Failed { message } = &event {
+                    log::error!("Sign-in failed: {message}");
+                }
+                let signed_in = matches!(event, UiEvent::SignedIn { .. });
+                {
+                    let mut flags = lock(&core.flags);
+                    core.set_busy(&mut flags, false);
+                    flags.signed_in |= signed_in;
+                    core.emit(event);
+                }
+                if signed_in {
+                    log::info!("Phone sign-in succeeded");
+                    LIVE.send_modify(|live| live.signed_in = true);
+                    core.load_messages();
+                }
+            });
+    }
+
+    /// Selects a choice of the question, or clears it.
+    pub fn toggle_choice(self: &Arc<Self>, index: usize) {
+        let flags = lock(&self.flags);
+        if !flags.busy && let Some(selected) = lock(&self.attempt).toggle(index) {
+            self.emit(UiEvent::ChoicesSelected(selected));
+        }
+    }
+
+    pub fn cancel_sign_in(self: &Arc<Self>) {
+        let flags = lock(&self.flags);
+        if flags.busy {
+            return;
+        }
+        lock(&self.attempt).clear();
+        self.emit(UiEvent::SignInCancelled);
+        self.emit(UiEvent::Status {
+            text: "Sign-in cancelled. Enter your phone number and password.".to_string(),
+            error: false,
+        });
+    }
+
+    /// Asks Zalo to end the session, then signs out on this phone whatever it answers.
+    pub fn log_out(self: &Arc<Self>, delete_messages: bool) {
+        {
+            let mut flags = lock(&self.flags);
+            if flags.logging_out || !flags.signed_in {
+                return;
+            }
+            flags.logging_out = true;
+            self.emit(UiEvent::LoggingOut(true));
+        }
+        LIVE.send_modify(|live| live.signed_in = false);
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let request = tokio::spawn(end_session(core.env.clone()));
+                let ended = match timeout(Duration::from_secs(15), request).await {
+                    Ok(Ok(Ok(()))) => true,
+                    Ok(Ok(Err(error))) => {
+                        log::warn!("Zalo did not end the session: {error}");
+                        false
+                    }
+                    _ => {
+                        log::warn!("Zalo did not answer the log-out request");
+                        false
+                    }
+                };
+                core.finish_log_out(delete_messages, ended);
+            });
+    }
+
+    fn finish_log_out(self: &Arc<Self>, delete_messages: bool, ended: bool) {
+        let removed = std::fs::remove_file(self.env.data_dir.join(SESSION_FILE));
+        if let Err(error) = removed
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            log::error!("Could not remove the saved session: {error}");
+            lock(&self.flags).logging_out = false;
+            self.emit(UiEvent::LoggingOut(false));
+            self.emit(UiEvent::Status {
+                text: "You are still signed in, because the saved session could not be removed. Try again.".to_string(),
+                error: true,
+            });
+            return;
+        }
+        let mut note = if ended {
+            "Logged out.".to_string()
+        } else {
+            "Logged out on this phone, but Zalo did not confirm it. The session may still be active on Zalo's side.".to_string()
+        };
+        let mut error = !ended;
+        // After the session is gone, so a load that is still running cannot save them again.
+        if delete_messages && let Err(reason) = clear_history(&self.env.data_dir) {
+            log::error!("Could not delete saved messages: {reason}");
+            note.push_str(" Saved messages could not be deleted. To remove them, clear zrust's storage in Android settings.");
+            error = true;
+        }
+        let mut flags = lock(&self.flags);
+        lock(&self.attempt).clear();
+        flags.logging_out = false;
+        self.emit(UiEvent::LoggingOut(false));
+        self.set_busy(&mut flags, false);
+        flags.signed_in = false;
+        self.emit(UiEvent::SignedOut);
+        self.emit(UiEvent::Status { text: note, error });
     }
 
     pub fn load_messages(self: &Arc<Self>) {
@@ -591,41 +765,6 @@ fn prepare_env(data_dir: &Path) -> Result<Env, String> {
     })
 }
 
-/// Asks Zalo to end the session, then signs out on this phone whatever it answers.
-fn log_out(ui: &AppWindow, core: &Arc<Core>, attempt: Arc<Mutex<Attempt>>, delete_messages: bool) {
-    {
-        let mut flags = lock(&core.flags);
-        if flags.logging_out || !flags.signed_in {
-            return;
-        }
-        flags.logging_out = true;
-    }
-    LIVE.send_modify(|live| live.signed_in = false);
-    ui.set_logging_out(true);
-    let weak = ui.as_weak();
-    let core = core.clone();
-    RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(async move {
-            let request = tokio::spawn(end_session(core.env.clone()));
-            let ended = match timeout(Duration::from_secs(15), request).await {
-                Ok(Ok(Ok(()))) => true,
-                Ok(Ok(Err(error))) => {
-                    log::warn!("Zalo did not end the session: {error}");
-                    false
-                }
-                _ => {
-                    log::warn!("Zalo did not answer the log-out request");
-                    false
-                }
-            };
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                finish_log_out(&ui, &core, &attempt, delete_messages, ended);
-            });
-        });
-}
-
 async fn end_session(env: Env) -> Result<(), String> {
     let mut saved = read_saved_session(&env)?;
     let (chat, _) = build_chat_session(&mut saved, &env)?;
@@ -641,110 +780,6 @@ async fn end_session(env: Env) -> Result<(), String> {
         return Err(response.error_text());
     }
     Ok(())
-}
-
-fn finish_log_out(
-    ui: &AppWindow,
-    core: &Arc<Core>,
-    attempt: &Mutex<Attempt>,
-    delete_messages: bool,
-    ended: bool,
-) {
-    lock(&core.flags).logging_out = false;
-    ui.set_logging_out(false);
-    if let Err(error) = std::fs::remove_file(core.env.data_dir.join(SESSION_FILE))
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        log::error!("Could not remove the saved session: {error}");
-        ui.set_status("You are still signed in, because the saved session could not be removed. Try again.".into());
-        ui.set_error(true);
-        return;
-    }
-    lock(attempt).clear();
-    {
-        let mut flags = lock(&core.flags);
-        core.set_busy(&mut flags, false);
-        flags.signed_in = false;
-    }
-    ui.set_signed_in(false);
-    ui.set_account_id(SharedString::default());
-    ui.set_password(SharedString::default());
-    ui.set_messages(ModelRc::default());
-    ui.set_open_thread(MessageItem::default());
-    PICTURES.with_borrow_mut(VecDeque::clear);
-    DRAFTS.with_borrow_mut(HashMap::clear);
-    SENDING.set(None);
-    ui.set_draft(SharedString::default());
-    ui.set_send_note(SharedString::default());
-    let mut note = if ended {
-        "Logged out.".to_string()
-    } else {
-        "Logged out on this phone, but Zalo did not confirm it. The session may still be active on Zalo's side.".to_string()
-    };
-    ui.set_error(!ended);
-    // After the session is gone, so a load that is still running cannot save them again.
-    if delete_messages && let Err(error) = clear_history(&core.env.data_dir) {
-        log::error!("Could not delete saved messages: {error}");
-        note.push_str(" Saved messages could not be deleted. To remove them, clear zrust's storage in Android settings.");
-        ui.set_error(true);
-    }
-    ui.set_status(note.into());
-}
-
-fn start_attempt(ui: AppWindow, core: Arc<Core>, attempt: Arc<Mutex<Attempt>>, step: Step) {
-    if lock(&core.flags).busy {
-        return;
-    }
-    if step == Step::Fresh {
-        lock(&attempt).clear();
-    }
-    if let Err(message) = validate_input(&ui, &attempt, step) {
-        log::warn!("Sign-in input rejected: {message}");
-        ui.set_status(message.into());
-        ui.set_error(true);
-        return;
-    }
-    let phone = ui.get_phone().trim().to_string();
-    let password = ui.get_password().to_string();
-    core.set_busy(&mut lock(&core.flags), true);
-    ui.set_error(false);
-    ui.set_status(
-        match step {
-            Step::Fresh => "Signing in with your phone and password...",
-            Step::Question => "Checking the security answer...",
-            Step::Captcha => "Checking the captcha...",
-        }
-        .into(),
-    );
-
-    RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(async move {
-            let event = match tokio::spawn(finish_attempt(
-                step,
-                phone,
-                password,
-                attempt.clone(),
-                core.env.clone(),
-            ))
-            .await
-            {
-                Ok(event) => event,
-                Err(error) => UiEvent::Failed { message: crashed("Sign-in", &error) },
-            };
-            let signed_in = matches!(event, UiEvent::SignedIn { .. });
-            {
-                let mut flags = lock(&core.flags);
-                core.set_busy(&mut flags, false);
-                flags.signed_in |= signed_in;
-            }
-            core.emit(event);
-            if signed_in {
-                LIVE.send_modify(|live| live.signed_in = true);
-                core.load_messages();
-            }
-        });
 }
 
 /// The panic text can quote a message, so it stays out of the log.
@@ -1576,25 +1611,23 @@ fn json_flag(value: &Value, key: &str) -> bool {
 }
 
 fn validate_input(
-    ui: &AppWindow,
-    attempt: &Arc<Mutex<Attempt>>,
+    phone: &str,
+    password: &str,
+    attempt: &Attempt,
     step: Step,
 ) -> Result<(), String> {
-    let phone = ui.get_phone().trim().to_string();
-    let password = ui.get_password().to_string();
     if phone.is_empty() || password.is_empty() {
         return Err("Enter your phone number and password.".into());
     }
     match step {
         Step::Fresh => Ok(()),
         Step::Question => {
-            let state = lock(attempt);
-            let question = state
+            let question = attempt
                 .question
                 .as_ref()
                 .ok_or_else(|| INTERRUPTED.to_string())?;
             let required = question.answer_type.max(1);
-            if state.selected_count() < required {
+            if attempt.selected_count() < required {
                 return Err(if required == 1 {
                     "Select an answer.".into()
                 } else {
@@ -1604,7 +1637,7 @@ fn validate_input(
             Ok(())
         }
         Step::Captcha => {
-            if lock(attempt).captcha_answer.trim().is_empty() {
+            if attempt.captcha_answer.trim().is_empty() {
                 return Err("Enter the characters in the image.".into());
             }
             Ok(())
@@ -1616,10 +1649,9 @@ async fn finish_attempt(
     step: Step,
     phone: String,
     password: String,
-    attempt: Arc<Mutex<Attempt>>,
-    env: Env,
+    core: Arc<Core>,
 ) -> UiEvent {
-    let mut state = lock(&attempt).clone();
+    let mut state = lock(&core.attempt).clone();
     let api = match MobileClient::new() {
         Ok(api) => api,
         Err(error) => {
@@ -1628,12 +1660,12 @@ async fn finish_attempt(
     };
 
     if step == Step::Fresh {
-        let device_id = match api.register_device(&env.advertising_id).await {
+        let device_id = match api.register_device(&core.env.advertising_id).await {
             Ok(device_id) => device_id,
             Err(error) => return UiEvent::Failed { message: error },
         };
         log::info!("Registered mobile device identity");
-        let device = match MobileDevice::new(&env.advertising_id, &device_id) {
+        let device = match MobileDevice::new(&core.env.advertising_id, &device_id) {
             Ok(device) => device,
             Err(error) => return UiEvent::Failed { message: error },
         };
@@ -1742,7 +1774,7 @@ async fn finish_attempt(
                 return match ask_h5_question(&api, &device, &mut state, h5, rejection.clone()).await
                 {
                     Ok(event) => {
-                        *lock(&attempt) = state;
+                        *lock(&core.attempt) = state;
                         event
                     }
                     Err(error) => UiEvent::Failed {
@@ -1758,7 +1790,7 @@ async fn finish_attempt(
             state.verification_token = token;
             state.mode = Mode::VerifyAccount;
             // Keep the accepted answer now so a network error below does not lose it.
-            *lock(&attempt) = state.clone();
+            *lock(&core.attempt) = state.clone();
             api.verify_account(
                 &device,
                 &phone_e164,
@@ -1781,13 +1813,13 @@ async fn finish_attempt(
                 api,
                 device,
                 phone_e164,
-                env,
+                core.env.clone(),
             )
             .await;
             if matches!(event, UiEvent::SignedIn { .. }) {
-                *lock(&attempt) = Attempt::default();
+                *lock(&core.attempt) = Attempt::default();
             } else {
-                *lock(&attempt) = state;
+                *lock(&core.attempt) = state;
             }
             event
         }
