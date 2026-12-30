@@ -39,6 +39,11 @@ static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(Default::default);
 /// Messages for the open chat socket. Sending fails once that socket is closed.
 static OUTBOX: Mutex<Option<mpsc::UnboundedSender<Outgoing>>> = Mutex::new(None);
 
+thread_local! {
+    /// Unsent text of the conversations that are not open, by thread ID.
+    static DRAFTS: RefCell<HashMap<SharedString, SharedString>> = RefCell::default();
+}
+
 /// Pictures kept in memory; about 50 MB of photos at most.
 const HELD_PICTURES: usize = 40;
 
@@ -407,6 +412,20 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             }
         });
     }
+    {
+        let weak = ui.as_weak();
+        ui.on_switch_draft(move |from, to| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let draft = DRAFTS.with_borrow_mut(|drafts| {
+                drafts.insert(from, ui.get_draft());
+                drafts.remove(&to).unwrap_or_default()
+            });
+            ui.set_draft(draft);
+            ui.set_send_note(SharedString::default());
+        });
+    }
     match MobileClient::new() {
         Ok(client) => {
             let weak = ui.as_weak();
@@ -460,6 +479,9 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             ui.set_messages(ModelRc::default());
             ui.set_open_thread(MessageItem::default());
             PICTURES.with_borrow_mut(VecDeque::clear);
+            DRAFTS.with_borrow_mut(HashMap::clear);
+            ui.set_draft(SharedString::default());
+            ui.set_send_note(SharedString::default());
             // After the session is gone, so a load that is still running cannot save them again.
             if let Err(error) = clear_history(&data_dir) {
                 ui.set_status(

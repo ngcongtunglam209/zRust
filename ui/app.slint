@@ -181,6 +181,7 @@ export component AppWindow inherits Window {
     callback load-members(string);
     callback load-older(string, bool); // thread ID, is a group
     callback send-message(string, bool, string); // thread ID, is a group, text
+    callback switch-draft(string, string); // thread ID to keep the draft for, thread ID to show the draft of
     // The version is only there to ask again once a picture has loaded.
     pure callback picture(string, int) -> image; // address, picture-version
     in-out property <int> picture-version;
@@ -448,10 +449,8 @@ export component AppWindow inherits Window {
                         clicked => {
                             root.older-done = false;
                             root.older-failed = false;
-                            // A draft must never end up in another conversation.
                             if item.thread-id != root.open-thread.thread-id {
-                                root.draft = "";
-                                root.send-note = "";
+                                root.switch-draft(root.open-thread.thread-id, item.thread-id);
                             }
                             root.open-thread = item;
                             root.thread-open = true;
@@ -570,12 +569,16 @@ export component AppWindow inherits Window {
                 root.send-message(root.open-thread.thread-id, root.open-thread.group-id != "", root.draft);
                 message-input.focus();
             }
+            function leave() {
+                thread-scope.focus(); // keeps the word still being composed in the draft
+                root.thread-open = false;
+            }
 
             vertical-stretch: 1;
             init => { self.focus(); } // so the Android back button reaches key-pressed
             key-pressed(event) => {
                 if event.text == Key.Back {
-                    root.thread-open = false;
+                    self.leave();
                     return accept;
                 }
                 return reject;
@@ -593,7 +596,7 @@ export component AppWindow inherits Window {
 
                     Button {
                         text: "Back";
-                        clicked => { root.thread-open = false; }
+                        clicked => { thread-scope.leave(); }
                     }
                     Text {
                         text: root.open-thread.title;
@@ -608,6 +611,7 @@ export component AppWindow inherits Window {
                         text: "Members";
                         enabled: !root.busy;
                         clicked => {
+                            thread-scope.focus(); // keeps the word still being composed in the draft
                             root.load-members(root.open-thread.group-id);
                             root.members-open = true;
                         }
