@@ -898,6 +898,11 @@ export component AppWindow inherits Window {
                 thread-scope.focus(); // keeps the word still being composed in the draft
                 root.thread-open = false;
             }
+            function open-members() {
+                thread-scope.focus(); // keeps the word still being composed in the draft
+                root.load-members(root.open-thread.group-id);
+                root.members-open = true;
+            }
 
             vertical-stretch: 1;
             init => { self.focus(); } // so the Android back button reaches key-pressed
@@ -917,15 +922,20 @@ export component AppWindow inherits Window {
                 spacing: 12px;
 
                 HorizontalLayout {
-                    spacing: 12px;
+                    spacing: 4px;
 
                     BackButton {
                         clicked => { thread-scope.leave(); }
                     }
                     Rectangle {
                         horizontal-stretch: 1;
+                        border-radius: 10px;
+                        border-width: members-focus.has-focus ? 2px : 0px;
+                        border-color: Palette.accent-background;
 
                         VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
                             alignment: center;
 
                             Text {
@@ -946,13 +956,20 @@ export component AppWindow inherits Window {
                         if root.open-thread.group-id != "" : TouchArea {
                             enabled: !root.busy;
                             accessible-role: button;
-                            accessible-label: "See members";
+                            accessible-label: root.open-thread.title + ", see members";
                             accessible-enabled: self.enabled;
                             accessible-action-default => { self.clicked(); }
-                            clicked => {
-                                thread-scope.focus(); // keeps the word still being composed in the draft
-                                root.load-members(root.open-thread.group-id);
-                                root.members-open = true;
+                            clicked => { thread-scope.open-members(); }
+                        }
+                        members-focus := FocusScope {
+                            width: 0px; // keyboard only; touches go to the TouchArea
+                            enabled: root.open-thread.group-id != "" && !root.busy;
+                            key-pressed(event) => {
+                                if event.text == Key.Space || event.text == Key.Return {
+                                    thread-scope.open-members();
+                                    return accept;
+                                }
+                                return reject;
                             }
                         }
                     }
