@@ -282,7 +282,13 @@ export component AppWindow inherits Window {
                             background: #dbe4f0;
                         }
 
-                        if !root.show-question && !root.show-captcha : VerticalLayout {
+                        if !root.show-question && !root.show-captcha : sign-in-form := VerticalLayout {
+                            function submit() {
+                                // Android keyboards hold back text still being composed until the field loses focus.
+                                phone-input.clear-focus();
+                                password-input.clear-focus();
+                                root.login();
+                            }
                             spacing: 8px;
 
                             Text {
@@ -307,6 +313,7 @@ export component AppWindow inherits Window {
                                 input-type: InputType.password;
                                 enabled: !root.busy;
                                 height: 46px;
+                                accepted => { sign-in-form.submit(); }
                             }
                             Text {
                                 text: "Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.";
@@ -319,12 +326,7 @@ export component AppWindow inherits Window {
                                 primary: true;
                                 enabled: !root.busy;
                                 height: 48px;
-                                clicked => {
-                                    // Android keyboards hold back text still being composed until the field loses focus.
-                                    phone-input.clear-focus();
-                                    password-input.clear-focus();
-                                    root.login();
-                                }
+                                clicked => { sign-in-form.submit(); }
                             }
                         }
 
