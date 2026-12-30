@@ -24,6 +24,7 @@ use std::{
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot, watch},
+    task::AbortHandle,
     time::{Instant, sleep, sleep_until, timeout},
 };
 
@@ -215,6 +216,10 @@ pub enum UiEvent {
     Inbox(Vec<Conversation>),
     /// Whether the last load missed something, so the list can be out of date.
     LoadFailed(bool),
+    /// The chat socket is open, so pictures that failed can be tried again.
+    Connected,
+    /// Whether new messages do not arrive by themselves.
+    LiveDown(bool),
     /// All messages of the conversation, and whether Zalo may have even older ones.
     Older {
         thread_id: i64,
@@ -264,6 +269,7 @@ pub struct Core {
     env: Env,
     flags: Mutex<Flags>,
     pictures: Result<MobileClient, String>,
+    live: OnceLock<AbortHandle>,
     /// Called with `flags` locked, so it must only hand the event to the interface's own thread.
     on_event: Box<dyn Fn(&Arc<Core>, UiEvent) + Send + Sync>,
 }
@@ -284,20 +290,29 @@ impl Core {
         data_dir: &Path,
         on_event: impl Fn(&Arc<Core>, UiEvent) + Send + Sync + 'static,
     ) -> Result<Arc<Self>, String> {
-        RUNTIME
-            .set(
-                tokio::runtime::Builder::new_multi_thread()
-                    .enable_all()
-                    .build()
-                    .expect("create Tokio runtime"),
-            )
-            .ok();
-        Ok(Arc::new(Self {
+        let runtime = RUNTIME.get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("create Tokio runtime")
+        });
+        let core = Arc::new(Self {
             env: prepare_env(data_dir)?,
             flags: Mutex::default(),
             pictures: MobileClient::new(),
+            live: OnceLock::new(),
             on_event: Box::new(on_event),
-        }))
+        });
+        let _ = core.live.set(runtime.spawn(keep_live(core.clone())).abort_handle());
+        Ok(core)
+    }
+
+    /// Closes the chat socket for good. Android can reopen the activity in this process, and a
+    /// second socket would get the first one kicked.
+    pub fn stop(&self) {
+        if let Some(live) = self.live.get() {
+            live.abort();
+        }
     }
 
     fn emit(self: &Arc<Self>, event: UiEvent) {
@@ -307,6 +322,14 @@ impl Core {
     fn set_busy(self: &Arc<Self>, flags: &mut Flags, busy: bool) {
         flags.busy = busy;
         self.emit(UiEvent::Busy(busy));
+    }
+
+    /// Says something that nobody asked for, unless it would replace the text of a running task.
+    fn note(self: &Arc<Self>, text: &str) {
+        let flags = lock(&self.flags);
+        if flags.signed_in && !flags.busy {
+            self.emit(UiEvent::Status { text: text.to_string(), error: false });
+        }
     }
 
     /// Signs in with the saved session and starts loading. `None` if there is no usable one,
@@ -731,18 +754,18 @@ fn crashed(task: &str, error: &tokio::task::JoinError) -> String {
 }
 
 /// Keeps the chat socket open while the app is on screen, reconnecting with growing delays.
-async fn keep_live(weak: slint::Weak<AppWindow>, env: Env) {
+async fn keep_live(core: Arc<Core>) {
     let mut live = LIVE.subscribe();
     let mut failures = 0;
     loop {
         wait_live(&mut live, true).await;
         if failures == 0 {
             // Closing the socket with the screen is not a failure, so hide Refresh until one happens.
-            let _ = weak.upgrade_in_event_loop(|ui| ui.set_live_down(false));
+            core.emit(UiEvent::LiveDown(false));
         }
         let started = Instant::now();
         let error = tokio::select! {
-            Err(error) = run_live(&weak, &env, failures) => error,
+            Err(error) = run_live(&core, failures) => error,
             _ = wait_live(&mut live, false) => {
                 failures = 0;
                 continue;
@@ -763,18 +786,18 @@ async fn keep_live(weak: slint::Weak<AppWindow>, env: Env) {
                 (1 << failures.min(6)).min(60),
             ),
         };
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            ui.set_live_down(true);
-            if ui.get_signed_in() && !ui.get_busy() {
-                ui.set_status(note.into());
-                ui.set_error(false);
-            }
-        });
+        core.emit(UiEvent::LiveDown(true));
+        core.note(note);
         tokio::select! {
             _ = sleep(Duration::from_secs(delay)) => {}
             _ = wait_live(&mut live, false) => failures = 0,
         }
     }
+}
+
+/// Whether the app is on screen. Android can say so before there is a `Core`.
+pub fn set_visible(visible: bool) {
+    LIVE.send_modify(|live| live.visible = visible);
 }
 
 async fn wait_live(live: &mut watch::Receiver<Live>, wanted: bool) {
@@ -784,10 +807,10 @@ async fn wait_live(live: &mut watch::Receiver<Live>, wanted: bool) {
 }
 
 async fn run_live(
-    weak: &slint::Weak<AppWindow>,
-    env: &Env,
+    core: &Arc<Core>,
     attempt: usize,
 ) -> Result<std::convert::Infallible, SocketError> {
+    let env = &core.env;
     let chat = read_chat_session(env).map_err(SocketError::Lost)?;
     let config = chat.socket.as_ref().ok_or(SocketError::Rejected(0))?;
     let mut socket = ChatSocket::connect(
@@ -799,10 +822,7 @@ async fn run_live(
     )
     .await?;
     log::info!("Live updates connected");
-    let _ = weak.upgrade_in_event_loop(|ui| {
-        ui.set_live_down(false);
-        retry_pictures(&ui);
-    });
+    core.emit(UiEvent::Connected);
     let newest_saved = keep_pushed(env, &chat, Vec::new()).map_err(SocketError::Lost)?;
     socket.request_missed(newest_saved, true).await?;
     // Zalo resends every message we never confirmed, even saved ones, so page by its answers.
@@ -916,25 +936,18 @@ async fn run_live(
         reload_at = match finish_load_messages(env.clone()).await {
             Ok((items, note, true)) => {
                 let items = conversations(items);
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    if ui.get_signed_in() {
-                        ui.set_load_failed(false);
-                        show_messages(&ui, items);
-                        ui.set_status(note.into());
-                        ui.set_error(false);
-                    }
-                });
+                let flags = lock(&core.flags);
+                if flags.signed_in {
+                    core.emit(UiEvent::LoadFailed(false));
+                    core.emit(UiEvent::Inbox(items));
+                    core.emit(UiEvent::Status { text: note, error: false });
+                }
                 None
             }
             Ok((_, note, false)) | Err(note) => {
                 log::warn!("Live reload failed: {note}");
-                let _ = weak.upgrade_in_event_loop(|ui| {
-                    ui.set_load_failed(true);
-                    if ui.get_signed_in() && !ui.get_busy() {
-                        ui.set_status("New messages could not be loaded. Trying again soon.".into());
-                        ui.set_error(false);
-                    }
-                });
+                core.emit(UiEvent::LoadFailed(true));
+                core.note("New messages could not be loaded. Trying again soon.");
                 Some(Instant::now() + Duration::from_secs(10))
             }
         };

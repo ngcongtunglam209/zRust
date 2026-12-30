@@ -85,7 +85,7 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 
 `keep_live` holds one chat socket open while `LIVE` says the app is visible (Android `Start`/`Stop`) and signed in, and reconnects with backoff. A pushed message command only triggers `finish_load_messages`; `UiEvent::Inbox` then replaces the inbox and the open thread. Zalo returns only the latest messages, so `HISTORY` keeps everything loaded so far.
 
-- Zalo allows one socket per session and kicks the older one with command 3. Android can reopen the activity in the same process, so `run` aborts its `keep_live` task when the UI loop ends; statics such as `LIVE` and `HISTORY` survive.
+- Zalo allows one socket per session and kicks the older one with command 3. Android can reopen the activity in the same process, so `Core::stop` aborts the `keep_live` task when the UI loop ends; statics such as `LIVE` and `HISTORY` survive.
 - `femc` and `preload` leave out ordinary one-to-one messages. `run_live` therefore saves those from the pushed frame itself (`keep_pushed`), and on connect asks for missed ones with command 121 (`request_missed`). Group and My Cloud pushes only trigger the reload, so `note_latest` can still see holes.
 - Refresh shows only while `live-down` (from a failed connection until the next one works) or `load-failed` is set. Closing the socket with the screen is not a failure.
 - The socket sends no delivered or seen receipts.

@@ -16,8 +16,8 @@ pub fn run(app: slint::android::AndroidApp) {
     slint::android::init_with_event_listener(app, |event| {
         use slint::android::android_activity::{MainEvent, PollEvent};
         match event {
-            PollEvent::Main(MainEvent::Start) => LIVE.send_modify(|live| live.visible = true),
-            PollEvent::Main(MainEvent::Stop) => LIVE.send_modify(|live| live.visible = false),
+            PollEvent::Main(MainEvent::Start) => set_visible(true),
+            PollEvent::Main(MainEvent::Stop) => set_visible(false),
             _ => {}
         }
     })
@@ -52,13 +52,8 @@ pub fn run(app: slint::android::AndroidApp) {
         ui.set_signed_in(true);
         ui.set_account_id(account.into());
     }
-    let live = RUNTIME
-        .get()
-        .expect("runtime is initialized")
-        .spawn(keep_live(ui.as_weak(), core.env.clone()));
     let result = ui.run();
-    // Android can reopen the activity in this process; a second socket would get the first one kicked.
-    live.abort();
+    core.stop();
     result.expect("run Slint event loop");
 }
 
@@ -326,6 +321,11 @@ fn apply_event(ui: &AppWindow, core: &Arc<Core>, event: UiEvent) {
         }
         UiEvent::Inbox(items) => show_messages(ui, items),
         UiEvent::LoadFailed(failed) => ui.set_load_failed(failed),
+        UiEvent::Connected => {
+            ui.set_live_down(false);
+            retry_pictures(ui);
+        }
+        UiEvent::LiveDown(down) => ui.set_live_down(down),
         UiEvent::Older { thread_id, result } => show_older(ui, core, thread_id, result),
         UiEvent::Picture { url, max_size, picture } => {
             show_picture(ui, &url, max_size, picture.as_ref().map(to_image));
@@ -498,7 +498,7 @@ fn thread_messages(thread_id: &str, messages: Vec<Message>) -> ModelRc<ThreadMes
     ModelRc::new(rows)
 }
 
-pub fn show_messages(ui: &AppWindow, items: Vec<Conversation>) {
+fn show_messages(ui: &AppWindow, items: Vec<Conversation>) {
     let now = chrono::Local::now();
     let items: Vec<MessageItem> = items
         .into_iter()
@@ -645,7 +645,7 @@ fn picture_failed(url: &str) -> bool {
 }
 
 /// Forgets the failed pictures, so that those on screen are asked for again.
-pub fn retry_pictures(ui: &AppWindow) {
+fn retry_pictures(ui: &AppWindow) {
     PICTURES.with_borrow_mut(|pictures| pictures.retain(|(_, picture)| !matches!(picture, Picture::Failed)));
     ui.set_picture_version(ui.get_picture_version() + 1);
 }
