@@ -321,6 +321,7 @@ impl Core {
     pub fn stop(&self) {
         if let Some(live) = self.live.get() {
             live.abort();
+            log::info!("Live updates task ended");
         }
     }
 
@@ -790,6 +791,8 @@ fn crashed(task: &str, error: &tokio::task::JoinError) -> String {
 
 /// Keeps the chat socket open while the app is on screen, reconnecting with growing delays.
 async fn keep_live(core: Arc<Core>) {
+    // Two of these without "ended" between them mean two sockets, which Zalo does not allow.
+    log::info!("Live updates task started");
     let mut live = LIVE.subscribe();
     let mut failures = 0;
     loop {
@@ -802,6 +805,7 @@ async fn keep_live(core: Arc<Core>) {
         let error = tokio::select! {
             Err(error) = run_live(&core, failures) => error,
             _ = wait_live(&mut live, false) => {
+                log::info!("Live updates closed with the screen or the log-out");
                 failures = 0;
                 continue;
             }
