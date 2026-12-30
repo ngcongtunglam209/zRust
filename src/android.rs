@@ -267,8 +267,12 @@ fn restore_session(ui: &AppWindow, data_dir: &Path) {
     if session.session_key.is_empty() {
         return;
     }
-    log::info!("Restored session fields: {}", describe_object(&session.data));
     if let Some(object) = session.data.as_object() {
+        let fields: Vec<_> = object.iter().map(|(k, v)| describe_field(k, v)).collect();
+        // logcat cuts a long line, and this list is too long for one.
+        for part in fields.chunks(20) {
+            log::info!("Restored session fields: {}", part.join(", "));
+        }
         log::info!(
             "Restored session has zcid={} user_id={} send2me_id={}",
             !session.zcid.trim().is_empty(),
