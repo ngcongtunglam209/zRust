@@ -734,8 +734,9 @@ pub async fn send_sticker(thread_id: i64, is_group: bool, sticker: Sticker) -> R
     deliver(message, Box::new(move |_| Ok(mobile::outgoing_sticker(&sticker, is_group)))).await
 }
 
-/// Uploads a photo or file from the phone, then sends its message to the chat. A file goes
-/// unchanged, so the caller must show `media::FILE_NOTE` and the name before calling this.
+/// Uploads a photo, video or file from the phone, then sends its message to the chat. Videos and
+/// files go unchanged, so the caller must show `media::VIDEO_NOTE`, or `media::FILE_NOTE` and the
+/// name, before calling this.
 /// `progress` gets the bytes uploaded so far and the total; at the total only Zalo's confirmation is
 /// missing. To cancel, drop the future before that. `Ok` only when Zalo confirmed the message; an
 /// error is for the user, and nothing is sent again by itself.
@@ -758,6 +759,7 @@ async fn send_media(
     let (kind, picture) = match media.kind {
         Kind::Photo { .. } => ("chat.photo", uploaded.url),
         Kind::File { .. } => ("chat.file", String::new()),
+        Kind::Video { .. } => ("chat.video", String::new()),
     };
     if !is_current_session(env, &chat) {
         return Err("The account changed, so nothing was sent.".to_string());

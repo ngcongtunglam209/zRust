@@ -1,9 +1,9 @@
-//! Photos and files sent from this phone: what leaves it, the upload, and the chat message.
+//! Photos, videos and files sent from this phone: what leaves it, the upload, and the chat message.
 
 use std::{
     fs::File,
     io::{BufRead, Cursor, Read, Seek},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use flate2::Crc;
@@ -35,11 +35,18 @@ pub enum SendAs {
     Photo,
     /// `name` is the file's own name, which the chat shows. Show `FILE_NOTE` before sending.
     File { name: String },
+    /// An MP4 video. Android must supply the rest: `poster` is a JPEG or PNG of one frame, and the
+    /// size is the one the user sees, after any rotation. Show `VIDEO_NOTE` before sending.
+    Video { poster: PathBuf, width: u32, height: u32, duration_ms: u64 },
 }
 
 /// The user must see this before a file is sent. Photos do not need it.
 pub const FILE_NOTE: &str =
     "The file is sent unchanged, with its name. It can contain your location, your name or other details.";
+
+/// The user must see this before a video is sent.
+pub const VIDEO_NOTE: &str =
+    "The video is sent unchanged. It can contain your location or other details.";
 
 /// What `upload` sends and `outgoing_media` tells the chat about.
 pub struct Media {
@@ -47,6 +54,8 @@ pub struct Media {
     source: Box<dyn Source>,
     size: u64,
     crc: u32,
+    /// The picture that stands for a video.
+    poster: Option<Box<Media>>,
     pub kind: Kind,
 }
 
@@ -57,6 +66,7 @@ impl<T: Read + Seek + Send> Source for T {}
 pub enum Kind {
     Photo { width: u32, height: u32 },
     File { md5: String },
+    Video { width: u32, height: u32, duration_ms: u64 },
 }
 
 #[derive(Debug, PartialEq)]
@@ -67,15 +77,33 @@ pub struct Uploaded {
 
 /// Gets what the user picked ready to upload. Errors are for the user.
 pub fn read(path: &Path, send_as: SendAs) -> Result<Media, String> {
+    match send_as {
+        SendAs::Photo => prepare_photo(std::io::BufReader::new(open(path)?)),
+        SendAs::File { name } => prepare_file(open(path)?, &name),
+        SendAs::Video { poster, width, height, duration_ms } => {
+            let mut file = open(path)?;
+            let mut head = [0; 8];
+            file.read_exact(&mut head).and_then(|()| file.rewind()).map_err(unreadable)?;
+            if !head.ends_with(b"ftyp") {
+                return Err("This video cannot be sent. Choose an MP4 video, or send it as a file.".to_string());
+            }
+            let poster = prepare_photo(std::io::BufReader::new(open(&poster)?))?;
+            Ok(Media {
+                poster: Some(Box::new(poster)),
+                kind: Kind::Video { width, height, duration_ms },
+                ..prepare_file(file, "video.mp4")?
+            })
+        }
+    }
+}
+
+/// Opens a file that is small enough to send.
+fn open(path: &Path) -> Result<File, String> {
     let file = File::open(path).map_err(unreadable)?;
     match file.metadata().map_err(unreadable)?.len() {
-        0 => return Err("This file is empty. Choose another one.".to_string()),
-        1..=MAX_FILE_BYTES => {}
-        _ => return Err("This file is over 100 MB. Choose a smaller one.".to_string()),
-    }
-    match send_as {
-        SendAs::Photo => prepare_photo(std::io::BufReader::new(file)),
-        SendAs::File { name } => prepare_file(file, &name),
+        0 => Err("This file is empty. Choose another one.".to_string()),
+        1..=MAX_FILE_BYTES => Ok(file),
+        _ => Err("This file is over 100 MB. Choose a smaller one.".to_string()),
     }
 }
 
@@ -102,6 +130,7 @@ fn prepare_file(mut file: File, name: &str) -> Result<Media, String> {
         source: Box::new(file),
         size,
         crc: crc.sum(),
+        poster: None,
         kind: Kind::File { md5: hex::encode(md5.finalize()) },
     })
 }
@@ -139,14 +168,33 @@ fn prepare_photo(file: impl BufRead + Seek) -> Result<Media, String> {
         size: jpeg.len() as u64,
         crc: crc32(&jpeg),
         source: Box::new(Cursor::new(jpeg)),
+        poster: None,
         kind: Kind::Photo { width, height },
     })
 }
 
 impl MobileClient {
-    /// Uploads a photo or file; nobody sees it until its message is sent. `progress` gets the bytes Zalo has
+    /// Uploads a photo, video or file; nobody sees it until its message is sent. `progress` gets the bytes Zalo has
     /// and the total, after each piece. Dropping the future stops the upload.
     pub async fn upload(
+        &self,
+        chat: &ChatSession,
+        thread_id: i64,
+        is_group: bool,
+        media: &mut Media,
+        progress: impl Fn(u64, u64),
+    ) -> Result<Uploaded, String> {
+        let poster = match &mut media.poster {
+            Some(poster) => {
+                Some(self.upload_one(chat, thread_id, is_group, poster, |_, _| {}).await?.thumb)
+            }
+            None => None,
+        };
+        let uploaded = self.upload_one(chat, thread_id, is_group, media, progress).await?;
+        Ok(Uploaded { thumb: poster.unwrap_or(uploaded.thumb), ..uploaded })
+    }
+
+    async fn upload_one(
         &self,
         chat: &ChatSession,
         thread_id: i64,
@@ -241,6 +289,7 @@ async fn upload_answer(
 fn config_params(file_id: i32, thread_id: i64, is_group: bool, media: &Media) -> Value {
     let (feature, width, height) = match media.kind {
         Kind::Photo { width, height } => (if is_group { 4 } else { 0 }, width, height),
+        Kind::Video { width, height, .. } => (2, width, height),
         Kind::File { .. } => (2, 0, 0),
     };
     json!({
@@ -341,7 +390,7 @@ fn uploaded(answer: &Value) -> Option<Uploaded> {
     Some(Uploaded { url, thumb })
 }
 
-/// The socket body for an uploaded photo or file. As with stickers, nothing in it is encrypted with `CrypKey`.
+/// The socket body for an uploaded photo, video or file. As with stickers, nothing in it is encrypted with `CrypKey`.
 pub fn outgoing_media(
     media: &Media,
     uploaded: &Uploaded,
@@ -372,6 +421,19 @@ pub fn outgoing_media(
             });
             (46, media.name.as_str(), "", params)
         }
+        Kind::Video { width, height, duration_ms } => {
+            let params = json!({
+                "duration": duration_ms / 1000 * 1000, // the APK leaves out part of a second too
+                "video_original_width": width,
+                "video_original_height": height,
+                "video_width": width,
+                "video_height": height,
+                "video_rotation": 0,
+                "fileSize": media.size,
+                "isHD": 0,
+            });
+            (44, "", uploaded.thumb.as_str(), params)
+        }
     };
     let mut body = if is_group { Vec::new() } else { vec![sub_cmd, 0, 0] }; // as in `mobile::outgoing_text`
     let params = params.to_string();
@@ -395,6 +457,7 @@ mod tests {
             source: Box::new(Cursor::new(vec![1, 2, 3])),
             size: 3,
             crc: 0,
+            poster: None,
             kind: Kind::Photo { width: 40, height: 30 },
         }
     }
@@ -567,5 +630,38 @@ mod tests {
         assert_eq!(single.body, [&[46, 0, 0][..], &fields].concat());
         let long = Media { name: "n".repeat(70_000), ..file };
         assert!(outgoing_media(&long, &uploaded, false).is_err());
+    }
+
+    #[test]
+    fn a_video_needs_mp4_and_a_poster_and_keeps_its_name_here() {
+        let folder = std::env::temp_dir().join(format!("zrust-video-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (path, poster) = (folder.join("Private name.mp4"), folder.join("poster.png"));
+        RgbaImage::from_pixel(8, 4, Rgba([9; 4])).save(&poster).unwrap();
+        let read = |content: &[u8], poster: &Path| {
+            std::fs::write(&path, content).unwrap();
+            let poster = poster.to_path_buf();
+            super::read(&path, SendAs::Video { poster, width: 9, height: 16, duration_ms: 2_999 })
+        };
+        let refused = read(b"\x1aE\xdf\xa3 a WebM file", &poster).is_err()
+            && read(b"\0\0\0\x18ftypmp42", &path).is_err();
+        let video = read(b"\0\0\0\x18ftypmp42", &poster);
+        let video = video.map(|video| Media { source: Box::new(Cursor::new([])), ..video });
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(refused);
+        let video = video.unwrap();
+        assert_eq!((video.name.as_str(), video.size), ("video.mp4", 12));
+        assert_eq!(video.poster.as_ref().unwrap().kind, Kind::Photo { width: 8, height: 4 });
+        let config = config_params(7, 9, false, &video);
+        assert_eq!((&config["uploadFeature"], &config["height"]), (&json!(2), &json!(16)));
+
+        let uploaded = Uploaded { url: "U".to_string(), thumb: "TT".to_string() };
+        let params = br#"{"duration":2000,"fileSize":12,"isHD":0,"video_height":16,"video_original_height":16,"video_original_width":9,"video_rotation":0,"video_width":9}"#;
+        let single = outgoing_media(&video, &uploaded, false).unwrap();
+        assert_eq!((single.cmd, single.sub_cmd), (113, 44));
+        let mut body = b"\x2c\0\0\0\0\0\0\x01\0U\x02\0TT\0\0\0\0".to_vec();
+        body.extend([params.len() as u8, 0]);
+        body.extend(params);
+        assert_eq!(single.body, body);
     }
 }

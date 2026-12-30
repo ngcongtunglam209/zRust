@@ -50,7 +50,7 @@ Display:
 ## What does not work
 
 - Notifications, or anything else while the app is in the background.
-- Sending photos, files, stickers or voice. The code that uploads photos and files exists, but the app has no button for it yet and it has not been tried with Zalo.
+- Sending photos, videos, files, stickers or voice. The code that uploads photos, videos and files exists, but the app has no button for it yet and it has not been tried with Zalo.
 - Opening links, files, voice and video.
 - Older one-to-one messages without a backup, because Zalo's servers do not hand these out. A backup protected by a Google account cannot be restored.
 - Sign-in by QR code or SMS code, registration and password reset.

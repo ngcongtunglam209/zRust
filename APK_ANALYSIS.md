@@ -278,7 +278,7 @@ Pictures use the same addresses as received stickers. The APK adds the session k
 to its sticker addresses; zrust does not. Recent stickers seem to stay on the phone:
 no request for them was found.
 
-### Sending photos and files (read from the APK, 2026-12-31)
+### Sending photos, videos and files (read from the APK, 2026-12-31)
 
 Nothing here has been tried against Zalo yet. `src/media.rs` and `send_media` in
 `src/app_core.rs` hold the code, but nothing calls it.
@@ -304,6 +304,10 @@ Found in the APK (`libznetwork.so`, `oxv.B3`, `szg.g`, `uo4.j`, `ijs.b`):
   title, no thumbnail and an empty action. Params hold `fileSize` (as text), `checksum`,
   `fileExt`, `tWidth`, `tHeight`, `duration`, `fType` (1) and `fdata`. The upload answer
   has the address in `data.org`.
+- The video message (`tp4.k`): the photo layout with sub-command 44 and an empty title.
+  Params hold `duration` (milliseconds, cut to whole seconds), `video_width`,
+  `video_height`, the same two as `video_original_...`, `video_rotation`, `fileSize` and
+  `isHD`. The upload answer has the address in `data.org`.
 
 From ZolaKit only, so unproven for an Android session:
 
@@ -311,20 +315,23 @@ From ZolaKit only, so unproven for an Android session:
   `session_key` header. The APK gets the address from its settings (`uploadConfig`)
   and names that host only for stories.
 - The values: `numOfFiles` 0, `subCmd` 10, `httpVer` 1, `uploadFeature` 0 for a photo
-  to a person and 4 to a group and 2 for a file, `destType` 3 and 6.
+  to a person and 4 to a group and 2 for a video or file, `destType` 3 and 6.
 - Pieces of 2 MB numbered from 1, the names inside `data`, `crc` as the CRC32 of the
   piece, and `x-md-hv` with version 1 and the CRC32 of the whole file on each piece.
 - The group message: command 201 without the prefix. My Cloud: the same as one-to-one.
 - `checksum` as the MD5 of the file.
+- A video's poster is uploaded first as an ordinary photo, and its address is the thumbnail
+  of the video message. The size is the upright one, with rotation 0.
 - What counts as sent: the same answer as for text.
 
-ZolaKit sends the action `chat.photo` or `share.file` and other params (`url`, `thumb`, `fileExt`; `fileName`). If
-Zalo refuses the message, try those next.
+ZolaKit sends the action `chat.photo`, `chat.video.msg` or `share.file`, and other params
+(`url`, `thumb` and `fileExt` for a photo, `fileName` for a file, `clientFileId` for a
+video). If Zalo refuses the message, try those next.
 
 Zalo's own app sends a standard photo at up to 1280 px and 1 MB, and an HD photo at up to
 2048 px and 10 MB. It removes the place and date from photos by default. zrust makes a
-new JPEG from the pixels, so no EXIF goes along. Files go unchanged, and at most 100 MB;
-Zalo's own app allows 1 GB.
+new JPEG from the pixels, so no EXIF goes along. Videos and files go unchanged, and at most 100 MB;
+Zalo's own app allows 1 GB for a file and 100 MB for a video, which it may compress first.
 
 ### Backup of the official app (read from the APK, 2026-12-31)
 
