@@ -94,17 +94,20 @@ Install it on a phone with USB debugging turned on:
 & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r .\dist\zrust.apk
 ```
 
-### Native test screen
+### Kotlin interface (in progress)
 
-`android/` holds a separate test app: the conversation list written in Kotlin with Jetpack Compose, to compare with the Slint one. It shows made-up conversations, has no internet permission, and installs beside zrust. zrust itself does not use it.
+`android/` holds a new interface for zrust, written in Kotlin with Jetpack Compose on top of the same Rust core. So far it has only the conversation list, so it cannot sign in or open a conversation yet. The build above still makes the app with the Slint interface.
 
-It needs `tools\jdk` and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
+It needs the same tools and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\android\build.ps1
 ```
 
-The script runs the test screen's tests and copies the APK to `dist\zrust-native-test.apk`.
+The script runs the interface's tests and makes two APKs:
+
+- `dist\zrust-kotlin.apk` is zrust with the new interface. It installs over the Slint app and keeps its data, because both have the same app ID, version and signing key.
+- `dist\zrust-kotlin-test.apk` shows made-up conversations. It has no Rust core and no internet permission, and installs beside zrust.
 
 ## Tests
 
@@ -121,7 +124,7 @@ They do not cover `src/slint_ui.rs`, which is only compiled for Android, or anyt
 
 ## How it works
 
-zrust is one native library with no Java or Kotlin code of its own. The Kotlin in `android/` is a separate test app.
+zrust is one native library with no Java or Kotlin code of its own. The Kotlin interface in `android/` is not part of it yet.
 
 | File | Role |
 |---|---|

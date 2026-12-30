@@ -1,0 +1,121 @@
+package app.zrust.unofficial
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** The title of a person whose name is not known. Same as in `src/mobile.rs`. */
+const val UNKNOWN_CONTACT = "Unknown contact"
+
+/** Own drawings, on a 24 x 24 grid. */
+object Symbols {
+    val group = symbol("M 9 11 A 3 3 0 1 0 9 5 A 3 3 0 1 0 9 11 M 3 19 A 6 5 0 0 1 15 19 M 15.5 5.5 A 3 3 0 0 1 15.5 10.5 M 17.5 14 A 6 5 0 0 1 21 19")
+    val myCloud = symbol("M 7 18 A 4 4 0 0 1 7 10 A 5 5 0 0 1 16.5 9 A 4.5 4.5 0 0 1 17 18 Z")
+    val person = symbol("M 12 11 A 3.5 3.5 0 1 0 12 4 A 3.5 3.5 0 1 0 12 11 M 5 20 A 7 6 0 0 1 19 20")
+    val back = symbol("M 20 12 L 5 12 M 11 6 L 5 12 L 11 18")
+
+    fun symbol(path: String) = ImageVector.Builder(
+        defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
+    ).addPath(addPathNodes(path), stroke = SolidColor(Color.Black), strokeLineWidth = 2f).build()
+}
+
+/** Keeps clear of the status bar and cutouts. The bottom is left to each screen, for its list or keyboard. */
+@Composable
+fun Modifier.screenPadding() =
+    windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+
+/** The top of every screen but the inbox and the sign-in. */
+@Composable
+fun TitleBar(title: String, onBack: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BackButton(onBack)
+        Text(
+            title,
+            Modifier.weight(1f).semantics { heading() },
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+fun BackButton(onBack: () -> Unit) {
+    IconButton(onBack, Modifier.size(48.dp)) { Icon(Symbols.back, stringResource(R.string.back)) }
+}
+
+/** The core's latest message, red when it is an error. */
+@Composable
+fun StatusText(state: AppState, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Text(state.status, modifier, color = if (state.statusIsError) colors.error else colors.onSurfaceVariant)
+}
+
+/** A full-width button whose text wraps. `primary` is the one the user most likely wants. */
+@Composable
+fun WideButton(text: String, onClick: () -> Unit, primary: Boolean = false, enabled: Boolean = true) {
+    val modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    val content: @Composable () -> Unit = { Text(text, fontSize = 16.sp, textAlign = TextAlign.Center) }
+    if (primary) {
+        Button(onClick, modifier, enabled) { content() }
+    } else {
+        OutlinedButton(onClick, modifier, enabled) { content() }
+    }
+}
+
+/** The symbol, or else the first letter of the name. Decoration: the name beside it says the same. */
+@Composable
+fun Avatar(name: String, symbol: ImageVector? = null) {
+    Box(
+        Modifier.size(40.dp).background(MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        val trimmed = name.trim()
+        if (symbol != null || trimmed.isEmpty() || trimmed == UNKNOWN_CONTACT) {
+            Icon(symbol ?: Symbols.person, contentDescription = null)
+        } else {
+            // The circle does not grow with the phone's text size, so the letter must not either.
+            val size = with(LocalDensity.current) { 19.dp.toSp() }
+            Text(
+                trimmed.substring(0, trimmed.offsetByCodePoints(0, 1)).uppercase(),
+                fontSize = size,
+                lineHeight = size,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}

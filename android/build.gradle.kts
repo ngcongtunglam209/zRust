@@ -10,14 +10,14 @@ plugins {
 }
 
 android {
-    namespace = "app.zrust.unofficial.nativetest"
+    namespace = "app.zrust.unofficial"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
     defaultConfig {
-        applicationId = "app.zrust.unofficial.nativetest"
+        applicationId = "app.zrust.unofficial"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
+        versionCode = 16777472 // what cargo-apk2 makes of 0.1.0, so either app installs over the other
         versionName = "0.1.0"
     }
     signingConfigs.named("debug") {
@@ -25,12 +25,21 @@ android {
         val key = file("../signing/debug.keystore")
         if (key.exists()) storeFile = key
     }
+    // Made-up data instead of the core: no native library, no internet permission.
+    buildTypes.named("debug") {
+        applicationIdSuffix = ".nativetest"
+    }
     buildTypes.named("release") {
+        ndk.abiFilters += "arm64-v8a"
         isMinifyEnabled = true
         isShrinkResources = true
-        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         signingConfig = signingConfigs.getByName("debug")
     }
+    // build.ps1 puts the Rust core there.
+    sourceSets.named("release") { jniLibs.directories += "build/rust" }
+    // Compressed, which makes the download 3.5 MB smaller. The phone unpacks the library when it installs.
+    packaging.jniLibs.useLegacyPackaging = true
     // Leaves out a list of the libraries that only Google can read.
     dependenciesInfo.includeInApk = false
 }
@@ -40,4 +49,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.13.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20260814") // Android has its own, but not in tests on a PC
 }

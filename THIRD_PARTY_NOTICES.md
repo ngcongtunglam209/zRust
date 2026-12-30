@@ -109,12 +109,13 @@ The UI uses Slint 1.18.1 under its GPL-3.0-only option; the full GPL text is in
 [`LICENSE`](LICENSE). Slint is also offered by its authors under other licence
 terms; see <https://slint.dev/pricing> if a non-GPL build is needed.
 
-## Native test screen
+## Kotlin interface
 
-The test app in `android/` is not part of zrust. Its APK contains AndroidX
+The interface in `android/` is not part of the released app yet. Its APK contains AndroidX
 libraries with Jetpack Compose, the Kotlin standard library, Kotlin coroutines
 and serialization, Guava's `ListenableFuture` and JSpecify, all under
-Apache-2.0. Its tests use JUnit 4 (EPL-1.0). `android/gradlew`,
+Apache-2.0. Its tests use JUnit 4 (EPL-1.0)
+and org.json (public domain). `android/gradlew`,
 `android/gradlew.bat` and `android/gradle/wrapper/gradle-wrapper.jar` come from
 Gradle 9.9.4 (Apache-2.0).
 

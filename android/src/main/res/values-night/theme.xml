@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Only the window before Compose draws; the colours of the screen are in Inbox.kt. -->
-    <style name="Theme.Inbox" parent="@android:style/Theme.Material.NoActionBar">
+    <!-- Only the window before Compose draws; the colours of the screen are in Theme.kt. -->
+    <style name="Theme.Zrust" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/page</item>
     </style>
     <color name="page">#111418</color>

@@ -3,13 +3,15 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <application
+        android:name=".ZrustApp"
         android:allowBackup="false"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Inbox">
+        android:theme="@style/Theme.Zrust">
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

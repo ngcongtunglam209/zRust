@@ -1,0 +1,36 @@
+package app.zrust.unofficial
+
+fun createCore(): Core = RustCore
+
+/** The functions of `src/bridge.rs`. */
+object RustCore : Core {
+    init {
+        System.loadLibrary("zrust")
+    }
+
+    override fun start(dataDir: String, onEvent: (Event) -> Unit) =
+        startCore(dataDir) { json, pixels -> onEvent(readEvent(json, pixels)) }
+
+    private external fun startCore(dataDir: String, listener: CoreListener): String?
+    external override fun restoreSession(): String?
+    external override fun setVisible(visible: Boolean)
+    external override fun signIn(phone: String, password: String)
+    external override fun toggleChoice(index: Int)
+    external override fun answerQuestion(phone: String, password: String)
+    external override fun answerCaptcha(phone: String, password: String, answer: String)
+    external override fun cancelSignIn()
+    external override fun logOut(deleteMessages: Boolean)
+    external override fun loadMessages()
+    external override fun backupNeedsCode(): Boolean
+    external override fun restoreBackup(code: String)
+    external override fun markOpened(threadId: Long)
+    external override fun loadMembers(groupId: Long): Boolean
+    external override fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
+    external override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean
+    external override fun loadPicture(url: String, maxSize: Int)
+}
+
+/** `json` carries names and messages: never log it. */
+fun interface CoreListener {
+    fun onEvent(json: String, pixels: ByteArray)
+}

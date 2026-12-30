@@ -1,0 +1,95 @@
+package app.zrust.unofficial
+
+import java.time.ZonedDateTime
+
+// Every name says that it is a test: none may belong to a real person.
+private val PEOPLE = listOf(
+    "Nguyễn Thử Nghiệm", "Trần Ví Dụ", "Sample Person", "Lê Giả Định", "Đỗ Minh Họa", "Test Contact", "Phạm Không Có Thật",
+)
+private val GROUPS = listOf(
+    "Nhóm thử nghiệm", "Example group", "Nhóm ví dụ có cái tên rất dài để xem chữ bị cắt ở đâu", "Test team",
+)
+private val TEXTS = listOf(
+    "Đây là tin nhắn thử.",
+    "This is a sample message.",
+    "Câu này được viết dài hơn một dòng để xem phần cuối có bị cắt gọn gàng hay không.",
+    "👋 😀 👍🏽",
+    "Ok",
+    "[Photo]",
+    "A longer sample message, written only to see where the end of the line is cut off.",
+)
+
+/** 200 rows, enough to judge scrolling, from now back to more than a year ago. */
+fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i ->
+    val isGroup = i % 3 == 2
+    val isMyCloud = i == 3
+    val number = i + 1
+    val last = now.minusMinutes(15L * i * i).toInstant().toEpochMilli()
+    Conversation(
+        id = number.toLong(),
+        isGroup = isGroup,
+        title = when {
+            isMyCloud -> "My Cloud"
+            isGroup -> "${GROUPS[i / 3 % GROUPS.size]} $number"
+            i % 25 == 6 -> UNKNOWN_CONTACT
+            else -> "${PEOPLE[i % PEOPLE.size]} $number"
+        },
+        preview = TEXTS[i % TEXTS.size],
+        lastTsMs = last,
+        unread = i < 12 && i % 4 != 3,
+        loadsOlder = isGroup || isMyCloud,
+        messages = madeUpMessages(40, i, last, isGroup),
+    )
+}
+
+/** `count` messages up to `last`, a few hours apart; the newest is text number `end`. */
+private fun madeUpMessages(count: Int, end: Int, last: Long, isGroup: Boolean) = List(count) { row ->
+    val back = count - 1 - row
+    val i = end + 7 * count - back
+    val fromMe = back % 3 == 1
+    val link = if (back % 11 == 3) "https://example.com/made-up/page?number=$back" else ""
+    Message(
+        id = last - back,
+        tsMs = last - back * 5 * 3_600_000L,
+        sender = if (isGroup && !fromMe) PEOPLE[i % PEOPLE.size] else "",
+        text = when {
+            link != "" -> "Xem thử $link"
+            back % 13 == 5 -> "[Sticker]"
+            else -> TEXTS[i % TEXTS.size]
+        },
+        link = link,
+        picture = when {
+            link != "" -> ""
+            back % 13 == 5 -> "made-up:sticker"
+            TEXTS[i % TEXTS.size] != "[Photo]" -> ""
+            back % 2 == 0 -> "made-up:photo/$i"
+            else -> "made-up:broken/$i"
+        },
+        fromMe = fromMe,
+        sending = false,
+    )
+}
+
+fun madeUpOlder(conversation: Conversation): List<Message> {
+    val oldest = conversation.messages.first()
+    return madeUpMessages(30, 1, oldest.tsMs - 3_600_000, conversation.isGroup)
+}
+
+val MADE_UP_CHOICES = PEOPLE.mapIndexed { i, name -> Choice(name, if (i == 3) "" else "made-up:friend/$i") }
+
+val MADE_UP_MEMBERS = List(40) { i ->
+    Member(i + 1L, "${PEOPLE[i % PEOPLE.size]} ${i + 1}", if (i == 0) "Owner" else if (i < 3) "Admin" else "")
+}
+
+/** A colour gradient whose left edge fades out. */
+fun madeUpPicture(width: Int, height: Int): Pixels {
+    val rgba = ByteArray(width * height * 4)
+    for (y in 0 until height) for (x in 0 until width) {
+        val at = (y * width + x) * 4
+        rgba[at] = (x * 255 / width).toByte()
+        rgba[at + 1] = (y * 255 / height).toByte()
+        rgba[at + 2] = 160.toByte()
+        rgba[at + 3] = minOf(255, x * 1020 / width).toByte()
+    }
+    return Pixels(width, height, rgba)
+}

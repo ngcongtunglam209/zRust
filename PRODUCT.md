@@ -44,7 +44,7 @@ Works today:
 Not available today: background notifications, sending anything other than text (the photo, video and file upload in `src/media.rs` is written, but untried and not yet connected to a screen), older one-to-one history from the server, QR or SMS sign-in, registration, password reset. Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
 
 Constraints:
-- Android 8.0 or later, arm64 only. Rust with a Slint UI; no Java or Kotlin code.
+- Android 8.0 or later, arm64 only. Rust with a Slint UI; no Java or Kotlin code. A Kotlin interface that may replace the Slint one is being written in `android/`.
 - Zalo's protocol is undocumented and can change. Zalo may restrict accounts that use third-party clients, and users must be told this.
 - Zalo allows one chat socket per session.
 - Saved messages are unencrypted in the app's private storage. "Log out" asks Zalo to end the session and lets the user keep or delete them. Zalo has not yet accepted that request in a live try, so the app says when the session may still be active.

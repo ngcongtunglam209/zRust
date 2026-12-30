@@ -1,0 +1,169 @@
+package app.zrust.unofficial
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What the core reports, see `UiEvent` in `src/app_core.rs`. */
+sealed interface Event {
+    data class Busy(val on: Boolean) : Event
+    data class Status(val text: String, val error: Boolean) : Event
+    data class AskQuestion(
+        val title: String,
+        val message: String,
+        val choices: List<Choice>,
+        /** 0 when Zalo did not say how many. */
+        val required: Int,
+        /** Why the last answer was refused. */
+        val rejection: String?,
+    ) : Event
+    data class ChoicesSelected(val selected: List<Boolean>) : Event
+    class AskCaptcha(val picture: Pixels) : Event
+    data class SignedIn(val account: String) : Event
+    data object SignInCancelled : Event
+    data class LoggingOut(val on: Boolean) : Event
+    data object SignedOut : Event
+    data class Inbox(val conversations: List<Conversation>) : Event
+    data class LoadFailed(val on: Boolean) : Event
+    data object Connected : Event
+    data class LiveDown(val on: Boolean) : Event
+    data class Sending(val threadId: Long, val message: Message) : Event
+    /** `error` is null when Zalo confirmed the message. Otherwise the text belongs back in the draft. */
+    data class SendDone(val threadId: Long, val text: String, val error: String?) : Event
+    /** All messages of the conversation. With an `error` there are none, and nothing changed. */
+    data class Older(
+        val threadId: Long,
+        val messages: List<Message>,
+        val more: Boolean,
+        val error: String?,
+    ) : Event
+    data class Members(
+        val members: List<Member>,
+        val received: Int,
+        val total: Int,
+        val hidden: Boolean,
+    ) : Event
+    data class MembersFailed(val error: String) : Event
+    /** `picture` is null when it could not be loaded. */
+    class Picture(val url: String, val maxSize: Int, val picture: Pixels?) : Event
+    /** The sign-in step failed, but its question or captcha stays for another try. */
+    data class Failed(val message: String) : Event
+}
+
+data class Choice(val label: String, val avatarUrl: String)
+
+/** `role` is "Owner", "Admin" or empty. */
+data class Member(val id: Long, val name: String, val role: String)
+
+data class Conversation(
+    val id: Long,
+    val isGroup: Boolean,
+    val title: String,
+    val preview: String,
+    val lastTsMs: Long,
+    val unread: Boolean,
+    val loadsOlder: Boolean,
+    /** Oldest first. */
+    val messages: List<Message>,
+)
+
+data class Message(
+    /** 0 until Zalo gives the message one. */
+    val id: Long,
+    val tsMs: Long,
+    /** Only set for other people's messages in a group. */
+    val sender: String,
+    val text: String,
+    /** The first web address in it. */
+    val link: String,
+    /** Address of the photo or sticker. */
+    val picture: String,
+    val fromMe: Boolean,
+    /** Zalo has not confirmed it yet. */
+    val sending: Boolean,
+)
+
+/** A picture as bytes: red, green, blue, and an alpha that is not multiplied into them. */
+class Pixels(val width: Int, val height: Int, val rgba: ByteArray)
+
+fun readEvent(json: String, pixels: ByteArray): Event {
+    val event = JSONObject(json)
+    return when (val type = event.getString("type")) {
+        "Busy" -> Event.Busy(event.getBoolean("on"))
+        "Status" -> Event.Status(event.getString("text"), event.getBoolean("error"))
+        "AskQuestion" -> Event.AskQuestion(
+            title = event.getString("title"),
+            message = event.getString("message"),
+            choices = event.getJSONArray("choices").objects {
+                Choice(it.getString("label"), it.getString("avatar_url"))
+            },
+            required = event.getInt("required"),
+            rejection = event.text("rejection"),
+        )
+        "ChoicesSelected" -> {
+            val selected = event.getJSONArray("selected")
+            Event.ChoicesSelected(List(selected.length()) { selected.getBoolean(it) })
+        }
+        "AskCaptcha" -> Event.AskCaptcha(Pixels(event.getInt("width"), event.getInt("height"), pixels))
+        "SignedIn" -> Event.SignedIn(event.getString("account"))
+        "SignInCancelled" -> Event.SignInCancelled
+        "LoggingOut" -> Event.LoggingOut(event.getBoolean("on"))
+        "SignedOut" -> Event.SignedOut
+        "Inbox" -> Event.Inbox(event.getJSONArray("conversations").objects(::conversation))
+        "LoadFailed" -> Event.LoadFailed(event.getBoolean("on"))
+        "Connected" -> Event.Connected
+        "LiveDown" -> Event.LiveDown(event.getBoolean("on"))
+        "Sending" -> Event.Sending(event.getLong("thread_id"), message(event.getJSONObject("message")))
+        "SendDone" -> Event.SendDone(event.getLong("thread_id"), event.getString("text"), event.text("error"))
+        "Older" -> Event.Older(
+            threadId = event.getLong("thread_id"),
+            messages = event.getJSONArray("messages").objects(::message),
+            more = event.getBoolean("more"),
+            error = event.text("error"),
+        )
+        "Members" -> Event.Members(
+            members = event.getJSONArray("members").objects {
+                Member(it.getLong("id"), it.getString("name"), it.getString("role"))
+            },
+            received = event.getInt("received"),
+            total = event.getInt("total"),
+            hidden = event.getBoolean("hidden"),
+        )
+        "MembersFailed" -> Event.MembersFailed(event.getString("error"))
+        "Picture" -> {
+            val width = event.getInt("width")
+            Event.Picture(
+                url = event.getString("url"),
+                maxSize = event.getInt("max_size"),
+                picture = if (width == 0) null else Pixels(width, event.getInt("height"), pixels),
+            )
+        }
+        "Failed" -> Event.Failed(event.getString("message"))
+        else -> throw IllegalArgumentException("Unknown event $type")
+    }
+}
+
+private fun conversation(json: JSONObject) = Conversation(
+    id = json.getLong("id"),
+    isGroup = json.getBoolean("is_group"),
+    title = json.getString("title"),
+    preview = json.getString("preview"),
+    lastTsMs = json.getLong("last_ts_ms"),
+    unread = json.getBoolean("unread"),
+    loadsOlder = json.getBoolean("loads_older"),
+    messages = json.getJSONArray("messages").objects(::message),
+)
+
+private fun message(json: JSONObject) = Message(
+    id = json.getLong("id"),
+    tsMs = json.getLong("ts_ms"),
+    sender = json.getString("sender"),
+    text = json.getString("text"),
+    link = json.getString("link"),
+    picture = json.getString("picture"),
+    fromMe = json.getBoolean("from_me"),
+    sending = json.getBoolean("sending"),
+)
+
+private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)
+
+private fun <T> JSONArray.objects(read: (JSONObject) -> T) = List(length()) { read(getJSONObject(it)) }

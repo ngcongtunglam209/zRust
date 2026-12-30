@@ -1,4 +1,4 @@
-package app.zrust.unofficial.nativetest
+package app.zrust.unofficial
 
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
