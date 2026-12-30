@@ -43,7 +43,12 @@ static OUTBOX: Mutex<Option<mpsc::UnboundedSender<Outgoing>>> = Mutex::new(None)
 thread_local! {
     /// Unsent text of the conversations that are not open, by thread ID.
     static DRAFTS: RefCell<HashMap<SharedString, SharedString>> = RefCell::default();
+    /// Thread ID and text of the message being sent, so a reload does not drop its bubble.
+    static SENDING: RefCell<Option<(SharedString, SharedString)>> = const { RefCell::new(None) };
 }
+
+/// Shown in place of the time, and how the bubble of the message being sent is found again.
+const SENDING_LABEL: &str = "Sending...";
 
 /// Pictures kept in memory; about 50 MB of photos at most.
 const HELD_PICTURES: usize = 40;
@@ -519,6 +524,7 @@ fn finish_log_out(
     ui.set_open_thread(MessageItem::default());
     PICTURES.with_borrow_mut(VecDeque::clear);
     DRAFTS.with_borrow_mut(HashMap::clear);
+    SENDING.set(None);
     ui.set_draft(SharedString::default());
     ui.set_send_note(SharedString::default());
     let mut note = if ended {
@@ -818,7 +824,12 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
     ui.set_sending(true);
     ui.set_draft(SharedString::default());
     ui.set_send_note(SharedString::default());
-    let title = ui.get_open_thread().title;
+    let open = ui.get_open_thread();
+    let title = open.title;
+    if let Some(rows) = open.messages.as_any().downcast_ref::<VecModel<ThreadMessage>>() {
+        push_sending(rows, text.as_str().into());
+    }
+    SENDING.set(Some((thread_id.clone(), text.as_str().into())));
     let weak = ui.as_weak();
     RUNTIME
         .get()
@@ -837,54 +848,39 @@ fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &
             };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_sending(false);
+                if SENDING.take().is_none() {
+                    return; // logged out meanwhile
+                }
                 let open = ui.get_open_thread();
                 let still_open = open.thread_id == thread_id;
-                match result {
-                    Ok(()) => {
-                        // Shown at once; the reload that follows replaces the whole list.
-                        if still_open
-                            && let Some(messages) =
-                                open.messages.as_any().downcast_ref::<VecModel<ThreadMessage>>()
-                        {
-                            let now = chrono::Local::now();
-                            let sent_at = now.timestamp_millis();
-                            let day = times::day(sent_at, &now);
-                            let last_day =
-                                messages.iter().map(|row| row.day).filter(|day| !day.is_empty()).last();
-                            messages.push(ThreadMessage {
-                                time: times::clock(sent_at, &now).into(),
-                                day: if last_day.is_some_and(|last| last == day) {
-                                    SharedString::default()
-                                } else {
-                                    day.into()
-                                },
-                                sender: SharedString::default(),
-                                text: text.into(),
-                                from_me: true,
-                                picture: SharedString::default(),
-                            });
-                        }
+                let item = if still_open {
+                    Some(open)
+                } else {
+                    ui.get_messages().iter().find(|item| item.thread_id == thread_id)
+                };
+                if let Some(item) = item {
+                    // The reload that follows a sent message replaces the whole list.
+                    finish_sending(&item.messages, result.is_ok());
+                }
+                if let Err(error) = result {
+                    log::warn!("Message not sent: {error}");
+                    // Put it back in front of anything typed meanwhile.
+                    let put_back = |draft: SharedString| -> SharedString {
+                        format!("{text} {draft}").trim_end().into()
+                    };
+                    let named = format!("Message to {title}: {error}");
+                    if still_open {
+                        ui.set_draft(put_back(ui.get_draft()));
+                        ui.set_send_note(error.into());
+                    } else {
+                        DRAFTS.with_borrow_mut(|drafts| {
+                            let draft = drafts.remove(&thread_id).unwrap_or_default();
+                            drafts.insert(thread_id, put_back(draft));
+                        });
+                        ui.set_send_note(named.as_str().into());
                     }
-                    Err(error) => {
-                        log::warn!("Message not sent: {error}");
-                        // Put it back in front of anything typed meanwhile.
-                        let put_back = |draft: SharedString| -> SharedString {
-                            format!("{text} {draft}").trim_end().into()
-                        };
-                        let named = format!("Message to {title}: {error}");
-                        if still_open {
-                            ui.set_draft(put_back(ui.get_draft()));
-                            ui.set_send_note(error.into());
-                        } else if ui.get_signed_in() {
-                            DRAFTS.with_borrow_mut(|drafts| {
-                                let draft = drafts.remove(&thread_id).unwrap_or_default();
-                                drafts.insert(thread_id, put_back(draft));
-                            });
-                            ui.set_send_note(named.as_str().into());
-                        }
-                        ui.set_status(named.into());
-                        ui.set_error(true);
-                    }
+                    ui.set_status(named.into());
+                    ui.set_error(true);
                 }
             });
         });
@@ -943,7 +939,7 @@ fn load_older(ui: &AppWindow, env: Env, thread_id: SharedString, is_group: bool)
                 let still_open = open.thread_id == thread_id;
                 match result {
                     Ok((messages, more)) => {
-                        let messages = thread_messages(&messages);
+                        let messages = thread_messages(&thread_id, &messages);
                         let rows = ui.get_messages();
                         for (row, mut item) in rows.iter().enumerate() {
                             if item.thread_id == thread_id {
@@ -1809,7 +1805,43 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
     }
 }
 
-fn thread_messages(messages: &[ChatMessage]) -> ModelRc<ThreadMessage> {
+/// Adds the bubble of the message being sent.
+fn push_sending(rows: &VecModel<ThreadMessage>, text: SharedString) {
+    let now = chrono::Local::now();
+    let day = times::day(now.timestamp_millis(), &now);
+    let last_day = rows.iter().map(|row| row.day).filter(|day| !day.is_empty()).last();
+    rows.push(ThreadMessage {
+        time: SENDING_LABEL.into(),
+        day: if last_day.is_some_and(|last| last == day) {
+            SharedString::default()
+        } else {
+            day.into()
+        },
+        sender: SharedString::default(),
+        text,
+        from_me: true,
+        picture: SharedString::default(),
+    });
+}
+
+/// Replaces the label with the time, or removes the bubble if the message was not confirmed.
+fn finish_sending(messages: &ModelRc<ThreadMessage>, sent: bool) {
+    let Some(rows) = messages.as_any().downcast_ref::<VecModel<ThreadMessage>>() else {
+        return;
+    };
+    let Some(row) = rows.iter().position(|row| row.from_me && row.time == SENDING_LABEL) else {
+        return;
+    };
+    if let (true, Some(mut message)) = (sent, rows.row_data(row)) {
+        let now = chrono::Local::now();
+        message.time = times::clock(now.timestamp_millis(), &now).into();
+        rows.set_row_data(row, message);
+    } else {
+        rows.remove(row);
+    }
+}
+
+fn thread_messages(thread_id: &str, messages: &[ChatMessage]) -> ModelRc<ThreadMessage> {
     let now = chrono::Local::now();
     let mut last_day = String::new();
     let messages: Vec<ThreadMessage> = messages
@@ -1835,7 +1867,13 @@ fn thread_messages(messages: &[ChatMessage]) -> ModelRc<ThreadMessage> {
             picture: message.picture.as_str().into(),
         })
         .collect();
-    ModelRc::new(VecModel::from(messages))
+    let rows = VecModel::from(messages);
+    SENDING.with_borrow(|sending| {
+        if let Some((_, text)) = sending.as_ref().filter(|(id, _)| id == thread_id) {
+            push_sending(&rows, text.clone());
+        }
+    });
+    ModelRc::new(rows)
 }
 
 fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
@@ -1854,7 +1892,7 @@ fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
                 title: item.title.into(),
                 time: times::inbox(item.last_ts_ms, &now).into(),
                 preview: item.preview.into(),
-                messages: thread_messages(&item.messages),
+                messages: thread_messages(&item.thread_id.to_string(), &item.messages),
             }
         })
         .collect();

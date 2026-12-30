@@ -92,6 +92,7 @@ The UI calls `send_message`, which hands the text to `run_live` through `OUTBOX`
 - Only an answer of message type 4 with code 0 and the same `seq` means sent. Anything else is shown as refused or unconfirmed, and the draft stays; never resend automatically.
 - A confirmed one-to-one message is saved with `id` 0, because `femc` does not return it; `add_pushed` fills in the ID by `cli_id` when Zalo sends it back. Group and My Cloud messages come back with the reload instead.
 - The open conversation's draft is the `draft` property; the others are in `DRAFTS`, in memory only. A failed message goes back to the draft of its own conversation.
+- The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `thread_messages` adds it again from `SENDING` after a reload. If the message fails, the bubble goes and the text returns to the draft.
 - `LineEdit.text` leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
 
