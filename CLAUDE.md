@@ -108,7 +108,7 @@ The UI calls `send_message`, which hands the text to `run_live` through `OUTBOX`
 
 ### Older messages (`src/history.rs` + `load_older` in `src/android.rs`)
 
-Near the top of a group or My Cloud thread, the thread view calls `load-older`, which fetches one page (`mfetch` for groups, `femc` for My Cloud) and adds it to `HISTORY`. `HISTORY` is saved as `messages.json` and deleted by "Forget local session".
+Near the top of a group or My Cloud thread, the thread view calls `load-older`, which fetches one page (`mfetch` for groups, `femc` for My Cloud) and adds it to `HISTORY`. `HISTORY` is saved as `messages.json` and deleted by "Log out and delete saved messages".
 
 - `History.starts` holds, per conversation, the message ID from which nothing is missing up to the newest. Held messages below it stay hidden until paging reaches them, because time away leaves a hole. Page back from `History::cursor`, not from the oldest held message.
 - In `mfetch`, `fGmi`/`fCmi` are the newer end and the optional `tGmi`/`tCmi` the older end. ZolaKit has this reversed; see APK_ANALYSIS.md.
