@@ -33,7 +33,7 @@ Reading:
 - Messages with times and day separators. Photos and stickers are shown; files, voice and video are only labelled.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 - Group members, with the owner and admins marked.
-- Live updates while the app is on screen. A Refresh button appears only when they stop working.
+- Live updates while the app is on screen. When they stop working, the inbox shows a Refresh button and an open chat says so.
 
 Sending:
 

@@ -822,6 +822,14 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+                if root.live-down || root.load-failed : Text {
+                    text: root.live-down ? "Live updates are off. New messages may be missing."
+                        : "New messages could not be loaded.";
+                    font-size: 0.85rem;
+                    color: Theme.label;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
                 ScrollView {
                     property <length> newest-y: min(0px, self.visible-height - self.content-height);
                     property <bool> at-newest: true;
