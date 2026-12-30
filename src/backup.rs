@@ -22,6 +22,24 @@ use crate::socket::open;
 const MAX_DATABASE_BYTES: u64 = 128 << 20;
 const MAX_UNPACKED_BYTES: u64 = 1 << 30;
 
+/// The code Zalo's app uses for people who let their Zalo account protect the backup.
+pub fn account_code(uid: i64) -> String {
+    // Fixed text from the APK (`mtz.a`), the same for every user; not a secret.
+    format!("{uid}b6ecddf3d8073d1205aa30fa4889be288d64a710e9e119bcd60347ec94bfe699") // betterleaks:allow
+}
+
+/// Which data access code locks the backup, as Zalo's `encrypt_type` number and the code itself.
+/// `account_type` is what Zalo said at sign-in. A wrong guess would use up one of the user's tries.
+pub fn access_code(typed: &str, account_type: Option<i64>, uid: i64) -> Result<(i64, String), &'static str> {
+    match (typed.len(), account_type) {
+        (0, Some(4)) => Ok((4, account_code(uid))),
+        (0, Some(6)) => Err("This backup is locked with your Google account, which zrust cannot use. In Zalo, change to a 6-digit PIN, make a new backup, then sign in to zrust again."),
+        (6, _) if typed.bytes().all(|byte| byte.is_ascii_digit()) => Ok((2, typed.to_string())),
+        (64, _) => Ok((3, typed.to_string())),
+        _ => Err("Enter the 6-digit PIN or the 64-character code from Zalo."),
+    }
+}
+
 /// Key made from the user's data access code, which unlocks the backup key kept by Zalo.
 pub fn protection_key(code: &str, uid: i64) -> [u8; 32] {
     let salt = format!("{}_5b!B*2AX@", md5_hex(uid.to_string().as_bytes()));
@@ -327,6 +345,18 @@ mod tests {
         answer["secret_key_sha256"] = "00".into();
         assert_eq!(unlock_key(&answer, &code), None);
         assert_eq!(unlock_key(&Value::Null, &code), None);
+    }
+
+    #[test]
+    fn a_code_is_needed_only_when_the_user_made_one() {
+        let kind = |typed: &str, account| access_code(typed, account, UID).map(|(kind, _)| kind).ok();
+        assert_eq!(kind("", Some(4)), Some(4));
+        assert_eq!(kind("123456", Some(2)), Some(2));
+        assert_eq!(kind(&"A1".repeat(32), None), Some(3));
+        for (typed, account) in [("", None), ("", Some(2)), ("", Some(6)), ("12345a", Some(2)), ("1234", None)] {
+            assert_eq!(kind(typed, account), None);
+        }
+        assert!(account_code(UID).starts_with("100b6ec"));
     }
 
     #[test]

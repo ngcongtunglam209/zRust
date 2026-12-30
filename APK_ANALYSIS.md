@@ -247,8 +247,11 @@ The info request was tested live. The key request, the download and a real file 
   deletes the backup; never call it.
 - `encrypted_version` 1 means a random AES-256 key that Zalo keeps, locked with the user's data
   access code. The protection key is PBKDF2-HMAC-SHA256 of the code, salt
-  `md5hex(uid) + "_5b!B*2AX@"`, 10000 rounds (`l430.a`). `encrypt_type` is 2 for the 6-digit PIN
-  and 3 for the 64-character code. Older backups (version 0) are not supported.
+  `md5hex(uid) + "_5b!B*2AX@"`, 10000 rounds (`l430.a`). Older backups (version 0) are not supported.
+- `encrypt_type`: 2 is a 6-digit PIN and 3 a 64-character code. With 4 the user has no code: the
+  APK makes it from the account ID and a fixed text (`mtz.a`). With 6 a random code is kept in the
+  user's Google Drive; zrust cannot read that. The login response names the type in
+  `user_data_protection.encryption_type`.
 - `POST zcld.chat.zalo.me/cloudmedia/keys/basic/v1/fetch-key` (`plus` for zCloud subscribers) has
   one multipart field, `data`, with the SHA-256 of the protection key. `encrypted_secret_key` is
   AES-256-GCM as ciphertext, 12-byte nonce, tag (`br20.f`). Errors: -209 no key, -210 wrong code

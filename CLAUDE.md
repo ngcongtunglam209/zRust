@@ -120,7 +120,7 @@ Near the top of a group or My Cloud thread, the thread view calls `load-older`, 
 
 ### Restoring a backup (`src/backup.rs` + `finish_restore` in `src/android.rs`)
 
-Zalo's server gives no older one-to-one messages, so they come from the official app's last backup. The user types the data access code, `finish_restore` fetches and unlocks the backup key, and `History::add_restored` adds what is missing.
+Zalo's server gives no older one-to-one messages, so they come from the official app's last backup. The user types the data access code (`backup::access_code`; none is needed when the Zalo account itself protects the backup), `finish_restore` fetches and unlocks the backup key, and `History::add_restored` adds what is missing.
 
 - Zalo counts wrong codes and blocks after too many. Send `chat_backup_key` only for a code the user just typed, and never retry it.
 - Only read: never call the backup `remove`, submit-key or change-key requests.

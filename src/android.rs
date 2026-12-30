@@ -431,6 +431,8 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
     {
         let weak = ui.as_weak();
         let env = env.clone();
+        let env_for_lock = env.clone();
+        ui.on_backup_needs_code(move || backup_lock(&env_for_lock) != Some(4));
         ui.on_restore_backup(move |code| {
             load_messages(weak.clone(), env.clone(), Some(code.split_whitespace().collect()));
         });
@@ -1150,15 +1152,17 @@ fn keep_pushed(
     Ok(history.newest_pushed())
 }
 
+/// How the account protects its backup, as Zalo said at sign-in.
+fn backup_lock(env: &Env) -> Option<i64> {
+    let text = read_text(&env.data_dir.join(SESSION_FILE)).ok()??;
+    let saved: SavedSession = serde_json::from_str(&text).ok()?;
+    mobile::value_to_i64(&saved.data["user_data_protection"]["encryption_type"])
+}
+
 /// Adds the one-to-one messages of the official app's last backup to the saved messages.
 async fn finish_restore(env: &Env, code: &str) -> Result<String, String> {
-    // Zalo offers a 6-digit PIN or a 64-character code. Anything else would only use up a try.
-    let encrypt_type = match code.len() {
-        6 if code.bytes().all(|byte| byte.is_ascii_digit()) => 2,
-        64 => 3,
-        _ => return Err("Enter the 6-digit PIN or the 64-character code from Zalo.".to_string()),
-    };
     let chat = read_chat_session(env)?;
+    let (encrypt_type, code) = backup::access_code(code, backup_lock(env), chat.uid)?;
     let client = MobileClient::new()?;
     let info = client.chat_backup_info(&chat).await?["cross"].take();
     let url = info["url"].as_str().filter(|url| !url.is_empty()).ok_or("Zalo has no backup.")?;
@@ -1176,7 +1180,7 @@ async fn finish_restore(env: &Env, code: &str) -> Result<String, String> {
     let hidden = details["hidden_chat"]
         .as_str()
         .ok_or("The backup does not say which chats are hidden.")?;
-    let protection_key = backup::protection_key(code, chat.uid);
+    let protection_key = backup::protection_key(&code, chat.uid);
     let answer = client
         .chat_backup_key(&chat, &backup::sha256_hex(&protection_key), encrypt_type)
         .await?;

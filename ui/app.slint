@@ -332,6 +332,8 @@ export component AppWindow inherits Window {
     in-out property <bool> older-arrived: false; // set when older messages were added above
     in-out property <string> draft;
     property <bool> restore-open: false;
+    property <bool> restore-needs-code: true;
+    property <string> restore-code;
     in-out property <bool> sending: false;
     in-out property <string> send-note; // why the draft was not sent
     property <bool> members-open: false;
@@ -349,7 +351,8 @@ export component AppWindow inherits Window {
     in property <bool> live-down; // new messages do not arrive by themselves
     in property <bool> load-failed;
     callback thread-opened(); // also when messages arrive in the open thread
-    callback restore-backup(string); // data access code
+    callback restore-backup(string); // data access code, empty if none is needed
+    callback backup-needs-code() -> bool;
     callback load-members(string);
     callback load-older(string, bool); // thread ID, is a group
     callback send-message(string, bool, string); // thread ID, is a group, text
@@ -841,25 +844,27 @@ export component AppWindow inherits Window {
                 spacing: 8px;
 
                 Text {
-                    text: "Enter your Zalo data access code: the 6-digit PIN or the 64-character code. Zalo blocks more tries after too many wrong codes. Only one-to-one messages are restored; hidden chats are skipped.";
+                    text: (root.restore-needs-code ? "Enter your Zalo data access code: the 6-digit PIN or the 64-character code. Zalo blocks more tries after too many wrong codes. " : "Your Zalo account unlocks this backup, so you need no code. ") + "Only one-to-one messages are restored; hidden chats are skipped.";
                     font-size: 13px;
                     color: #334155;
                     wrap: word-wrap;
                 }
-                backup-code := LineEdit {
+                if root.restore-needs-code : LineEdit {
+                    text <=> root.restore-code;
                     placeholder-text: "Data access code";
                     input-type: InputType.password;
                     enabled: !root.busy;
                     height: 46px;
                 }
-                Button {
+                restore-button := Button {
                     text: "Restore";
                     primary: true;
                     enabled: !root.busy;
                     height: 48px;
                     clicked => {
-                        backup-code.clear-focus();
-                        root.restore-backup(backup-code.text);
+                        restore-button.focus(); // ends the keyboard's composing, so the code is complete
+                        root.restore-backup(root.restore-code);
+                        root.restore-code = "";
                         root.restore-open = false;
                     }
                 }
@@ -868,7 +873,11 @@ export component AppWindow inherits Window {
                 text: root.restore-open ? "Cancel restore" : "Restore Zalo backup";
                 enabled: !root.busy;
                 height: 48px;
-                clicked => { root.restore-open = !root.restore-open; }
+                clicked => {
+                    root.restore-code = "";
+                    root.restore-needs-code = root.backup-needs-code();
+                    root.restore-open = !root.restore-open;
+                }
             }
             if !inbox.confirm-log-out : Button {
                 text: root.logging-out ? "Logging out..." : "Log out";
