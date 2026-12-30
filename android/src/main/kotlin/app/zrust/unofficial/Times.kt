@@ -1,6 +1,7 @@
 package app.zrust.unofficial
 
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -15,4 +16,19 @@ fun timeLabel(timeMs: Long, now: ZonedDateTime, yesterday: String): String {
         else -> "dd/MM/yyyy"
     }
     return time.format(DateTimeFormatter.ofPattern(pattern))
+}
+
+/** Like `09:05`, or empty when the time is unknown. Same as `times::clock`. */
+fun clock(timeMs: Long): String =
+    if (timeMs <= 0) "" else Instant.ofEpochMilli(timeMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+
+/** `today`, `yesterday` or the date, or empty when the time is unknown. Same as `times::day`. */
+fun dayLabel(timeMs: Long, now: ZonedDateTime, today: String, yesterday: String): String {
+    if (timeMs <= 0) return ""
+    val day = Instant.ofEpochMilli(timeMs).atZone(now.zone).toLocalDate()
+    return when (day) {
+        now.toLocalDate() -> today
+        now.toLocalDate().minusDays(1) -> yesterday
+        else -> day.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+    }
 }

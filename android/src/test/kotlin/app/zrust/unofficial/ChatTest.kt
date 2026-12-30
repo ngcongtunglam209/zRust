@@ -1,0 +1,120 @@
+package app.zrust.unofficial
+
+import java.time.ZonedDateTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatTest {
+    private val calls = mutableListOf<String>()
+    private val core = object : Core by FakeCore() {
+        override fun sendText(threadId: Long, isGroup: Boolean, text: String) = calls.add("send $threadId $text")
+        override fun loadOlder(threadId: Long, isGroup: Boolean) = calls.add("older $threadId")
+        override fun loadPicture(url: String, maxSize: Int) {
+            calls.add("picture $url $maxSize")
+        }
+    }
+    private val state = AppState(core)
+    private val chat = state.chat
+
+    private fun message(id: Long) = Message(id, 1000 + id, "", "Tin $id", "", "", false, false)
+    private fun thread(id: Long) =
+        Conversation(id, true, "Nhóm $id", "", 0, false, loadsOlder = true, messages = listOf(message(5)))
+    private val sending = Message(0, 2000, "", "Chào", "", "", fromMe = true, sending = true)
+
+    init {
+        state.onEvent(Event.SignedIn("made up"))
+        state.onEvent(Event.Inbox(listOf(thread(1), thread(2))))
+        state.openThread(state.inbox.conversations[0])
+    }
+
+    private fun send() {
+        chat.draft(1).edit { replace(0, length, "Chào") }
+        chat.send()
+        state.onEvent(Event.Sending(1, sending))
+        assertEquals("", chat.draft(1).text.toString())
+        assertTrue(chat.sending)
+        assertEquals(sending, chat.open!!.messages.last())
+    }
+
+    @Test
+    fun aRefusedMessageGoesBackToItsOwnDraft() {
+        send()
+        state.openThread(state.inbox.conversations[1])
+        chat.draft(1).edit { append("tiếp") }
+        chat.draft(2).edit { append("khác") }
+        state.onEvent(Event.SendDone(1, "Chào", "No"))
+        assertEquals("Chào tiếp", chat.draft(1).text.toString())
+        assertEquals(9, chat.draft(1).selection.start)
+        assertEquals("khác", chat.draft(2).text.toString())
+        assertEquals(SendFailure(1, "Nhóm 1", "No"), chat.failure)
+        assertEquals(listOf(message(5)), state.inbox.conversations[0].messages)
+        assertFalse(chat.sending)
+        assertEquals(listOf("send 1 Chào"), calls) // never again by itself
+        state.openThread(state.inbox.conversations[0])
+        assertEquals("No", chat.failure?.error)
+        state.onEvent(Event.SignedOut)
+        assertEquals("", chat.draft(1).text.toString())
+        assertNull(chat.failure)
+    }
+
+    @Test
+    fun aConfirmedMessageStays() {
+        send()
+        state.onEvent(Event.SendDone(1, "Chào", null))
+        assertFalse(chat.open!!.messages.last().sending)
+        assertEquals("", chat.draft(1).text.toString())
+        assertNull(chat.failure)
+    }
+
+    @Test
+    fun olderMessagesStopWhenZaloHasNoMore() {
+        chat.loadOlder()
+        chat.loadOlder() // one at a time
+        state.openThread(state.inbox.conversations[1])
+        state.onEvent(Event.Older(1, listOf(message(4), message(5)), more = true, error = null))
+        assertEquals(2, state.inbox.conversations[0].messages.size)
+        assertEquals(1, chat.open!!.messages.size)
+        assertEquals(listOf("older 1", "older 2"), calls)
+        state.onEvent(Event.Older(2, emptyList(), more = false, error = "No"))
+        assertTrue(chat.olderFailed)
+        assertEquals(1, chat.open!!.messages.size)
+        chat.loadOlder()
+        state.onEvent(Event.Older(2, listOf(message(5)), more = false, error = null))
+        assertTrue(chat.olderDone)
+        chat.loadOlder()
+        assertEquals(3, calls.size)
+    }
+
+    @Test
+    fun picturesAreAskedForOnceAndTheOldestGoes() {
+        val pictures = state.pictures
+        repeat(2) { pictures.show("a") }
+        pictures.show("b")
+        state.onEvent(Event.Picture("a", 640, null))
+        assertEquals(Picture.Failed, pictures["a"])
+        state.onEvent(Event.Connected)
+        assertNull(pictures["a"])
+        repeat(39) { pictures.show("$it") }
+        pictures.show("b") // on screen again
+        pictures.show("last")
+        assertEquals(Picture.Loading, pictures["b"])
+        assertNull(pictures["0"])
+        assertEquals(2 + 39 + 1, calls.size)
+    }
+
+    @Test
+    fun rowsHaveTheirOwnKeysAndEachDayOnce() {
+        val rows = chatRows(listOf(message(0), message(7), message(7), message(0), message(9))) { if (it < 1009) "A" else "B" }
+        assertEquals(5, rows.map { it.key }.toSet().size)
+        assertEquals(listOf("A", "", "", "", "B"), rows.map { it.day })
+        val now = ZonedDateTime.parse("2030-03-01T00:30:00+07:00")
+        fun day(time: String) = dayLabel(ZonedDateTime.parse(time).toInstant().toEpochMilli(), now, "Today", "Yesterday")
+        assertEquals("Today", day("2030-03-01T00:05:00+07:00"))
+        assertEquals("Yesterday", day("2030-02-28T23:59:00+07:00"))
+        assertEquals("27/02/2030", day("2030-02-27T23:59:00+07:00"))
+        assertEquals("", dayLabel(0, now, "Today", "Yesterday"))
+    }
+}

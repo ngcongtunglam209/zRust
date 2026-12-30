@@ -33,10 +33,8 @@ class AppState(val core: Core) {
     val signIn = SignInState(core)
     val members = MembersState()
     val accountPage = AccountState()
-
-    /** The conversation opened last. */
-    private var threadId by mutableStateOf<Long?>(null)
-    val thread get() = inbox.conversations.find { it.id == threadId }
+    val chat = ChatState(core)
+    val pictures = PictureState(core)
 
     /** `post` must run its argument later, on the main thread, in order. */
     fun start(dataDir: String, post: (() -> Unit) -> Unit) {
@@ -60,12 +58,13 @@ class AppState(val core: Core) {
             }
             Event.SignedOut -> {
                 account = null
-                threadId = null
                 screen = Screen.INBOX
             }
             else -> {}
         }
         inbox.onEvent(event)
+        chat.onEvent(event, inbox.conversations)
+        pictures.onEvent(event)
         signIn.onEvent(event)
         members.onEvent(event)
         accountPage.onEvent(event)
@@ -75,9 +74,15 @@ class AppState(val core: Core) {
         screen = next
     }
 
-    fun openThread(id: Long) {
-        threadId = id
+    fun openThread(conversation: Conversation) {
+        chat.open(conversation)
         screen = Screen.THREAD
+    }
+
+    /** Marks the conversation as read, on this phone only: Zalo is not told. */
+    fun markOpened(id: Long) {
+        inbox.change(id) { it.copy(unread = false) }
+        core.markOpened(id)
     }
 
     /** What the Back button does on every screen but the inbox. */

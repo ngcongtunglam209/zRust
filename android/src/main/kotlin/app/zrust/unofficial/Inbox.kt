@@ -67,12 +67,28 @@ class InboxState {
             is Event.LoadFailed -> loadFailed = event.on
             is Event.LiveDown -> liveDown = event.on
             Event.Connected -> liveDown = false
+            is Event.Sending -> change(event.threadId) { it.copy(messages = it.messages + event.message) }
+            is Event.SendDone -> change(event.threadId) { it.copy(messages = sent(it.messages, event.error == null)) }
+            is Event.Older -> if (event.error == null) {
+                change(event.threadId) { it.copy(messages = event.messages) }
+            }
             is Event.SignedIn, Event.SignedOut -> {
                 conversations = emptyList()
                 loadFailed = false
             }
             else -> {}
         }
+    }
+
+    fun change(id: Long, change: (Conversation) -> Conversation) {
+        conversations = conversations.map { if (it.id == id) change(it) else it }
+    }
+
+    /** The message being sent gets its time, or goes away. The load that follows replaces it. */
+    private fun sent(messages: List<Message>, confirmed: Boolean): List<Message> {
+        if (!confirmed) return messages.filterNot { it.sending }
+        val now = System.currentTimeMillis()
+        return messages.map { if (it.sending) it.copy(sending = false, tsMs = now) else it }
     }
 }
 
@@ -118,6 +134,7 @@ fun InboxScreen(state: AppState) {
                 }
             }
         }
+        SendFailureText(state)
         OutlinedTextField(
             value = search,
             onValueChange = {
@@ -145,7 +162,7 @@ fun InboxScreen(state: AppState) {
             contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues(),
         ) {
             items(shown, key = { "${it.isGroup} ${it.id}" }) {
-                ConversationRow(it, now) { state.openThread(it.id) }
+                ConversationRow(it, now) { state.openThread(it) }
             }
         }
     }

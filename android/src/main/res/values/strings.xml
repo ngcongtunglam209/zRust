@@ -13,7 +13,6 @@
     <string name="refreshing">Loading…</string>
     <string name="back">Back</string>
     <string name="start_failed">zrust cannot use its storage on this phone. Free some space, then open the app again.</string>
-    <string name="not_yet">This screen is not ready yet.</string>
     <!-- Sign-in -->
     <string name="unofficial_client">Unofficial Zalo client</string>
     <string name="no_trackers">No ads or trackers. Zalo still sees your account and messages.</string>
@@ -65,4 +64,33 @@
     <string name="log_out_question">Log out of zrust? Kept messages stay here, unencrypted, until another account signs in. Zalo cannot give back deleted one-to-one messages.</string>
     <string name="log_out_and_delete">Log out and delete saved messages</string>
     <string name="stay_signed_in">Stay signed in</string>
+
+    <!-- Conversation -->
+    <string name="today">Today</string>
+    <string name="see_members">See members</string>
+    <string name="live_down">Live updates are off. New messages may be missing.</string>
+    <string name="load_failed">New messages could not be loaded.</string>
+    <string name="new_messages">New messages</string>
+    <string name="older_failed">Could not load older messages. Try again</string>
+    <string name="older_not_available">Older messages are not available in one-to-one chats</string>
+    <string name="older_loading">Loading older messages…</string>
+    <string name="older_done">No older messages on Zalo\'s server</string>
+    <string name="you">You</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="sending">Sending…</string>
+    <string name="send">Send</string>
+    <string name="message">Message</string>
+    <string name="message_to">Message to %1$s: %2$s</string>
+    <string name="show_link">Show link</string>
+    <string name="open_link">Open this link?</string>
+    <string name="open">Open</string>
+    <string name="close">Close</string>
+    <string name="no_browser">No app on this phone can open it.</string>
+    <string name="photo">Photo</string>
+    <string name="sticker">Sticker</string>
+    <string name="open_photo">open the photo</string>
+    <string name="try_again">try again</string>
+    <string name="picture_failed">Picture could not be loaded. Tap to try again</string>
+    <string name="picture_loading">Loading picture…</string>
 </resources>

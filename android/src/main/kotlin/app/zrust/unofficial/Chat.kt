@@ -1,0 +1,449 @@
+package app.zrust.unofficial
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.ZonedDateTime
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun ChatScreen(state: AppState) {
+    val chat = state.chat
+    val thread = chat.open ?: return
+    val photo = state.pictures.photo
+    var link by remember { mutableStateOf("") }
+
+    LaunchedEffect(thread.id, thread.unread) {
+        if (thread.unread) state.markOpened(thread.id)
+    }
+    Column(
+        Modifier
+            .screenPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            // TalkBack must not reach the messages behind a photo.
+            .then(if (photo != null) Modifier.clearAndSetSemantics {} else Modifier),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ChatTitle(state, thread)
+        if (state.inbox.liveDown || state.inbox.loadFailed) {
+            Text(
+                stringResource(if (state.inbox.liveDown) R.string.live_down else R.string.load_failed),
+                Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Messages(state, thread, Modifier.weight(1f)) { link = it }
+        SendFailureText(state)
+        MessageBox(chat, thread.id)
+    }
+    if (link.isNotEmpty()) LinkDialog(link) { link = "" }
+    if (photo != null) PhotoView(photo, state.pictures::closePhoto)
+}
+
+@Composable
+private fun ChatTitle(state: AppState, thread: Conversation) {
+    val focus = LocalFocusManager.current
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        BackButton(state::back)
+        if (!thread.isGroup) {
+            Title(thread.title, Modifier.weight(1f))
+            return@Row
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(!state.busy, role = Role.Button) {
+                    focus.clearFocus()
+                    if (state.core.loadMembers(thread.id)) {
+                        state.members.loading()
+                        state.open(Screen.MEMBERS)
+                    }
+                }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Title(thread.title)
+            Text(stringResource(R.string.see_members), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun Messages(state: AppState, thread: Conversation, modifier: Modifier, onLink: (String) -> Unit) {
+    val list = rememberLazyListState()
+    val today = stringResource(R.string.today)
+    val yesterday = stringResource(R.string.yesterday)
+    val rows = remember(thread.messages, today) {
+        val now = ZonedDateTime.now()
+        chatRows(thread.messages) { dayLabel(it, now, today, yesterday) }.asReversed()
+    }
+    // The list starts at the bottom, so the newest message is its first item.
+    val atNewest by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
+    var unseen by remember { mutableStateOf(false) }
+    FollowNewest(list, rows) { unseen = true }
+    LaunchedEffect(atNewest) {
+        if (atNewest) unseen = false
+    }
+    LaunchedEffect(thread.id) {
+        // Not again for the same number of messages, so a page that adds nothing cannot start an endless loop.
+        snapshotFlow {
+            val shown = list.layoutInfo
+            val nearOldest = (shown.visibleItemsInfo.lastOrNull()?.index ?: 0) >= shown.totalItemsCount - 6
+            nearOldest to shown.totalItemsCount
+        }.collect { (nearOldest, count) ->
+            if (nearOldest && count > 0 && !state.chat.olderFailed) state.chat.loadOlder()
+        }
+    }
+
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+        val scope = rememberCoroutineScope()
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            list,
+            reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Top), // few messages start at the top
+        ) {
+            items(rows, key = { it.key }) { row -> MessageRow(row, state, onLink) }
+            item(key = "older") { OlderNote(state.chat, thread) }
+        }
+        if (unseen) {
+            Button({ scope.launch { list.animateScrollToItem(0) } }, Modifier.padding(8.dp).heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.new_messages))
+            }
+        }
+    }
+}
+
+/** Keeps the newest message in view if it was, or if the user just sent it. Otherwise tells that there are new ones. */
+@Composable
+private fun FollowNewest(list: LazyListState, rows: List<ChatRow>, onUnseen: () -> Unit) {
+    val newest = rows.firstOrNull() ?: return
+    var last by remember { mutableStateOf(newest.key to rows.size) }
+    SideEffect { // before the list is laid out again, so it still tells where it was
+        val (key, count) = last
+        last = newest.key to rows.size
+        when {
+            key == newest.key -> {}
+            list.firstVisibleItemIndex == 0 || newest.message.sending -> list.requestScrollToItem(0)
+            // A confirmed message gets another key, and one that failed goes away. Neither is new.
+            !newest.message.fromMe && rows.size > count -> onUnseen()
+        }
+    }
+}
+
+@Composable
+private fun OlderNote(chat: ChatState, thread: Conversation) {
+    if (chat.olderFailed) {
+        WideButton(stringResource(R.string.older_failed), chat::loadOlder)
+        return
+    }
+    val text = when {
+        !thread.loadsOlder -> R.string.older_not_available
+        chat.olderLoading -> R.string.older_loading
+        chat.olderDone -> R.string.older_done
+        else -> null
+    }
+    Text(
+        text?.let { stringResource(it) }.orEmpty(),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 12.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 14.sp,
+        textAlign = TextAlign.Center,
+    )
+}
+
+@Composable
+private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) {
+    val fromMe = row.message.fromMe
+    Column(Modifier.fillMaxWidth()) {
+        if (row.day.isNotEmpty()) {
+            Text(
+                row.day,
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Bubble(
+            row.message,
+            state,
+            onLink,
+            Modifier
+                .fillMaxWidth()
+                .padding(start = if (fromMe) 48.dp else 0.dp, end = if (fromMe) 0.dp else 48.dp)
+                .wrapContentWidth(if (fromMe) Alignment.End else Alignment.Start),
+        )
+    }
+}
+
+@Composable
+private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    if (copied) {
+        LaunchedEffect(Unit) {
+            delay(2000)
+            copied = false
+        }
+    }
+    // What the core writes for a picture without a text of its own.
+    val onlyPicture = message.text == "[Photo]" || message.text == "[Sticker]"
+    val time = when {
+        copied -> stringResource(R.string.copied)
+        message.sending -> stringResource(R.string.sending)
+        else -> clock(message.tsMs)
+    }
+    val copyOrOpen = if (onlyPicture) {
+        Modifier
+    } else {
+        Modifier.combinedClickable(
+            onLongClickLabel = stringResource(R.string.copy),
+            onLongClick = {
+                copy(context, message.text)
+                copied = true
+            },
+            onClickLabel = if (message.link.isEmpty()) null else stringResource(R.string.show_link),
+            onClick = { if (message.link.isNotEmpty()) onLink(message.link) },
+        )
+    }
+    // TalkBack users cannot see on which side a message is. A picture keeps its own description.
+    val spoken = listOf(message.sender, spoken(message, message.text), time).filter { it.isNotEmpty() }.joinToString()
+    val asOne = if (message.picture.isEmpty()) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (message.fromMe) colors.secondaryContainer else colors.surfaceContainer)
+            .then(copyOrOpen)
+            .then(asOne)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (message.sender.isNotEmpty()) {
+            Text(
+                message.sender,
+                color = colors.primary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures)
+        val textColor = if (message.fromMe) colors.onSecondaryContainer else colors.onSurface
+        if (message.picture.isEmpty() || !onlyPicture) {
+            Text(message.text, color = textColor, fontSize = 17.sp)
+        }
+        if (message.link.isNotEmpty()) {
+            Text(stringResource(R.string.show_link), color = colors.primary, fontWeight = FontWeight.SemiBold)
+        }
+        if (time.isNotEmpty()) {
+            Text(
+                time,
+                Modifier.align(Alignment.End),
+                color = if (message.fromMe) textColor else colors.onSurfaceVariant,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun spoken(message: Message, text: String) =
+    if (message.fromMe) "${stringResource(R.string.you)}: $text" else text
+
+/** The box has its size from the start, so loading a picture does not move the messages. */
+@Composable
+private fun ChatPicture(message: Message, pictures: PictureState) {
+    val focus = LocalFocusManager.current
+    val picture = pictures[message.picture]
+    val isSticker = message.text == "[Sticker]"
+    LaunchedEffect(message.picture, picture == null) { pictures.show(message.picture) }
+    val spoken = spoken(message, stringResource(if (isSticker) R.string.sticker else R.string.photo))
+    val onClick: (() -> Unit)? = when {
+        picture == Picture.Failed -> pictures::retry
+        picture is Picture.Loaded && !isSticker -> ({
+            focus.clearFocus()
+            pictures.openPhoto(message.picture)
+        })
+        else -> null
+    }
+    val label = stringResource(if (picture == Picture.Failed) R.string.try_again else R.string.open_photo)
+    Box(
+        Modifier
+            .size(if (isSticker) 130.dp else 240.dp)
+            .then(if (onClick != null) Modifier.clickable(onClickLabel = label, role = Role.Button, onClick = onClick) else Modifier)
+            .semantics { contentDescription = spoken },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (picture is Picture.Loaded) {
+            Image(picture.image, contentDescription = null, Modifier.fillMaxSize())
+        } else {
+            Text(
+                stringResource(if (picture == Picture.Failed) R.string.picture_failed else R.string.picture_loading),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageBox(chat: ChatState, threadId: Long) {
+    val draft = chat.draft(threadId)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        OutlinedTextField(
+            draft,
+            Modifier.weight(1f),
+            placeholder = { Text(stringResource(R.string.message)) },
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        )
+        Button(chat::send, Modifier.heightIn(min = 56.dp), enabled = !chat.sending && draft.text.isNotBlank()) {
+            Text(stringResource(if (chat.sending) R.string.sending else R.string.send))
+        }
+    }
+}
+
+/** Why the last message was not sent, also on the inbox and in other conversations. */
+@Composable
+fun SendFailureText(state: AppState) {
+    val failure = state.chat.failure ?: return
+    val here = state.screen == Screen.THREAD && failure.threadId == state.chat.open?.id
+    Text(
+        if (here) failure.error else stringResource(R.string.message_to, failure.title, failure.error),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.error,
+    )
+}
+
+/** Shows the whole address before anything opens it, because the text of a message can hide where it leads. */
+@Composable
+private fun LinkDialog(link: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.open_link)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(link, color = MaterialTheme.colorScheme.onSurface)
+                if (failed) Text(stringResource(R.string.no_browser), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                    onClose()
+                } catch (_: ActivityNotFoundException) {
+                    failed = true
+                }
+            }) { Text(stringResource(R.string.open)) }
+        },
+        dismissButton = {
+            TextButton({
+                copy(context, link)
+                onClose()
+            }) { Text(stringResource(R.string.copy)) }
+            TextButton(onClose) { Text(stringResource(R.string.close)) }
+        },
+    )
+}
+
+@Composable
+private fun PhotoView(photo: Photo, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    // The empty click keeps touches from the messages behind it.
+    Box(Modifier.fillMaxSize().background(Color.Black).clickable(interactionSource = null, indication = null) {}) {
+        if (photo.image != null) {
+            Image(photo.image, stringResource(R.string.photo), Modifier.fillMaxSize())
+        }
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Box(Modifier.screenPadding().padding(12.dp)) { BackButton(onClose) }
+        }
+    }
+}
+
+private fun copy(context: Context, text: String) {
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text))
+}

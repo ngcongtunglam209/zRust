@@ -12,7 +12,6 @@
     <string name="refreshing">Đang tải…</string>
     <string name="back">Quay lại</string>
     <string name="start_failed">zrust không dùng được bộ nhớ của điện thoại này. Hãy giải phóng dung lượng rồi mở lại ứng dụng.</string>
-    <string name="not_yet">Màn hình này chưa xong.</string>
     <!-- Sign-in -->
     <string name="unofficial_client">Ứng dụng Zalo không chính thức</string>
     <string name="no_trackers">Không quảng cáo, không theo dõi. Zalo vẫn thấy tài khoản và tin nhắn của bạn.</string>
@@ -63,4 +62,33 @@
     <string name="log_out_question">Đăng xuất khỏi zrust? Tin nhắn được giữ lại vẫn nằm trên máy này, không mã hóa, cho đến khi một tài khoản khác đăng nhập. Tin nhắn riêng đã xóa thì Zalo không trả lại được.</string>
     <string name="log_out_and_delete">Đăng xuất và xóa tin nhắn đã lưu</string>
     <string name="stay_signed_in">Không đăng xuất</string>
+
+    <!-- Conversation -->
+    <string name="today">Hôm nay</string>
+    <string name="see_members">Xem thành viên</string>
+    <string name="live_down">Đang mất cập nhật trực tiếp. Có thể thiếu tin nhắn mới.</string>
+    <string name="load_failed">Không tải được tin nhắn mới.</string>
+    <string name="new_messages">Tin nhắn mới</string>
+    <string name="older_failed">Không tải được tin nhắn cũ hơn. Thử lại</string>
+    <string name="older_not_available">Trò chuyện hai người không tải được tin nhắn cũ hơn</string>
+    <string name="older_loading">Đang tải tin nhắn cũ hơn…</string>
+    <string name="older_done">Máy chủ Zalo không còn tin nhắn cũ hơn</string>
+    <string name="you">Bạn</string>
+    <string name="copy">Sao chép</string>
+    <string name="copied">Đã sao chép</string>
+    <string name="sending">Đang gửi…</string>
+    <string name="send">Gửi</string>
+    <string name="message">Tin nhắn</string>
+    <string name="message_to">Tin nhắn cho %1$s: %2$s</string>
+    <string name="show_link">Xem liên kết</string>
+    <string name="open_link">Mở liên kết này?</string>
+    <string name="open">Mở</string>
+    <string name="close">Đóng</string>
+    <string name="no_browser">Điện thoại này không có ứng dụng nào mở được.</string>
+    <string name="photo">Ảnh</string>
+    <string name="sticker">Nhãn dán</string>
+    <string name="open_photo">mở ảnh</string>
+    <string name="try_again">thử lại</string>
+    <string name="picture_failed">Không tải được ảnh. Chạm để thử lại</string>
+    <string name="picture_loading">Đang tải ảnh…</string>
 </resources>

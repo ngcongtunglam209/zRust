@@ -7,13 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -64,21 +64,16 @@ fun App(state: AppState) {
                 places.SaveableStateProvider(state.screen) {
                     when (state.screen) {
                         Screen.INBOX -> InboxScreen(state)
-                        Screen.THREAD -> NotYet(state)
+                        Screen.THREAD -> ChatScreen(state)
                         Screen.MEMBERS -> MembersScreen(state)
                         Screen.ACCOUNT -> AccountScreen(state)
                     }
                 }
+                // A conversation starts at its newest message each time it is opened.
+                LaunchedEffect(state.screen) {
+                    if (state.screen == Screen.INBOX) places.removeState(Screen.THREAD)
+                }
             }
         }
-    }
-}
-
-/** In place of the screens that are not written yet. */
-@Composable
-private fun NotYet(state: AppState) {
-    Column(Modifier.screenPadding().padding(16.dp)) {
-        TitleBar(state.thread?.title.orEmpty(), state::back)
-        Text(stringResource(R.string.not_yet))
     }
 }
