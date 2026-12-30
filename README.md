@@ -59,7 +59,7 @@ Known limits:
 ## Requirements
 
 - Android 8.0 or later on an arm64 phone.
-- There is no released APK. You build it yourself and install it with `adb`.
+- There is no released APK. Build it yourself, or take the test build of a commit on `main` from its run under [Actions](../../actions/workflows/build.yml) (GitHub sign-in needed). Each of those is signed with a new debug key, so it cannot update an earlier install.
 
 ## Build
 
