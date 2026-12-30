@@ -22,11 +22,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # The same versions as build.ps1 uses on Windows.
+      # The same versions as build.ps1 and android/build.ps1 use on Windows.
       - name: Install the Android SDK parts
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0" "ndk;$NDK_VERSION"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
@@ -45,6 +45,7 @@ jobs:
           keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" \
             -storepass android -alias androiddebugkey -keypass android \
             -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
+          mkdir signing && cp "$RUNNER_TEMP/debug.keystore" signing/ # android/build.gradle.kts looks there
           echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
           echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
 
@@ -62,4 +63,35 @@ jobs:
         with:
           name: zrust-${{ github.sha }}
           path: target/release/apk/zrust.apk
+          if-no-files-found: error
+
+      - name: Build the Rust core of the Kotlin app
+        env:
+          RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
+        run: |
+          cargo apk2 -- build --release --target aarch64-linux-android --lib --no-default-features --features kotlin-ui
+          mkdir -p android/build/rust/arm64-v8a
+          cp target/aarch64-linux-android/release/libzrust.so android/build/rust/arm64-v8a/
+
+      # The Android plugin sends usage data to Google only if this file says so.
+      - name: Keep the Android plugin's usage data off
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-home"
+          echo '{"userId":"00000000-0000-0000-0000-000000000000","hasOptedIn":false,"debugDisablePublishing":true,"saltValue":0,"saltSkew":-1}' > "$RUNNER_TEMP/android-home/analytics.settings"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/android-home" >> "$GITHUB_ENV"
+
+      # No Gradle cache: a full download on every run also proves that the list of checksums is complete.
+      - name: Test and build the Kotlin app
+        run: ./android/gradlew -p android --no-daemon testDebugUnitTest assembleRelease
+
+      - name: Check the Kotlin APK
+        run: |
+          grep -q '"hasOptedIn":false' "$ANDROID_USER_HOME/analytics.settings"
+          apksigner verify --verbose android/build/outputs/apk/release/zrust-release.apk
+          sha256sum android/build/outputs/apk/release/zrust-release.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zrust-kotlin-${{ github.sha }}
+          path: android/build/outputs/apk/release/zrust-release.apk
           if-no-files-found: error
