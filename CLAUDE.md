@@ -98,6 +98,15 @@ The UI calls `send_message`, which calls `deliver`: it hands the message and a f
 - `TextEdit.text` (and `LineEdit.text`) leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
 
+### Sending stickers (`sticker_packs`, `sticker_pack`, `send_sticker` in `src/android.rs`)
+
+Pack requests go over the chat socket through `ask`; a sticker goes through `deliver` like text. No screen calls them yet and nothing has been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
+
+- Never send command 1412: it replaces the account's pack list.
+- Command 172 always has position -1, and only for packs from `sticker_packs`. Another position may add the pack to the account.
+- The extra JSON of a sticker is Zalo's usage tracking. Keep its length 0.
+- No sticker pictures, pack names or icons in the repository or the APK; they load from Zalo hosts at run time.
+
 ### Sending photos (`src/media.rs` + `send_photo` in `src/android.rs`)
 
 `send_photo` takes a file path and a chat, reports the uploaded bytes, and returns `Ok` only when Zalo confirmed the message. No screen calls it yet, and it has not been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
