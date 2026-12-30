@@ -86,6 +86,10 @@ pub fn hidden_chats(encoded: &str, key: &[u8; 32]) -> Result<HashSet<i64>, Strin
     let data = open(key, data).map_err(|_| unreadable())?;
     let list: Value = serde_json::from_reader(flate2::read::GzDecoder::new(&data[..]))
         .map_err(|_| unreadable())?;
+    // Zalo writes `{}` when the user has never set a PIN to hide chats.
+    if list.as_object().is_some_and(|list| list.is_empty()) {
+        return Ok(HashSet::new());
+    }
     list["threads"]
         .as_array()
         .ok_or_else(unreadable)?
@@ -320,11 +324,14 @@ mod tests {
 
     #[test]
     fn hidden_chats_are_listed_and_a_bad_list_is_an_error() {
-        let list = br#"{"resetCount":1,"threads":[{"id":"201","type":1},{"id":"300","type":2}]}"#;
-        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), Default::default());
-        gzip.write_all(list).unwrap();
-        let sealed = seal(&KEY, &gzip.finish().unwrap());
-        let encoded = base64(&[&NONCE[..], &sealed].concat());
+        let encode = |list: &str| {
+            let mut gzip = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+            gzip.write_all(list.as_bytes()).unwrap();
+            base64(&[&NONCE[..], &seal(&KEY, &gzip.finish().unwrap())].concat())
+        };
+        let encoded = encode(r#"{"resetCount":1,"threads":[{"id":"201","type":1},{"id":"300","type":2}]}"#);
+        assert_eq!(hidden_chats(&encode("{}"), &KEY).unwrap(), HashSet::new());
+        assert!(hidden_chats(&encode(r#"{"resetCount":1}"#), &KEY).is_err());
         assert_eq!(hidden_chats(&encoded, &KEY).unwrap(), HashSet::from([201, 300]));
         assert_eq!(hidden_chats("", &KEY).unwrap(), HashSet::new());
         assert!(hidden_chats(&encoded, &[0; 32]).is_err());
