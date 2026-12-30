@@ -1,0 +1,332 @@
+package app.zrust.unofficial
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Kept in memory only. The core wants the phone number and password again with every step. */
+class SignInState {
+    var phone by mutableStateOf("")
+    var password by mutableStateOf("")
+    var captchaAnswer by mutableStateOf("")
+
+    /** At most one of these two is set; without them the form shows. */
+    var question by mutableStateOf<Event.AskQuestion?>(null)
+        private set
+    var captcha by mutableStateOf<Pixels?>(null)
+        private set
+    var selected by mutableStateOf<List<Boolean>>(emptyList())
+        private set
+
+    fun onEvent(event: Event) {
+        when (event) {
+            is Event.AskQuestion -> {
+                question = event
+                selected = event.choices.map { false }
+                captcha = null
+            }
+            is Event.ChoicesSelected -> selected = event.selected
+            is Event.AskCaptcha -> {
+                question = null
+                captcha = event.picture
+                captchaAnswer = ""
+            }
+            is Event.SignedIn -> {
+                clear()
+                phone = ""
+            }
+            Event.SignInCancelled, Event.SignedOut -> clear()
+            else -> {}
+        }
+    }
+
+    private fun clear() {
+        password = ""
+        captchaAnswer = ""
+        question = null
+        captcha = null
+        selected = emptyList()
+    }
+}
+
+@Composable
+fun SignInScreen(state: AppState) {
+    val signIn = state.signIn
+    val question = signIn.question
+    var startOver by rememberSaveable { mutableStateOf(false) }
+    BackHandler(question != null || signIn.captcha != null) { startOver = !startOver && !state.busy }
+    when {
+        question == null && signIn.captcha == null -> SignInForm(state)
+        startOver -> Page {
+            Text(stringResource(R.string.start_over_question), fontSize = 17.sp)
+            WideButton(stringResource(R.string.continue_check), { startOver = false }, primary = true)
+            WideButton(stringResource(R.string.start_over), {
+                startOver = false
+                state.core.cancelSignIn()
+            })
+        }
+        question != null -> key(question) { Question(state, question) } // a reloaded list starts at its top
+        else -> Captcha(state)
+    }
+}
+
+@Composable
+private fun SignInForm(state: AppState) {
+    val signIn = state.signIn
+    val submit = { state.core.signIn(signIn.phone, signIn.password) }
+    Page {
+        Text(
+            stringResource(R.string.app_name),
+            Modifier.semantics { heading() },
+            fontSize = 40.sp,
+            lineHeight = 48.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(stringResource(R.string.unofficial_client), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalDivider()
+        Text(stringResource(R.string.no_trackers))
+        OutlinedTextField(
+            value = signIn.phone,
+            onValueChange = { signIn.phone = it },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !state.busy,
+            label = { Text(stringResource(R.string.phone_number)) },
+            supportingText = { Text(stringResource(R.string.phone_abroad)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+        )
+        OutlinedTextField(
+            value = signIn.password,
+            onValueChange = { signIn.password = it },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !state.busy,
+            label = { Text(stringResource(R.string.password)) },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { submit() }),
+        )
+        Text(stringResource(R.string.account_warning), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SignInStatus(state)
+        WideButton(
+            stringResource(if (state.busy) R.string.signing_in else R.string.sign_in),
+            submit,
+            primary = true,
+            enabled = !state.busy,
+        )
+    }
+}
+
+@Composable
+private fun Question(state: AppState, question: Event.AskQuestion) {
+    val selected = state.signIn.selected
+    BoxWithConstraints(Modifier.screenPadding()) {
+        // The answer button stays in sight, unless it would leave no room for the list.
+        val fixedButtons = maxHeight >= 480.dp
+        Column {
+            LazyColumn(Modifier.weight(1f).padding(horizontal = 24.dp)) {
+                item {
+                    Column(
+                        Modifier.padding(top = 24.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(stringResource(R.string.security_question), color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            question.title,
+                            Modifier.semantics { heading() },
+                            fontSize = 22.sp,
+                            lineHeight = 28.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (question.message.isNotEmpty()) {
+                            Text(question.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                itemsIndexed(question.choices) { index, choice ->
+                    ChoiceRow(choice, selected[index], question.required == 1, !state.busy) {
+                        state.core.toggleChoice(index)
+                    }
+                }
+                item {
+                    Text(
+                        stringResource(R.string.password_in_memory),
+                        Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                    )
+                    if (!fixedButtons) AnswerButtons(state, question)
+                }
+            }
+            if (fixedButtons) {
+                Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 24.dp)) {
+                    AnswerButtons(state, question)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnswerButtons(state: AppState, question: Event.AskQuestion) {
+    val count = state.signIn.selected.count { it }
+    Column(
+        Modifier.bottomPadding().padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SignInStatus(state)
+        WideButton(
+            when {
+                state.busy -> stringResource(R.string.checking)
+                question.required > 0 -> stringResource(R.string.submit_answer_of, count, question.required)
+                else -> stringResource(R.string.submit_answer, count)
+            },
+            { state.core.answerQuestion(state.signIn.phone, state.signIn.password) },
+            primary = true,
+            enabled = !state.busy && count >= maxOf(1, question.required),
+        )
+        WideButton(stringResource(R.string.start_over), state.core::cancelSignIn, enabled = !state.busy)
+    }
+}
+
+@Composable
+private fun ChoiceRow(choice: Choice, selected: Boolean, single: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val choose = if (single) {
+        Modifier.selectable(selected, enabled, Role.RadioButton, onClick = onClick)
+    } else {
+        Modifier.toggleable(selected, enabled, Role.Checkbox) { onClick() }
+    }
+    Column(choose) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(choice.label)
+            Text(choice.label, Modifier.weight(1f), fontSize = 17.sp)
+            if (single) RadioButton(selected, null, enabled = enabled) else Checkbox(selected, null, enabled = enabled)
+        }
+        HorizontalDivider()
+    }
+}
+
+@Composable
+private fun Captcha(state: AppState) {
+    val signIn = state.signIn
+    val submit = { state.core.answerCaptcha(signIn.phone, signIn.password, signIn.captchaAnswer) }
+    Page {
+        Text(stringResource(R.string.security_check), color = MaterialTheme.colorScheme.primary)
+        Text(
+            stringResource(R.string.captcha_task),
+            Modifier.semantics { heading() },
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        OutlinedTextField(
+            value = signIn.captchaAnswer,
+            onValueChange = { signIn.captchaAnswer = it },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !state.busy,
+            label = { Text(stringResource(R.string.captcha_answer)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Ascii,
+                imeAction = ImeAction.Go,
+            ),
+            keyboardActions = KeyboardActions(onGo = { submit() }),
+        )
+        SignInStatus(state)
+        WideButton(
+            stringResource(if (state.busy) R.string.checking else R.string.submit_captcha),
+            submit,
+            primary = true,
+            enabled = !state.busy,
+        )
+        WideButton(stringResource(R.string.start_over), state.core::cancelSignIn, enabled = !state.busy)
+        Text(
+            stringResource(R.string.password_in_memory),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 14.sp,
+        )
+    }
+}
+
+/** The core's message, or what this step is about until the core says something. TalkBack reads changes. */
+@Composable
+private fun SignInStatus(state: AppState) {
+    val rejection = state.signIn.question?.rejection
+    val hint = when {
+        rejection != null -> stringResource(R.string.answer_rejected, rejection)
+        state.signIn.question != null -> stringResource(R.string.question_needed)
+        state.signIn.captcha != null -> stringResource(R.string.captcha_needed)
+        else -> ""
+    }
+    val spoken = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    val colors = MaterialTheme.colorScheme
+    when {
+        state.status.isNotEmpty() -> StatusText(state, spoken)
+        hint.isNotEmpty() ->
+            Text(hint, spoken, color = if (rejection != null) colors.error else colors.onSurfaceVariant)
+    }
+}
+
+/** A page that scrolls, and stays clear of the keyboard. */
+@Composable
+private fun Page(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.screenPadding().verticalScroll(rememberScrollState()).bottomPadding().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun Modifier.bottomPadding() = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))

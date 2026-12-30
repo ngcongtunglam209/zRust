@@ -14,4 +14,54 @@
     <string name="back">Back</string>
     <string name="start_failed">zrust cannot use its storage on this phone. Free some space, then open the app again.</string>
     <string name="not_yet">This screen is not ready yet.</string>
+    <!-- Sign-in -->
+    <string name="unofficial_client">Unofficial Zalo client</string>
+    <string name="no_trackers">No ads or trackers. Zalo still sees your account and messages.</string>
+    <string name="phone_number">Phone number</string>
+    <string name="phone_abroad">Outside Vietnam: 00 and the country code first</string>
+    <string name="password">Password</string>
+    <string name="account_warning">Unofficial project, not affiliated with Zalo or VNG. Zalo may change its protocol or restrict third-party clients. Use an account you can afford to lose.</string>
+    <string name="sign_in">Sign in</string>
+    <string name="signing_in">Signing in…</string>
+    <string name="security_question">Security verification</string>
+    <string name="question_needed">Zalo needs a security answer before this sign-in can continue.</string>
+    <string name="answer_rejected">%s The list was reloaded, please choose again.</string>
+    <string name="submit_answer">Submit answer (%d selected)</string>
+    <string name="submit_answer_of">Submit answer (%1$d of %2$d selected)</string>
+    <string name="checking">Checking…</string>
+    <string name="security_check">Security check</string>
+    <string name="captcha_task">Type the characters shown in the image.</string>
+    <string name="captcha_needed">Zalo needs a captcha before this sign-in can continue.</string>
+    <string name="captcha_answer">Characters in the image</string>
+    <string name="submit_captcha">Submit captcha</string>
+    <string name="password_in_memory">Your password stays in memory only for this sign-in attempt.</string>
+    <string name="start_over">Start over</string>
+    <string name="start_over_question">Start over? This ends the security check, and you will have to enter your password again.</string>
+    <string name="continue_check">Continue the check</string>
+
+    <!-- Members -->
+    <string name="members">Members</string>
+    <string name="loading_members">Loading members…</string>
+    <plurals name="member_count">
+        <item quantity="one">%d member</item>
+        <item quantity="other">%d members</item>
+    </plurals>
+    <string name="members_part">Zalo returned %1$d of %2$d members.</string>
+    <string name="members_hidden">Members: %d. This group hides its member list, so only the owner, admins and you are shown.</string>
+    <string name="owner">Owner</string>
+    <string name="admin">Admin</string>
+
+    <!-- Account -->
+    <string name="restore_backup">Restore Zalo backup</string>
+    <string name="cancel_restore">Cancel restore</string>
+    <string name="restore">Restore</string>
+    <string name="restore_with_code">Enter your Zalo data access code: the 6-digit PIN or the 64-character code. Zalo blocks more tries after too many wrong codes.</string>
+    <string name="restore_without_code">Your Zalo account unlocks this backup, so you need no code.</string>
+    <string name="restore_scope">Only one-to-one messages are restored; hidden chats are skipped.</string>
+    <string name="access_code">Data access code</string>
+    <string name="log_out">Log out</string>
+    <string name="logging_out">Logging out…</string>
+    <string name="log_out_question">Log out of zrust? Kept messages stay here, unencrypted, until another account signs in. Zalo cannot give back deleted one-to-one messages.</string>
+    <string name="log_out_and_delete">Log out and delete saved messages</string>
+    <string name="stay_signed_in">Stay signed in</string>
 </resources>

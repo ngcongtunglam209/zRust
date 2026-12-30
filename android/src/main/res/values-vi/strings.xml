@@ -13,4 +13,53 @@
     <string name="back">Quay lại</string>
     <string name="start_failed">zrust không dùng được bộ nhớ của điện thoại này. Hãy giải phóng dung lượng rồi mở lại ứng dụng.</string>
     <string name="not_yet">Màn hình này chưa xong.</string>
+    <!-- Sign-in -->
+    <string name="unofficial_client">Ứng dụng Zalo không chính thức</string>
+    <string name="no_trackers">Không quảng cáo, không theo dõi. Zalo vẫn thấy tài khoản và tin nhắn của bạn.</string>
+    <string name="phone_number">Số điện thoại</string>
+    <string name="phone_abroad">Số ngoài Việt Nam: thêm 00 và mã quốc gia ở đầu</string>
+    <string name="password">Mật khẩu</string>
+    <string name="account_warning">Dự án không chính thức, không liên quan đến Zalo hay VNG. Zalo có thể đổi giao thức hoặc hạn chế ứng dụng bên thứ ba. Hãy dùng tài khoản mà bạn chấp nhận có thể mất.</string>
+    <string name="sign_in">Đăng nhập</string>
+    <string name="signing_in">Đang đăng nhập…</string>
+    <string name="security_question">Xác minh bảo mật</string>
+    <string name="question_needed">Zalo cần bạn trả lời câu hỏi bảo mật để đăng nhập tiếp.</string>
+    <string name="answer_rejected">%s Danh sách đã được tải lại, hãy chọn lại.</string>
+    <string name="submit_answer">Gửi câu trả lời (đã chọn %d)</string>
+    <string name="submit_answer_of">Gửi câu trả lời (đã chọn %1$d/%2$d)</string>
+    <string name="checking">Đang kiểm tra…</string>
+    <string name="security_check">Kiểm tra bảo mật</string>
+    <string name="captcha_task">Nhập các ký tự trong hình.</string>
+    <string name="captcha_needed">Zalo cần bạn nhập mã captcha để đăng nhập tiếp.</string>
+    <string name="captcha_answer">Ký tự trong hình</string>
+    <string name="submit_captcha">Gửi mã captcha</string>
+    <string name="password_in_memory">Mật khẩu chỉ được giữ trong bộ nhớ tạm cho lần đăng nhập này.</string>
+    <string name="start_over">Làm lại từ đầu</string>
+    <string name="start_over_question">Làm lại từ đầu? Phần kiểm tra bảo mật sẽ dừng và bạn phải nhập lại mật khẩu.</string>
+    <string name="continue_check">Tiếp tục kiểm tra</string>
+
+    <!-- Members -->
+    <string name="members">Thành viên</string>
+    <string name="loading_members">Đang tải thành viên…</string>
+    <plurals name="member_count">
+        <item quantity="other">%d thành viên</item>
+    </plurals>
+    <string name="members_part">Zalo trả về %1$d trong %2$d thành viên.</string>
+    <string name="members_hidden">Số thành viên: %d. Nhóm này ẩn danh sách thành viên, nên chỉ hiện trưởng nhóm, phó nhóm và bạn.</string>
+    <string name="owner">Trưởng nhóm</string>
+    <string name="admin">Phó nhóm</string>
+
+    <!-- Account -->
+    <string name="restore_backup">Khôi phục bản sao lưu Zalo</string>
+    <string name="cancel_restore">Hủy khôi phục</string>
+    <string name="restore">Khôi phục</string>
+    <string name="restore_with_code">Nhập mã truy cập dữ liệu Zalo: mã PIN 6 số hoặc mã 64 ký tự. Zalo sẽ chặn nếu nhập sai quá nhiều lần.</string>
+    <string name="restore_without_code">Tài khoản Zalo của bạn tự mở được bản sao lưu này, nên không cần mã.</string>
+    <string name="restore_scope">Chỉ khôi phục tin nhắn riêng giữa hai người; bỏ qua các cuộc trò chuyện ẩn.</string>
+    <string name="access_code">Mã truy cập dữ liệu</string>
+    <string name="log_out">Đăng xuất</string>
+    <string name="logging_out">Đang đăng xuất…</string>
+    <string name="log_out_question">Đăng xuất khỏi zrust? Tin nhắn được giữ lại vẫn nằm trên máy này, không mã hóa, cho đến khi một tài khoản khác đăng nhập. Tin nhắn riêng đã xóa thì Zalo không trả lại được.</string>
+    <string name="log_out_and_delete">Đăng xuất và xóa tin nhắn đã lưu</string>
+    <string name="stay_signed_in">Không đăng xuất</string>
 </resources>

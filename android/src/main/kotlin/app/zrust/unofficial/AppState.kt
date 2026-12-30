@@ -30,6 +30,9 @@ class AppState(val core: Core) {
         private set
 
     val inbox = InboxState()
+    val signIn = SignInState()
+    val members = MembersState()
+    val accountPage = AccountState()
 
     /** The conversation opened last. */
     private var threadId by mutableStateOf<Long?>(null)
@@ -48,6 +51,8 @@ class AppState(val core: Core) {
             is Event.Busy -> busy = event.on
             is Event.Status -> showStatus(event.text, event.error)
             is Event.Failed -> showStatus(event.message, true)
+            // The sign-in screen says what to do until the core has something to say.
+            is Event.AskQuestion, is Event.AskCaptcha -> showStatus("", false)
             is Event.SignedIn -> {
                 account = event.account
                 screen = Screen.INBOX
@@ -61,6 +66,9 @@ class AppState(val core: Core) {
             else -> {}
         }
         inbox.onEvent(event)
+        signIn.onEvent(event)
+        members.onEvent(event)
+        accountPage.onEvent(event)
     }
 
     fun open(next: Screen) {

@@ -56,7 +56,7 @@ fun App(state: AppState) {
                 Modifier.screenPadding().padding(24.dp),
                 color = MaterialTheme.colorScheme.error,
             )
-            state.account == null -> NotYet(state)
+            state.account == null -> SignInScreen(state)
             else -> {
                 // Keeps the place in a list while another screen covers it.
                 val places = rememberSaveableStateHolder()
@@ -64,7 +64,9 @@ fun App(state: AppState) {
                 places.SaveableStateProvider(state.screen) {
                     when (state.screen) {
                         Screen.INBOX -> InboxScreen(state)
-                        Screen.THREAD, Screen.MEMBERS, Screen.ACCOUNT -> NotYet(state)
+                        Screen.THREAD -> NotYet(state)
+                        Screen.MEMBERS -> MembersScreen(state)
+                        Screen.ACCOUNT -> AccountScreen(state)
                     }
                 }
             }
@@ -76,7 +78,7 @@ fun App(state: AppState) {
 @Composable
 private fun NotYet(state: AppState) {
     Column(Modifier.screenPadding().padding(16.dp)) {
-        if (state.account != null) TitleBar(state.thread?.title.orEmpty(), state::back)
+        TitleBar(state.thread?.title.orEmpty(), state::back)
         Text(stringResource(R.string.not_yet))
     }
 }
