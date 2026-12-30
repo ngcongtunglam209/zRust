@@ -2095,9 +2095,23 @@ fn i64_field(value: &Value, keys: &[&str]) -> Option<i64> {
     map_i64(object, keys)
 }
 
+/// Whether the title has every word of the search, in any order and ignoring case.
+// shortcut: accents must match ("nguyen" does not find "Nguyễn"), fold them if users ask for it.
+pub fn title_matches(title: &str, search: &str) -> bool {
+    let title = title.to_lowercase();
+    search.to_lowercase().split_whitespace().all(|word| title.contains(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_search() {
+        assert!(title_matches("Gia Đình", " "));
+        assert!(title_matches("Gia Đình", "đình gi"));
+        assert!(!title_matches("Gia Đình", "gia minh"));
+    }
 
     #[test]
     fn outgoing_text_can_be_read_back() {

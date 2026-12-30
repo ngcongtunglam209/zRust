@@ -29,7 +29,7 @@ Signing in:
 
 Reading:
 
-- Recent conversations: one-to-one chats, groups and My Cloud, with the time of the last message.
+- Recent conversations: one-to-one chats, groups and My Cloud, with the time of the last message. You can search them by name.
 - Messages with times and day separators. Photos and stickers are shown; files, voice and video are only labelled.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 - Group members, with the owner and admins marked.

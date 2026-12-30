@@ -31,6 +31,7 @@ export struct MessageItem {
     thread-id: string,
     group-id: string, // empty for one-to-one conversations
     title: string,
+    initial: string,
     preview: string,
     time: string, // of the last message
     loads-older: bool,
@@ -43,6 +44,46 @@ export struct ChoiceItem {
     avatar: image,
     avatar-url: string,
     selected: bool,
+}
+
+component Avatar inherits VerticalLayout {
+    in property <string> initial;
+    in property <string> symbol; // drawn instead of the initial, on a 24 x 24 grid
+    in property <image> picture;
+
+    alignment: center;
+
+    Rectangle {
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+        clip: true;
+        background: Theme.line;
+
+        if root.symbol == "" : Text {
+            text: root.initial;
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: Theme.label;
+            accessible-role: none;
+        }
+        if root.symbol != "" : Path {
+            width: 24px;
+            height: 24px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.symbol;
+            stroke: Theme.label;
+            stroke-width: 2px;
+        }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.picture;
+            image-fit: cover;
+            accessible-role: none;
+        }
+    }
 }
 
 component ChoiceRow inherits Rectangle {
@@ -71,31 +112,9 @@ component ChoiceRow inherits Rectangle {
         padding-right: 12px;
         spacing: 12px;
 
-        VerticalLayout {
-            alignment: center;
-
-            Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 20px;
-                clip: true;
-                background: Theme.line;
-
-                Text {
-                    text: root.item.initial;
-                    font-size: 1.2rem;
-                    font-weight: 600;
-                    color: Theme.label;
-                    accessible-role: none;
-                }
-                Image {
-                    width: 100%;
-                    height: 100%;
-                    source: root.item.avatar;
-                    image-fit: cover;
-                    accessible-role: none;
-                }
-            }
+        Avatar {
+            initial: root.item.initial;
+            picture: root.item.avatar;
         }
         Text {
             text: root.item.label;
@@ -295,6 +314,7 @@ export component AppWindow inherits Window {
     callback send-message(string, bool, string); // thread ID, is a group, text
     callback switch-draft(string, string); // thread ID to keep the draft for, thread ID to show the draft of
     // The version is only there to ask again once a picture has loaded.
+    pure callback filtered([MessageItem], string) -> [MessageItem]; // titles that contain every word
     pure callback picture(string, int) -> image; // address, picture-version
     in-out property <int> picture-version;
 
@@ -528,7 +548,7 @@ export component AppWindow inherits Window {
                         WrapButton {
                             text: root.busy ? "Checking..." : root.required-count > 0 ? "Submit answer (" + root.selected-count + " of " + root.required-count + " selected)" : "Submit answer (" + root.selected-count + " selected)";
                             primary: true;
-                            enabled: !root.busy && (root.required-count > 0 ? root.selected-count == root.required-count : root.selected-count > 0);
+                            enabled: !root.busy && root.selected-count >= max(1, root.required-count);
                             clicked => { root.submit-question(); }
                         }
                         Button {
@@ -563,6 +583,7 @@ export component AppWindow inherits Window {
 
         if root.signed-in && !root.thread-open : inbox := VerticalLayout {
             property <bool> confirm-log-out: false;
+            property <[MessageItem]> shown: root.filtered(root.messages, filter.text + " " + filter.preedit-text);
 
             vertical-stretch: 1;
             padding-top: 16px;
@@ -601,15 +622,78 @@ export component AppWindow inherits Window {
                     clicked => { root.refresh-messages(); }
                 }
             }
-            ListView {
+            Rectangle {
+                height: max(48px, filter.preferred-height + 16px);
+                border-width: filter.has-focus ? 2px : 1px;
+                border-color: filter.has-focus ? Palette.accent-background : Theme.secondary;
+                border-radius: 4px;
+                clip: true;
+
+                // Not a LineEdit: that hides the word an Android keyboard is still composing.
+                filter := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: 100%;
+                    font-size: 1.05rem;
+                    color: Theme.text;
+                    selection-background-color: Palette.selection-background;
+                    selection-foreground-color: Palette.selection-foreground;
+                    vertical-alignment: center;
+                    accessible-label: "Search conversations";
+                }
+                if filter.text == "" && filter.preedit-text == "" : Text {
+                    x: 12px;
+                    text: "Search conversations";
+                    font-size: 1.05rem;
+                    color: Theme.secondary;
+                    accessible-role: none;
+                }
+            }
+            if inbox.shown.length == 0 && root.messages.length > 0 : Text {
+                text: "No conversation has this name.";
+                font-size: 1rem;
+                color: Theme.label;
+                wrap: word-wrap;
+            }
+            // Grey rows while the first load runs, so the page is not blank.
+            if root.busy && root.messages.length == 0 : VerticalLayout {
+                vertical-stretch: 1;
+                alignment: start;
+
+                for _ in 6 : HorizontalLayout {
+                    height: 66px;
+                    padding-left: 4px;
+                    spacing: 12px;
+
+                    Avatar { }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+
+                        Rectangle {
+                            width: 140px;
+                            height: 12px;
+                            border-radius: 6px;
+                            background: Theme.line;
+                        }
+                        Rectangle {
+                            width: 200px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: Theme.line;
+                        }
+                    }
+                    Rectangle { } // takes the rest of the width
+                }
+            }
+            if !(root.busy && root.messages.length == 0) : list := ListView {
                 vertical-stretch: 1;
 
-                for item in root.messages : Rectangle {
+                for item in inbox.shown : row := Rectangle {
                     height: max(66px, self.preferred-height);
-                    border-width: 1px;
-                    border-color: Theme.line;
-                    border-radius: 10px;
-                    background: row-touch.pressed ? Palette.control-background : Theme.surface;
+                    border-width: focus.has-focus ? 2px : 0px;
+                    border-color: Palette.accent-background;
+                    background: row-touch.pressed ? Palette.control-background : transparent;
                     accessible-role: button;
                     accessible-label: item.title + ", " + item.preview + ", " + item.time;
                     accessible-action-default => { row-touch.clicked(); }
@@ -625,41 +709,75 @@ export component AppWindow inherits Window {
                             root.thread-open = true;
                         }
                     }
-                    VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
+                    focus := FocusScope {
+                        width: 0px; // keyboard only; touches go to the TouchArea
+                        // Half a row more than needed, because Tab only reaches rows that are partly in view.
+                        changed has-focus => {
+                            if self.has-focus {
+                                list.content-y = min(0px, max(list.visible-height - list.content-height,
+                                    clamp(list.content-y, row.height / 2 - row.y, list.visible-height - row.y - 1.5 * row.height)));
+                            }
+                        }
+                        key-pressed(event) => {
+                            if event.text == Key.Space || event.text == Key.Return {
+                                row-touch.clicked();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
                         padding-top: 8px;
                         padding-bottom: 8px;
-                        spacing: 2px;
-                        alignment: center;
+                        spacing: 12px;
 
-                        HorizontalLayout {
-                            spacing: 8px;
+                        Avatar {
+                            initial: item.initial;
+                            // Of the chats that are not groups, only My Cloud loads older messages.
+                            symbol: item.group-id != "" ? "M 9 11 A 3 3 0 1 0 9 5 A 3 3 0 1 0 9 11 M 3 19 A 6 5 0 0 1 15 19 M 15.5 5.5 A 3 3 0 0 1 15.5 10.5 M 17.5 14 A 6 5 0 0 1 21 19"
+                                : item.loads-older ? "M 7 18 A 4 4 0 0 1 7 10 A 5 5 0 0 1 16.5 9 A 4.5 4.5 0 0 1 17 18 Z"
+                                : item.initial == "" ? "M 12 11 A 3.5 3.5 0 1 0 12 4 A 3.5 3.5 0 1 0 12 11 M 5 20 A 7 6 0 0 1 19 20" : "";
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            alignment: center;
 
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                Text {
+                                    text: item.title;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                    font-size: 1.05rem;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    accessible-role: none;
+                                }
+                                Text {
+                                    text: item.time;
+                                    font-size: 0.85rem;
+                                    color: Theme.secondary;
+                                    vertical-alignment: center;
+                                    accessible-role: none;
+                                }
+                            }
                             Text {
-                                text: item.title;
-                                horizontal-stretch: 1;
+                                text: item.preview;
                                 overflow: elide;
-                                font-size: 1.05rem;
-                                font-weight: 600;
-                                color: Theme.text;
-                                accessible-role: none;
-                            }
-                            Text {
-                                text: item.time;
-                                font-size: 0.85rem;
+                                font-size: 0.95rem;
                                 color: Theme.secondary;
-                                vertical-alignment: center;
                                 accessible-role: none;
                             }
                         }
-                        Text {
-                            text: item.preview;
-                            overflow: elide;
-                            font-size: 0.95rem;
-                            color: Theme.secondary;
-                            accessible-role: none;
-                        }
+                    }
+                    Rectangle {
+                        y: parent.height - self.height;
+                        height: 1px;
+                        background: Theme.line;
                     }
                 }
             }
