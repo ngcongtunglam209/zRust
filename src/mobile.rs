@@ -181,6 +181,7 @@ impl MobileClient {
         install_rustls_provider();
         let mut builder = reqwest::Client::builder()
             .https_only(true)
+            .redirect(zalo_redirects())
             .connect_timeout(std::time::Duration::from_secs(15))
             .timeout(std::time::Duration::from_secs(35));
         // Shortcut: use bundled Mozilla roots on Android instead of the JVM verifier.
@@ -1885,19 +1886,28 @@ pub fn picture_url(kind: &str, attachment: &Value) -> String {
             // Group photos come with a path that Zalo's server does not have.
             if link.contains("zpg") { link.replacen(".zdn.vn/jpg/", ".zdn.vn/", 1) } else { link }
         })
-        .find(|link| is_zalo_host(link))
+        .find(|link| reqwest::Url::parse(link).is_ok_and(|url| is_zalo_url(&url)))
         .unwrap_or_default()
 }
 
 /// The sender chooses the link, and loading it from elsewhere would show them this phone's address.
-fn is_zalo_host(link: &str) -> bool {
-    reqwest::Url::parse(link).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url.host_str().is_some_and(|host| {
-                [".zdn.vn", ".zadn.vn", ".dlfl.vn", ".zalo.me", ".zaloapp.com"]
-                    .iter()
-                    .any(|domain| host.ends_with(domain))
-            })
+fn is_zalo_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|host| {
+            [".zdn.vn", ".zadn.vn", ".dlfl.vn", ".zalo.me", ".zaloapp.com"]
+                .iter()
+                .any(|domain| host.ends_with(domain))
+        })
+}
+
+/// A redirect on a Zalo server must not lead a picture request, or a session key, elsewhere.
+fn zalo_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() <= 10 && is_zalo_url(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
     })
 }
 
@@ -2313,6 +2323,26 @@ mod tests {
         assert_eq!(chat_message_text(&message("chat.sticker", "")), "[Sticker]");
     }
 
+    #[tokio::test]
+    async fn redirects_away_from_zalo_are_not_followed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        install_rustls_provider();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 1024]).await.unwrap();
+            let answer = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{address}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let client = reqwest::Client::builder().no_proxy().redirect(zalo_redirects()).build().unwrap();
+        let response = client.get(format!("http://{address}/")).send().await.unwrap();
+        assert_eq!((response.status().as_u16(), response.url().path()), (302, "/"));
+        server.await.unwrap();
+    }
+
     #[test]
     fn pictures_come_only_from_zalo() {
         let sticker = |id: i64| {
@@ -2322,7 +2352,7 @@ mod tests {
         assert_eq!(photo("http://a.zdn.vn/1.jpg"), "https://a.zdn.vn/1.jpg");
         assert_eq!(photo("https://f64-zpg-r.zdn.vn/jpg/1/a.jpg"), "https://f64-zpg-r.zdn.vn/1/a.jpg");
         assert_eq!(photo("https://zalo-api.zadn.vn/api/emoticon/sprite?eid=5&size=130"), sticker(5));
-        for link in ["https://evil.test/a.zdn.vn", "https://a.zdn.vn@evil.test/", "https://evilzdn.vn/", "x"] {
+        for link in ["https://evil.test/a.zdn.vn", "https://a.zdn.vn@evil.test/", "https://evilzdn.vn/", "https://zdn.vn.evil.test/", "x"] {
             assert_eq!(photo(link), "");
         }
         let params = json!({"href": "", "params": "{\"normalUrl\":\"https://a.zdn.vn/2.jpg\"}"});
