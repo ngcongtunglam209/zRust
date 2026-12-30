@@ -63,6 +63,7 @@ allow_backup = false
 [[package.metadata.android.application.activity]]
 name = "android.app.NativeActivity"
 exported = true
+launch_mode = "singleTask" # a second activity would open a second chat socket
 config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale"
 window_soft_input_mode = "adjustResize"
 
