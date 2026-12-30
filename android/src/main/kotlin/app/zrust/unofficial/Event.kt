@@ -1,5 +1,9 @@
 package app.zrust.unofficial
 
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import java.nio.ByteBuffer
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -82,8 +86,15 @@ data class Message(
     val sending: Boolean,
 )
 
-/** A picture as bytes: red, green, blue, and an alpha that is not multiplied into them. */
-class Pixels(val width: Int, val height: Int, val rgba: ByteArray)
+/** A picture from bytes: red, green, blue, and an alpha that is not multiplied into them. */
+class Pixels(val width: Int, val height: Int, rgba: ByteArray) {
+    // Made here, on the core's thread, because a large photo takes a while.
+    private val argb = IntArray(width * height).also { ByteBuffer.wrap(rgba).asIntBuffer().get(it) }
+        .apply { forEachIndexed { i, pixel -> this[i] = pixel.rotateRight(8) } }
+
+    fun toImage(): ImageBitmap =
+        Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
 
 fun readEvent(json: String, pixels: ByteArray): Event {
     val event = JSONObject(json)
