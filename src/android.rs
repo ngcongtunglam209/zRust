@@ -162,6 +162,7 @@ enum UiEvent {
         title: String,
         message: String,
         choices: Vec<Choice>,
+        required: usize,
         rejection: Option<String>,
     },
     AskCaptcha {
@@ -1617,6 +1618,7 @@ async fn handle_response(
             let title = question.content.clone();
             let message = question_hint(&question);
             let choices = question.choices.clone();
+            let required = question.answer_type;
             state.mode = Mode::Question;
             state.h5 = None;
             state.selected = vec![false; choices.len()];
@@ -1625,6 +1627,7 @@ async fn handle_response(
                 title,
                 message,
                 choices,
+                required,
                 rejection: None,
             };
         }
@@ -1687,6 +1690,7 @@ async fn ask_h5_question(
     let title = question.content.clone();
     let message = question_hint(&question);
     let choices = question.choices.clone();
+    let required = question.answer_type;
     state.mode = Mode::H5;
     state.h5 = Some(h5);
     state.selected = vec![false; choices.len()];
@@ -1695,6 +1699,7 @@ async fn ask_h5_question(
         title,
         message,
         choices,
+        required,
         rejection,
     })
 }
@@ -1738,6 +1743,7 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             title,
             message,
             choices,
+            required,
             rejection,
         } => {
             ui.set_show_question(true);
@@ -1745,6 +1751,7 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_question_title(title.into());
             ui.set_question_message(message.into());
             set_choices(ui, &choices);
+            ui.set_required_count(required as i32);
             load_avatars(ui, &choices);
             ui.set_error(rejection.is_some());
             ui.set_status(

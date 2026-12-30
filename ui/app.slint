@@ -235,6 +235,7 @@ export component AppWindow inherits Window {
     in-out property <string> question-message;
     in-out property <[ChoiceItem]> choices: [];
     in-out property <int> selected-count: 0;
+    in property <int> required-count; // 0 when Zalo did not say how many
     in-out property <bool> show-captcha: false;
     in-out property <image> captcha-image;
     in-out property <string> captcha-answer;
@@ -495,9 +496,9 @@ export component AppWindow inherits Window {
                             wrap: word-wrap;
                         }
                         WrapButton {
-                            text: root.busy ? "Checking..." : root.selected-count > 0 ? "Submit answer (" + root.selected-count + " selected)" : "Submit answer";
+                            text: root.busy ? "Checking..." : root.required-count > 0 ? "Submit answer (" + root.selected-count + " of " + root.required-count + " selected)" : "Submit answer (" + root.selected-count + " selected)";
                             primary: true;
-                            enabled: !root.busy;
+                            enabled: !root.busy && (root.required-count > 0 ? root.selected-count == root.required-count : root.selected-count > 0);
                             clicked => { root.submit-question(); }
                         }
                         Button {
