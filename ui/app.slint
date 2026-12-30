@@ -186,6 +186,30 @@ component WrapButton inherits Rectangle {
     }
 }
 
+component BackButton inherits Rectangle {
+    callback clicked();
+
+    width: 48px;
+    height: 48px;
+
+    Button {
+        width: 100%;
+        height: 100%;
+        text: " "; // without any text its touch area shrinks to the padding
+        accessible-label: "Back";
+        clicked => { root.clicked(); }
+    }
+    Path {
+        width: 24px;
+        height: 24px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 20 12 L 5 12 M 11 6 L 5 12 L 11 18";
+        stroke: Palette.control-foreground;
+        stroke-width: 2px;
+    }
+}
+
 // The safe choice comes last, where the Log out button was, so a double tap changes nothing.
 component ConfirmPanel inherits VerticalLayout {
     in property <string> text;
@@ -683,9 +707,7 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 12px;
 
-                    Button {
-                        text: "Back";
-                        height: 48px;
+                    BackButton {
                         clicked => { root.members-open = false; }
                     }
                     Text {
@@ -762,28 +784,41 @@ export component AppWindow inherits Window {
                 HorizontalLayout {
                     spacing: 12px;
 
-                    Button {
-                        text: "Back";
-                        height: 48px;
+                    BackButton {
                         clicked => { thread-scope.leave(); }
                     }
-                    Text {
-                        text: root.open-thread.title;
-                        font-size: 1.35rem;
-                        font-weight: 600;
-                        color: Theme.text;
-                        overflow: elide;
+                    Rectangle {
                         horizontal-stretch: 1;
-                        vertical-alignment: center;
-                    }
-                    if root.open-thread.group-id != "" : Button {
-                        text: "Members";
-                        enabled: !root.busy;
-                        height: 48px;
-                        clicked => {
-                            thread-scope.focus(); // keeps the word still being composed in the draft
-                            root.load-members(root.open-thread.group-id);
-                            root.members-open = true;
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            Text {
+                                text: root.open-thread.title;
+                                font-size: 1.35rem;
+                                font-weight: 600;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+                            if root.open-thread.group-id != "" : Text {
+                                text: "See members";
+                                font-size: 0.85rem;
+                                color: Palette.accent-background;
+                                overflow: elide;
+                                accessible-role: none;
+                            }
+                        }
+                        if root.open-thread.group-id != "" : TouchArea {
+                            enabled: !root.busy;
+                            accessible-role: button;
+                            accessible-label: "See members";
+                            accessible-enabled: self.enabled;
+                            accessible-action-default => { self.clicked(); }
+                            clicked => {
+                                thread-scope.focus(); // keeps the word still being composed in the draft
+                                root.load-members(root.open-thread.group-id);
+                                root.members-open = true;
+                            }
                         }
                     }
                 }
