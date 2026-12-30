@@ -410,6 +410,30 @@ impl MobileClient {
         .await
     }
 
+    /// Asks Zalo to end this session. `phone`, `token` and `sign` come from the sign-in.
+    pub async fn log_out(
+        &self,
+        chat: &ChatSession,
+        phone: &str,
+        token: &str,
+        sign: &str,
+    ) -> Result<(), String> {
+        let device = MobileDevice {
+            advertising_id: String::new(),
+            device_identifier: String::new(),
+            zcid: chat.zcid.clone(),
+            user_agent: chat.user_agent.clone(),
+        };
+        let params = log_out_params(&chat.session_key, phone, token, sign);
+        let response = self
+            .send(&device, "/api/login/doLogout", params, Method::Post)
+            .await?;
+        if response.code != 0 {
+            return Err(response.error_text());
+        }
+        Ok(())
+    }
+
     pub async fn h5_question(
         &self,
         user_agent: &str,
@@ -1210,6 +1234,20 @@ fn base_params(device: &MobileDevice) -> Map<String, Value> {
     params.insert("device_name".into(), json!(ANDROID_NAME));
     params.insert("zcid".into(), json!(device.zcid));
     params.insert("device_identifier".into(), json!(device.device_identifier));
+    params
+}
+
+fn log_out_params(session_key: &str, phone: &str, token: &str, sign: &str) -> Map<String, Value> {
+    let mut params = Map::new();
+    params.insert("phone_num".into(), json!(phone));
+    params.insert("token".into(), json!(token));
+    params.insert("login_type".into(), json!("0")); // signed in by phone number, not e-mail
+    params.insert("login_type_id".into(), json!(phone));
+    params.insert("session_key".into(), json!(session_key));
+    params.insert("sign".into(), json!(sign));
+    params.insert("clientType".into(), json!(CLIENT_TYPE));
+    params.insert("clientVersion".into(), json!(ZALO_APP_VERSION));
+    params.insert("encryptParams".into(), json!(true));
     params
 }
 
@@ -2124,6 +2162,31 @@ mod tests {
         params.insert("encryptParams".into(), json!("1"));
         params.insert("api_key".into(), json!(ZALO_API_KEY));
         assert_eq!(generate_sig(&params), "b5b9841f1dd26e7f22e0b4b158245920");
+    }
+
+    #[test]
+    fn log_out_request_is_encrypted_and_names_the_session() {
+        let zcid = "1_48F06647EA10C2611DF3344EAA0DACDF075467D531DEC28F5039F47DE0242D5CD0CCD5BAB38FA9F44D4F6D92ABB857359BE74C6F4DBE23F21427255004881D01";
+        let secured =
+            apply_api_security(log_out_params("session", "+84912345678", "token", "sign"), zcid)
+                .unwrap();
+        let mut names: Vec<_> = secured.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["api_key", "data", "encryptParams", "sig"]);
+
+        let data = hex::decode(secured["data"].as_str().unwrap()).unwrap();
+        let plain = aes256_cbc_decrypt(&data, &derive_params_aes256_key(zcid)).unwrap();
+        let sent: Value = serde_json::from_slice(&plain).unwrap();
+        for (name, value) in [
+            ("phone_num", "+84912345678"),
+            ("token", "token"),
+            ("login_type", "0"),
+            ("login_type_id", "+84912345678"),
+            ("session_key", "session"),
+            ("sign", "sign"),
+        ] {
+            assert_eq!(sent[name], value, "{name}");
+        }
     }
 
     #[test]

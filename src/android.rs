@@ -445,53 +445,93 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
     }
     {
         let weak = ui.as_weak();
-        let data_dir = env.data_dir.clone();
+        let env = env.clone();
         let attempt = attempt.clone();
-        ui.on_forget_session(move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            match std::fs::remove_file(data_dir.join(SESSION_FILE)) {
-                Ok(()) => {
-                    lock(&attempt).clear();
-                    LIVE.send_modify(|live| live.signed_in = false);
-                    ui.set_signed_in(false);
-                    ui.set_account_id(SharedString::default());
-                    ui.set_password(SharedString::default());
-                    ui.set_status(
-                        "Local session removed. The Zalo server session was not logged out.".into(),
-                    );
-                    ui.set_error(false);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    LIVE.send_modify(|live| live.signed_in = false);
-                    ui.set_signed_in(false);
-                    ui.set_account_id(SharedString::default());
-                    ui.set_status("No saved session was found.".into());
-                    ui.set_error(false);
-                }
-                Err(error) => {
-                    ui.set_status(format!("Could not remove the local session: {error}").into());
-                    ui.set_error(true);
-                    return;
-                }
-            }
-            ui.set_messages(ModelRc::default());
-            ui.set_open_thread(MessageItem::default());
-            PICTURES.with_borrow_mut(VecDeque::clear);
-            DRAFTS.with_borrow_mut(HashMap::clear);
-            ui.set_draft(SharedString::default());
-            ui.set_send_note(SharedString::default());
-            // After the session is gone, so a load that is still running cannot save them again.
-            if let Err(error) = clear_history(&data_dir) {
-                ui.set_status(
-                    format!("Session removed, but saved messages could not be deleted: {error}")
-                        .into(),
-                );
-                ui.set_error(true);
+        ui.on_log_out(move |delete_messages| {
+            if let Some(ui) = weak.upgrade() {
+                log_out(&ui, env.clone(), attempt.clone(), delete_messages);
             }
         });
     }
+}
+
+/// Asks Zalo to end the session, then signs out on this phone whatever it answers.
+fn log_out(ui: &AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, delete_messages: bool) {
+    if ui.get_logging_out() || !ui.get_signed_in() {
+        return;
+    }
+    LIVE.send_modify(|live| live.signed_in = false);
+    ui.set_logging_out(true);
+    let weak = ui.as_weak();
+    RUNTIME
+        .get()
+        .expect("runtime is initialized")
+        .spawn(async move {
+            let request = tokio::spawn(end_session(env.clone()));
+            let ended = match timeout(Duration::from_secs(15), request).await {
+                Ok(Ok(Ok(()))) => true,
+                Ok(Ok(Err(error))) => {
+                    log::warn!("Zalo did not end the session: {error}");
+                    false
+                }
+                _ => {
+                    log::warn!("Zalo did not answer the log-out request");
+                    false
+                }
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                finish_log_out(&ui, &env, &attempt, delete_messages, ended);
+            });
+        });
+}
+
+async fn end_session(env: Env) -> Result<(), String> {
+    let mut saved = read_saved_session(&env)?;
+    let (chat, _) = build_chat_session(&mut saved, &env)?;
+    let token = mobile::extract_text(&saved.data, &["token"])
+        .ok_or("The saved session has no log-out token.")?;
+    let sign = mobile::extract_text(&saved.data, &["sign"]).unwrap_or_default();
+    MobileClient::new()?.log_out(&chat, &saved.phone_num, &token, &sign).await
+}
+
+fn finish_log_out(
+    ui: &AppWindow,
+    env: &Env,
+    attempt: &Mutex<Attempt>,
+    delete_messages: bool,
+    ended: bool,
+) {
+    ui.set_logging_out(false);
+    if let Err(error) = std::fs::remove_file(env.data_dir.join(SESSION_FILE))
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        ui.set_status(format!("Could not remove the saved session: {error}").into());
+        ui.set_error(true);
+        return;
+    }
+    lock(attempt).clear();
+    ui.set_busy(false);
+    ui.set_signed_in(false);
+    ui.set_account_id(SharedString::default());
+    ui.set_password(SharedString::default());
+    ui.set_messages(ModelRc::default());
+    ui.set_open_thread(MessageItem::default());
+    PICTURES.with_borrow_mut(VecDeque::clear);
+    DRAFTS.with_borrow_mut(HashMap::clear);
+    ui.set_draft(SharedString::default());
+    ui.set_send_note(SharedString::default());
+    let mut note = if ended {
+        "Logged out.".to_string()
+    } else {
+        "Logged out on this phone, but Zalo did not confirm it. The session may still be active on Zalo's side.".to_string()
+    };
+    ui.set_error(!ended);
+    // After the session is gone, so a load that is still running cannot save them again.
+    if delete_messages && let Err(error) = clear_history(&env.data_dir) {
+        note.push_str(&format!(" Saved messages could not be deleted: {error}"));
+        ui.set_error(true);
+    }
+    ui.set_status(note.into());
 }
 
 fn start_attempt(ui: AppWindow, env: Env, attempt: Arc<Mutex<Attempt>>, step: Step) {
@@ -1028,12 +1068,15 @@ fn clear_history(data_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn read_chat_session(env: &Env) -> Result<mobile::ChatSession, String> {
+fn read_saved_session(env: &Env) -> Result<SavedSession, String> {
     let text = read_text(&env.data_dir.join(SESSION_FILE))
         .map_err(|e| format!("Could not read the saved session: {e}"))?
         .ok_or_else(|| "No saved session. Sign in again.".to_string())?;
-    let mut saved: SavedSession = serde_json::from_str(&text)
-        .map_err(|e| format!("The saved session is unreadable: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("The saved session is unreadable: {e}"))
+}
+
+fn read_chat_session(env: &Env) -> Result<mobile::ChatSession, String> {
+    let mut saved = read_saved_session(env)?;
     let (chat, zcid_changed) = build_chat_session(&mut saved, env)?;
     if zcid_changed {
         let bytes = serde_json::to_vec_pretty(&saved)
@@ -1654,6 +1697,8 @@ fn save_signed_in(data: &Value, phone_num: &str, env: &Env, zcid: &str) -> UiEve
 fn apply_event(ui: &AppWindow, event: UiEvent) {
     ui.set_busy(false);
     match event {
+        // A load that outlived the log-out must not replace its note.
+        UiEvent::Messages { .. } | UiEvent::MessagesFailed { .. } if !ui.get_signed_in() => {}
         UiEvent::AskQuestion {
             title,
             message,

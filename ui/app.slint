@@ -130,13 +130,15 @@ component ChoiceRow inherits Rectangle {
     }
 }
 
-// The safe choice comes first, where the button that opened this was, so a double tap changes nothing.
+// The safe choice comes last, where the Log out button was, so a double tap changes nothing.
 component ConfirmPanel inherits VerticalLayout {
     in property <string> text;
-    in property <string> keep-text;
     in property <string> confirm-text;
-    callback keep();
+    in property <string> delete-text; // empty when there is no second way to confirm
+    in property <string> keep-text;
     callback confirm();
+    callback delete();
+    callback keep();
 
     spacing: 8px;
 
@@ -147,15 +149,20 @@ component ConfirmPanel inherits VerticalLayout {
         wrap: word-wrap;
     }
     Button {
+        text: root.confirm-text;
+        height: 48px;
+        clicked => { root.confirm(); }
+    }
+    if root.delete-text != "" : Button {
+        text: root.delete-text;
+        height: 48px;
+        clicked => { root.delete(); }
+    }
+    Button {
         text: root.keep-text;
         primary: true;
         height: 48px;
         clicked => { root.keep(); }
-    }
-    Button {
-        text: root.confirm-text;
-        height: 48px;
-        clicked => { root.confirm(); }
     }
 }
 
@@ -184,6 +191,7 @@ export component AppWindow inherits Window {
     in-out property <image> captcha-image;
     in-out property <string> captcha-answer;
     in-out property <bool> signed-in: false;
+    in-out property <bool> logging-out: false;
     in-out property <string> account-id;
     in-out property <[MessageItem]> messages: [];
     property <bool> thread-open: false;
@@ -205,7 +213,7 @@ export component AppWindow inherits Window {
     callback submit-question();
     callback submit-captcha(string);
     callback cancel-challenge();
-    callback forget-session();
+    callback log-out(bool); // also delete the saved messages
     callback refresh-messages();
     callback load-members(string);
     callback load-older(string, bool); // thread ID, is a group
@@ -468,7 +476,7 @@ export component AppWindow inherits Window {
         }
 
         if root.signed-in && !root.thread-open : inbox := VerticalLayout {
-            property <bool> confirm-forget: false;
+            property <bool> confirm-log-out: false;
 
             vertical-stretch: 1;
             padding-top: 16px;
@@ -555,26 +563,26 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if !inbox.confirm-forget : Button {
-                text: "Forget local session";
-                height: 42px;
-                clicked => { inbox.confirm-forget = true; }
+            if !inbox.confirm-log-out : Button {
+                text: root.logging-out ? "Logging out..." : "Log out";
+                enabled: !root.logging-out;
+                height: 48px;
+                clicked => { inbox.confirm-log-out = true; }
             }
-            if !inbox.confirm-forget : Text {
-                text: "This removes the saved session and saved messages from this phone; it does not log out the Zalo server session.";
-                font-size: 12px;
-                color: #64748b;
-                wrap: word-wrap;
-            }
-            if inbox.confirm-forget : ConfirmPanel {
-                text: "Delete the saved session and all saved messages from this phone? Zalo cannot give back one-to-one messages. This does not log out the Zalo server session.";
-                keep-text: "Keep them";
-                confirm-text: "Delete from this phone";
-                keep => { inbox.confirm-forget = false; }
+            if inbox.confirm-log-out : ConfirmPanel {
+                text: "Log out of zrust? Kept messages stay here, unencrypted, until another account signs in. Zalo cannot give back deleted one-to-one messages.";
+                confirm-text: "Log out";
+                delete-text: "Log out and delete saved messages";
+                keep-text: "Stay signed in";
                 confirm => {
-                    inbox.confirm-forget = false;
-                    root.forget-session();
+                    inbox.confirm-log-out = false;
+                    root.log-out(false);
                 }
+                delete => {
+                    inbox.confirm-log-out = false;
+                    root.log-out(true);
+                }
+                keep => { inbox.confirm-log-out = false; }
             }
         }
 

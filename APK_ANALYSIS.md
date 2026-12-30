@@ -175,6 +175,20 @@ socket. Command 121 with the newest known message ID (8 bytes) and a page size
 `lastMsgId` and `msg[]{text,ts}`. The first answer ignores the given ID: it repeats
 every message that was never confirmed as delivered, and zrust confirms none.
 
+### Log out (read from the APK, 2026-12-31, not tried live)
+
+- `oxv.a0`, called by the settings screens, sends `POST
+  register.zaloapp.com/api/login/doLogout` (`TAPI_REGISTER_LOGOUT_URL`) with
+  `phone_num`, `token`, `login_type` (0 phone, 1 e-mail) and `login_type_id`.
+  For a phone account the ID is the phone number too.
+- `kos.p` adds `session_key`, `sign`, `clientType` and `clientVersion`. The
+  parameters are then encrypted and signed like the sign-in requests.
+- `token` and `sign` come from the sign-in response (`gk00`). It is not yet known
+  whether zrust's saved session holds them. Without `token`, zrust logs out on the
+  phone only and says that Zalo did not confirm it.
+- Clearing local data (`kdf`, "LogOutUseCase") is separate and sends no other
+  log-out request that was found.
+
 ### Older messages (read from the APK, 2026-12-30)
 
 Live on the phone, `mfetch` returned page after page of 49 older group messages.

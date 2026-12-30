@@ -50,8 +50,9 @@ as your account, IP address and messages.
   device state for chat requests.
 - Mobile session saved in the app's private data directory and restored on the
   next launch (not revalidated against Zalo until a future feature uses it).
-- "Forget local session" removes the saved session and messages from the phone only; it does
-  not call the server logout endpoint.
+- "Log out" asks Zalo to end the session and removes it from the phone, even if Zalo
+  does not confirm. You choose whether to keep or delete the saved messages; kept
+  ones stay until another account signs in. Not yet tried against a real session.
 
 The current build does not support QR fallback, SMS OTP, password reset,
 registration, enterprise login, older one-to-one history, sending anything
@@ -71,6 +72,7 @@ and H5 flow cross-checked against the MIT-licensed reference implementation at
 - `GET  https://register.zaloapp.com/api/register/activeAccountByPassword`
 - `POST https://register.zaloapp.com/api/register/activePasswordWithQuestion`
 - `GET  https://register.zaloapp.com/api/register/verifyAccount`
+- `POST https://register.zaloapp.com/api/login/doLogout`
 - `POST https://centralized.zaloapp.com/id/mobile/android` (ZAID device identity)
 - Zalo's H5 `/verify/v3/api/...` endpoints when Zalo asks to verify friends
 - `POST https://fe-mc.chat.zalo.me/api/cm/femc` (recent one-to-one messages)
