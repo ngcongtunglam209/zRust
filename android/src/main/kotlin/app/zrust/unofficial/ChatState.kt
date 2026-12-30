@@ -7,7 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** A message that was not sent. Its text is back in the draft of its conversation. */
+/** A message that was not sent. If it was text, that is back in the draft of its conversation. */
 data class SendFailure(val threadId: Long, val title: String, val error: String)
 
 class ChatState(private val core: Core) {
@@ -23,6 +23,10 @@ class ChatState(private val core: Core) {
     var olderDone by mutableStateOf(false)
         private set
     var sending by mutableStateOf(false)
+        private set
+
+    /** How much of a photo, video or file is uploaded, in percent. Null before and after that. */
+    var uploaded by mutableStateOf<Int?>(null)
         private set
     var failure by mutableStateOf<SendFailure?>(null)
         private set
@@ -57,17 +61,47 @@ class ChatState(private val core: Core) {
         }
     }
 
+    /** Returns whether the core took it. */
+    fun send(picked: Picked): Boolean {
+        val thread = open ?: return false
+        val path = picked.file.path
+        return started(when (picked) {
+            is Picked.Photo -> core.sendPhoto(thread.id, thread.isGroup, path)
+            is Picked.Document -> core.sendFile(thread.id, thread.isGroup, path, picked.name)
+            is Picked.Video -> core.sendVideo(
+                thread.id, thread.isGroup, path, picked.poster.path,
+                picked.preview.width, picked.preview.height, picked.durationMs,
+            )
+        })
+    }
+
+    /** Returns whether the core took it. */
+    fun send(sticker: Sticker): Boolean {
+        val thread = open ?: return false
+        return started(core.sendSticker(thread.id, thread.isGroup, sticker.id, sticker.pack, sticker.kind))
+    }
+
+    private fun started(taken: Boolean): Boolean {
+        if (taken) failure = null
+        return taken
+    }
+
     /** `conversations` already has what the event changed in them. */
     fun onEvent(event: Event, conversations: List<Conversation>) {
         open = conversations.find { it.id == open?.id } ?: open
         when (event) {
             is Event.Sending -> sending = true
+            is Event.UploadProgress ->
+                uploaded = if (event.sent < event.total) (event.sent * 100 / event.total).toInt() else null
             is Event.SendDone -> {
                 sending = false
+                uploaded = null
                 if (event.error != null) {
                     // Back in front of anything typed meanwhile.
                     val draft = draft(event.threadId)
-                    draft.setTextAndPlaceCursorAtEnd("${event.text} ${draft.text}".trimEnd())
+                    if (event.text.isNotEmpty()) {
+                        draft.setTextAndPlaceCursorAtEnd("${event.text} ${draft.text}".trimEnd())
+                    }
                     val title = conversations.find { it.id == event.threadId }?.title.orEmpty()
                     failure = SendFailure(event.threadId, title, event.error)
                 }
@@ -85,6 +119,7 @@ class ChatState(private val core: Core) {
             Event.SignedOut -> {
                 open = null
                 sending = false
+                uploaded = null
                 failure = null
                 drafts.clear()
             }

@@ -50,7 +50,8 @@ Display:
 ## What does not work
 
 - Notifications, or anything else while the app is in the background.
-- Sending photos, videos, files, stickers or voice. The code that uploads photos, videos and files exists, but the app has no button for it yet and it has not been tried with Zalo.
+- Sending voice.
+- Sending photos, videos, files and stickers. Only the [Kotlin interface](#kotlin-interface-in-progress) has buttons for these, and none of it has been tried with Zalo.
 - Opening links, files, voice and video.
 - Older one-to-one messages without a backup, because Zalo's servers do not hand these out. A backup protected by a Google account cannot be restored.
 - Sign-in by QR code or SMS code, registration and password reset.
@@ -96,7 +97,7 @@ Install it on a phone with USB debugging turned on:
 
 ### Kotlin interface (in progress)
 
-`android/` holds a new interface for zrust, written in Kotlin with Jetpack Compose on top of the same Rust core. So far it has every screen of the Slint interface, but it has not been tried on a phone yet. The build above still makes the app with the Slint interface.
+`android/` holds a new interface for zrust, written in Kotlin with Jetpack Compose on top of the same Rust core. So far it has every screen of the Slint interface, and can also send photos, videos, files and stickers, but it has not been tried on a phone or with Zalo yet. The build above still makes the app with the Slint interface.
 
 It needs the same tools and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
 

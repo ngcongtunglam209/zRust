@@ -11,7 +11,8 @@ const val FAKE_ACCOUNT = "a made-up account"
 /**
  * Plays the core with made-up data, to try the screens without Zalo. It starts signed in. Log out to
  * reach the sign-in, where any phone number and password lead to a question, then a captcha.
- * A message with "fail" in it is not sent, and "offline" ends the live updates until Refresh.
+ * A message or file name with "fail" in it is not sent, and "offline" ends the live updates until
+ * Refresh. The first sticker pack that is not built in fails once.
  */
 class FakeCore : Core {
     private val thread by lazy { Handler(HandlerThread("fake core").apply { start() }.looper) }
@@ -19,6 +20,7 @@ class FakeCore : Core {
     private var conversations = madeUpConversations(ZonedDateTime.now())
     private var selected = List(MADE_UP_CHOICES.size) { false }
     private var pages = 0
+    private var packFailed = false
 
     private fun later(run: () -> Unit) {
         thread.postDelayed(run, 700)
@@ -141,21 +143,61 @@ class FakeCore : Core {
     override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean {
         val sent = text.trim()
         if (sent.isEmpty()) return false
-        val message = Message(0, System.currentTimeMillis(), "", sent, "", "", fromMe = true, sending = true)
-        emit(Event.Sending(threadId, message))
+        return send(threadId, sent, draft = sent, fails = "fail" in sent)
+    }
+
+    override fun sendPhoto(threadId: Long, isGroup: Boolean, path: String) =
+        send(threadId, "[Photo]", picture = "made-up:photo/sent", megabytes = 4)
+
+    override fun sendFile(threadId: Long, isGroup: Boolean, path: String, name: String) =
+        send(threadId, "[File] Can't be opened here yet", megabytes = 10, fails = "fail" in name)
+
+    override fun sendVideo(
+        threadId: Long, isGroup: Boolean, path: String, poster: String, width: Int, height: Int, durationMs: Long,
+    ) = send(threadId, "[Video] Can't be played here yet", megabytes = 20)
+
+    override fun sendSticker(threadId: Long, isGroup: Boolean, id: Int, pack: Int, kind: Int) =
+        send(threadId, "[Sticker]", picture = "made-up:sticker/$pack/$id")
+
+    /** Uploads 2 MB at a time, then the message. */
+    private fun send(
+        threadId: Long, text: String, draft: String = "", picture: String = "", megabytes: Long = 0, fails: Boolean = false,
+    ): Boolean {
+        val message = Message(0, System.currentTimeMillis(), "", text, "", "", fromMe = true, sending = true)
+        emit(Event.Sending(threadId, message.copy(picture = if (megabytes == 0L) picture else "")))
+        fun upload(done: Long) {
+            if (done < megabytes) {
+                later {
+                    emit(Event.UploadProgress(done + 2, megabytes))
+                    upload(done + 2)
+                }
+                return
+            }
+            later {
+                emit(Event.SendDone(threadId, draft, if (fails) "Zalo did not confirm the message." else null))
+                if (fails) return@later
+                change(threadId) {
+                    val sent = message.copy(id = System.nanoTime(), picture = picture, sending = false)
+                    it.copy(messages = it.messages + sent, preview = text, lastTsMs = message.tsMs)
+                }
+                conversations = conversations.sortedByDescending { it.lastTsMs }
+                emit(Event.Inbox(conversations))
+                if ("offline" in text) emit(Event.LiveDown(true))
+            }
+        }
+        upload(0)
+        return true
+    }
+
+    override fun loadStickerPacks() = later { emit(Event.StickerPacks(listOf(7, 8, 0), null)) }
+
+    override fun loadStickerPack(pack: Int): Boolean {
+        val fails = pack == 7 && !packFailed
+        if (fails) packFailed = true
         later {
-            if ("fail" in sent) {
-                emit(Event.SendDone(threadId, sent, "Zalo did not confirm the message."))
-                return@later
-            }
-            emit(Event.SendDone(threadId, sent, null))
-            change(threadId) {
-                val done = message.copy(id = System.nanoTime(), sending = false)
-                it.copy(messages = it.messages + done, preview = sent, lastTsMs = message.tsMs)
-            }
-            conversations = conversations.sortedByDescending { it.lastTsMs }
-            emit(Event.Inbox(conversations))
-            if ("offline" in sent) emit(Event.LiveDown(true))
+            val stickers = List(if (fails) 0 else 30) { Sticker(it + 1, pack, 2, "made-up:sticker/$pack/${it + 1}") }
+            val error = if (fails) "Zalo did not answer. Try again in a moment." else null
+            emit(Event.StickerPack(pack, if (fails) "" else "Bộ thử $pack", stickers, error))
         }
         return true
     }

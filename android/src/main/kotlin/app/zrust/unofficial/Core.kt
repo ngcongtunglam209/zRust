@@ -36,6 +36,20 @@ interface Core {
     fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
     fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean
 
+    // The files must stay until `Event.SendDone`. Show the notes about a video or file before these.
+    fun sendPhoto(threadId: Long, isGroup: Boolean, path: String): Boolean
+    fun sendFile(threadId: Long, isGroup: Boolean, path: String, name: String): Boolean
+
+    /** `poster` is a picture of one frame, and the size is the upright one. */
+    fun sendVideo(
+        threadId: Long, isGroup: Boolean, path: String, poster: String, width: Int, height: Int, durationMs: Long,
+    ): Boolean
+    fun sendSticker(threadId: Long, isGroup: Boolean, id: Int, pack: Int, kind: Int): Boolean
+
+    /** Only for the packs in the last `Event.StickerPacks`. */
+    fun loadStickerPack(pack: Int): Boolean
+    fun loadStickerPacks()
+
     /** Answered by an `Event.Picture` with the same address and size. */
     fun loadPicture(url: String, maxSize: Int)
 }

@@ -35,6 +35,8 @@ class AppState(val core: Core) {
     val accountPage = AccountState()
     val chat = ChatState(core)
     val pictures = PictureState(core)
+    val attach = AttachState()
+    val stickers = StickerState(core)
 
     /** `post` must run its argument later, on the main thread, in order. */
     fun start(dataDir: String, post: (() -> Unit) -> Unit) {
@@ -65,6 +67,8 @@ class AppState(val core: Core) {
         inbox.onEvent(event)
         chat.onEvent(event, inbox.conversations)
         pictures.onEvent(event)
+        attach.onEvent(event)
+        stickers.onEvent(event)
         signIn.onEvent(event)
         members.onEvent(event)
         accountPage.onEvent(event)
@@ -76,6 +80,8 @@ class AppState(val core: Core) {
 
     fun openThread(conversation: Conversation) {
         chat.open(conversation)
+        attach.cancel() // picked for another conversation
+        stickers.close()
         screen = Screen.THREAD
     }
 

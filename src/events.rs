@@ -40,6 +40,9 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
         UiEvent::Sending { thread_id, message } => {
             json!({ "type": "Sending", "thread_id": thread_id, "message": message })
         }
+        UiEvent::UploadProgress { sent, total } => {
+            json!({ "type": "UploadProgress", "sent": sent, "total": total })
+        }
         UiEvent::SendDone { thread_id, text, error } => {
             json!({ "type": "SendDone", "thread_id": thread_id, "text": text, "error": error })
         }
@@ -71,6 +74,27 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
             })
         }
         UiEvent::Members(Err(error)) => json!({ "type": "MembersFailed", "error": error }),
+        UiEvent::StickerPacks { packs, error } => {
+            json!({ "type": "StickerPacks", "packs": packs, "error": error })
+        }
+        UiEvent::StickerPack { pack, result } => {
+            let (name, stickers, error) = match result {
+                Ok((name, stickers)) => (name, stickers, None),
+                Err(error) => (String::new(), Vec::new(), Some(error)),
+            };
+            let stickers: Vec<_> = stickers
+                .iter()
+                .map(|sticker| {
+                    json!({
+                        "id": sticker.id,
+                        "pack": sticker.pack,
+                        "kind": sticker.kind,
+                        "picture": sticker.picture_url(),
+                    })
+                })
+                .collect();
+            json!({ "type": "StickerPack", "pack": pack, "name": name, "stickers": stickers, "error": error })
+        }
         UiEvent::Picture { url, max_size, picture } => {
             let (width, height) = picture.as_ref().map_or((0, 0), |picture| picture.dimensions());
             pixels = picture.map(|picture| picture.into_raw()).unwrap_or_default();
@@ -87,7 +111,7 @@ mod tests {
     use super::*;
     use crate::{
         app_core::{Conversation, Message},
-        mobile::{Choice, GroupMember, GroupMembers},
+        mobile::{Choice, GroupMember, GroupMembers, Sticker},
     };
 
     fn message(id: i64, text: &str) -> Message {
@@ -151,12 +175,20 @@ mod tests {
             UiEvent::Connected,
             UiEvent::LiveDown(true),
             UiEvent::Sending { thread_id: 7, message: message(0, "Đang gửi") },
+            UiEvent::UploadProgress { sent: 2_097_152, total: 5_000_000_000 },
             UiEvent::SendDone { thread_id: 7, text: "Đã gửi".to_string(), error: None },
             UiEvent::SendDone { thread_id: 7, text: "Chưa gửi".to_string(), error: Some("No".to_string()) },
             UiEvent::Older { thread_id: 7, result: Ok((vec![message(4, "Cũ")], true)) },
             UiEvent::Older { thread_id: 7, result: Err("No".to_string()) },
             UiEvent::Members(Ok(members)),
             UiEvent::Members(Err("No".to_string())),
+            UiEvent::StickerPacks { packs: vec![50, 0], error: None },
+            UiEvent::StickerPacks { packs: vec![0], error: Some("No".to_string()) },
+            UiEvent::StickerPack {
+                pack: 50,
+                result: Ok(("Bộ thử".to_string(), vec![Sticker { id: 900, pack: 50, kind: 7 }])),
+            },
+            UiEvent::StickerPack { pack: 50, result: Err("No".to_string()) },
             UiEvent::Picture { url: url.clone(), max_size: 640, picture: Some(picture) },
             UiEvent::Picture { url, max_size: 640, picture: None },
             UiEvent::Failed { message: "No".to_string() },
@@ -169,7 +201,7 @@ mod tests {
             lines.push('\n');
             sizes.push(pixels.len());
         }
-        assert_eq!((sizes[4], sizes[20], sizes.iter().sum::<usize>()), (4, 8, 12));
+        assert_eq!((sizes[4], sizes[25], sizes.iter().sum::<usize>()), (4, 8, 12));
         if let Some(path) = std::env::var_os("ZRUST_WRITE_EVENTS") {
             std::fs::write(path, &lines).unwrap();
         }

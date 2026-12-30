@@ -241,7 +241,7 @@ a group was answered the same way.
 ### Stickers (read from the APK, 2026-12-31)
 
 Nothing here has been tried against Zalo yet. `sticker_packs`, `sticker_pack` and
-`send_sticker` in `src/app_core.rs` use it, but no screen calls them. They expect
+`send_sticker` in `src/app_core.rs` use it, for the Kotlin interface only. They expect
 the answer to a request to be message type 3 or 4 with the same sequence number.
 
 Sending uses the chat socket, like text. The fields are the sticker ID (i32), the
@@ -281,7 +281,7 @@ no request for them was found.
 ### Sending photos, videos and files (read from the APK, 2026-12-31)
 
 Nothing here has been tried against Zalo yet. `src/media.rs` and `send_media` in
-`src/app_core.rs` hold the code, but nothing calls it.
+`src/app_core.rs` hold the code; only the Kotlin interface calls it.
 
 The APK uploads over a second chat-type socket or over HTTP; zrust uses only HTTP. A
 photo takes three steps: ask for upload addresses, upload, send the message.

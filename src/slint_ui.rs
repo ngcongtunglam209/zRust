@@ -343,6 +343,8 @@ fn apply_event(ui: &AppWindow, core: &Arc<Core>, event: UiEvent) {
         UiEvent::Picture { url, max_size, picture } => {
             show_picture(ui, &url, max_size, picture.as_ref().map(to_image));
         }
+        // Only the Kotlin interface can send these.
+        UiEvent::UploadProgress { .. } | UiEvent::StickerPacks { .. } | UiEvent::StickerPack { .. } => {}
         UiEvent::Members(Ok(list)) => {
             ui.set_members_note(
                 if list.hidden {

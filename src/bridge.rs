@@ -4,6 +4,8 @@
 use crate::{
     app_core::{Core, set_visible},
     events,
+    media::SendAs,
+    mobile::Sticker,
 };
 use jni::{
     Env, EnvUnowned,
@@ -177,6 +179,37 @@ commands! {
     }
     Java_app_zrust_unofficial_RustCore_sendText(thread_id: long, is_group: flag, text: text) -> jboolean {
         core => core.send_text(thread_id, is_group, &text)
+    }
+    Java_app_zrust_unofficial_RustCore_sendPhoto(thread_id: long, is_group: flag, path: text) -> jboolean {
+        core => core.send_media(thread_id, is_group, path.into(), SendAs::Photo)
+    }
+    Java_app_zrust_unofficial_RustCore_sendFile(
+        thread_id: long, is_group: flag, path: text, name: text
+    ) -> jboolean {
+        core => core.send_media(thread_id, is_group, path.into(), SendAs::File { name })
+    }
+    Java_app_zrust_unofficial_RustCore_sendVideo(
+        thread_id: long, is_group: flag, path: text, poster: text, width: int, height: int, duration_ms: long
+    ) -> jboolean {
+        core => {
+            let send_as = SendAs::Video {
+                poster: poster.into(),
+                width: width as u32,
+                height: height as u32,
+                duration_ms: duration_ms as u64,
+            };
+            core.send_media(thread_id, is_group, path.into(), send_as)
+        }
+    }
+    Java_app_zrust_unofficial_RustCore_loadStickerPacks() { core => core.load_sticker_packs() }
+    Java_app_zrust_unofficial_RustCore_loadStickerPack(pack: int) -> jboolean {
+        core => core.load_sticker_pack(pack)
+    }
+    Java_app_zrust_unofficial_RustCore_sendSticker(
+        thread_id: long, is_group: flag, id: int, pack: int, kind: int
+    ) -> jboolean {
+        core => u8::try_from(kind)
+            .is_ok_and(|kind| core.send_sticker(thread_id, is_group, Sticker { id, pack, kind }))
     }
     Java_app_zrust_unofficial_RustCore_loadPicture(url: text, max_size: int) {
         core => core.load_picture(url, max_size as u32)
