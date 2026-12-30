@@ -46,6 +46,7 @@ cargo test password_encryption      # APK password-padding vector
 - `src/store.rs`: platform-neutral private file I/O (mode 0600), used for the mobile advertising ID and `zalo-session.json` in the app's internal data directory.
 - `ui/app.slint`: a single `AppWindow`. Screens are switched by the `signed-in`, `show-question` and `show-captcha` properties; `busy`, `error` and `status` drive feedback.
 - `src/mobile.rs`: host-testable mobile protocol client. It handles ZAID Android device registration, request signing/encryption, the password cipher, native security questions, H5 friend verification, captcha parsing, response parsing, and the mobile chat REST inbox. Keep crypto/message-parser vectors in its tests.
+- `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
 - `src/android.rs`: Android-only state machine connecting the UI to `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
 - `APK_ANALYSIS.md`: protocol findings behind `src/mobile.rs` (request fields, Zalo error codes, live-login observations). Read it before changing a request or challenge.
@@ -69,12 +70,49 @@ A restored session is only read from disk, not revalidated with Zalo.
 
 ### Inbox flow (`src/android.rs` + `src/mobile.rs`)
 
-After sign-in or session restore, `load_messages` reads the saved session and calls `mobile::MobileClient` to load the group list, recent one-to-one messages (`femc`), and preload previews. Group names and message sender names become conversation titles; a profile lookup fills unresolved one-to-one titles. Message text with `mcrypt=1` is decrypted with the session's `CrypKey`. The UI gets `UiEvent::Messages` and renders `MessageItem` previews.
+After sign-in or session restore, `load_messages` reads the saved session and calls `mobile::MobileClient` to load the group list, recent one-to-one messages (`femc`), and preload previews. Group names and message sender names become conversation titles; a profile lookup fills unresolved one-to-one titles. Message text with `mcrypt=1` is decrypted with the session's `CrypKey`. The UI gets `UiEvent::Messages` and renders `MessageItem` previews. Each `MessageItem` also carries its thread's messages, so opening a conversation is UI-only state in `ui/app.slint` (`thread-open`, `open-thread`).
+
+The Members button on a group calls `load_members`, which requests `/group/info` with `filterType=3` (members + admins) and merges `admins` with `currentMems`. Its noised reply uses the key `md5(uid + group ID + public key)`; `/group/list` leaves out the group ID. When `setting.lockViewMember` is 1, `parse_group_members` drops ordinary members unless the user is the owner or an admin; keep that filter.
 
 Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop web cookie/session path. The login response does not include `zcid`, so `zcid` is now persisted with `SavedSession` on sign-in; an older saved session gets a generated `zcid` for chat. Do not log session tokens, `CrypKey`, message text, or friend names.
 
+### Live updates (`src/socket.rs` + `keep_live` in `src/android.rs`)
+
+`keep_live` holds one chat socket open while `LIVE` says the app is visible (Android `Start`/`Stop`) and signed in, and reconnects with backoff. A pushed message command only triggers `finish_load_messages`; `show_messages` then replaces the inbox and the open thread. Zalo returns only the latest messages, so `HISTORY` keeps everything loaded so far.
+
+- Zalo allows one socket per session and kicks the older one with command 3. Android can reopen the activity in the same process, so `run` aborts its `keep_live` task when the UI loop ends; statics such as `LIVE` and `HISTORY` survive.
+- `femc` and `preload` leave out ordinary one-to-one messages. `run_live` therefore saves those from the pushed frame itself (`keep_pushed`), and on connect asks for missed ones with command 121 (`request_missed`). Group and My Cloud pushes only trigger the reload, so `note_latest` can still see holes.
+- The socket sends no delivered or seen receipts.
+
+### Sending (`send_message` + `run_live` in `src/android.rs`)
+
+The UI calls `send_message`, which hands the text to `run_live` through `OUTBOX` and waits 20 seconds. One-to-one text and My Cloud use command 113 with a `CrypKey`-encrypted body, groups use command 201 with plain UTF-8 (`mobile::outgoing_text`).
+
+- Only an answer of message type 4 with code 0 and the same `seq` means sent. Anything else is shown as refused or unconfirmed, and the draft stays; never resend automatically.
+- A confirmed one-to-one message is saved with `id` 0, because `femc` does not return it; `add_pushed` fills in the ID by `cli_id` when Zalo sends it back. Group and My Cloud messages come back with the reload instead.
+- `LineEdit.text` leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
+- Never send a test message without the user choosing the chat.
+
+### Photos and stickers (`mobile::picture_url` + `picture` in `src/android.rs`)
+
+`ChatMessage.picture` holds the picture's address. The thread view creates a picture only near the visible area and asks for it through the `picture` callback, which returns it from `PICTURES` or starts loading it and raises `picture-version` when it is there.
+
+- The sender controls the address, so `picture_url` accepts only Zalo hosts. Keep that check: any other server would learn this phone's IP address and when a message is read.
+- The picture box has a fixed size, so loading does not move the scroll position.
+- Files saved before pictures existed have no addresses; `History::refetch_for_pictures` makes paging fetch group and My Cloud messages again.
+
+### Older messages (`src/history.rs` + `load_older` in `src/android.rs`)
+
+Near the top of a group or My Cloud thread, the thread view calls `load-older`, which fetches one page (`mfetch` for groups, `femc` for My Cloud) and adds it to `HISTORY`. `HISTORY` is saved as `messages.json` and deleted by "Forget local session".
+
+- `History.starts` holds, per conversation, the message ID from which nothing is missing up to the newest. Held messages below it stay hidden until paging reaches them, because time away leaves a hole. Page back from `History::cursor`, not from the oldest held message.
+- In `mfetch`, `fGmi`/`fCmi` are the newer end and the optional `tGmi`/`tCmi` the older end. ZolaKit has this reversed; see APK_ANALYSIS.md.
+- `finish_load_messages` runs on every push, so do not page from it. It saves only when every request succeeded: without the group list, group messages can be filed under their sender.
+- Prepending moves the view, so set `older-arrived` when adding older messages; the ScrollView then corrects `content-y`.
+
 ## Constraints
 
+- Never add trackers: no ads, analytics, crash-reporting or telemetry SDKs, and no calls to Zalo's logging hosts (such as `log.api.zaloapp.com` and `qos-talk.zaloapp.com`). Device fields sent to Zalo stay random or fixed, never read from the phone.
 - Log only response shapes (keys, lengths, counts) and prompt/error text, as `log_question_shape` does; never tokens, passwords or friend names.
 - `slint` and `slint-build` are pinned to the same exact version; bump them together.
 - App code is GPL-3.0-only because of Slint's GPL option.

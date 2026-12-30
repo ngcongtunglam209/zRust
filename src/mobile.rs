@@ -16,7 +16,10 @@ use cbc::cipher::{
 use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
 use md5::{Digest, Md5};
 use reqwest::Url;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+
+use crate::socket::{Frame, OutgoingBody, SocketConfig};
 
 const HOST_REGISTER: &str = "https://register.zaloapp.com";
 const HOST_CENTRALIZED: &str = "https://centralized.zaloapp.com";
@@ -24,24 +27,26 @@ const HOST_CHAT_FEMC: &str = "https://fe-mc.chat.zalo.me";
 const HOST_CHAT_PRELOAD: &str = "https://fe-gr-chat.zalo.me";
 const HOST_GROUP_API: &str = "https://group.api.zaloapp.com";
 const HOST_TAPI: &str = "https://tapi.api.zaloapp.com";
+const HOST_BACKUP: &str = "https://bkmsg-talk.zaloapp.com";
 const ZALO_API_KEY: &str = "3bb9d514148ca6dd16ba88d6bff387bf";
 const ZALO_API_SECRET: &str = "ab7df2c3573d7f5d3727126670aad414";
 const PWD_KEY_PREFIX: &str = "2c55197a0a52c30a16def06d5681b7b3";
 const ZCID_AES256_KEY: &[u8; 32] = b"IXX3RM3GABH3NS0AED3VV04N9ABCDA1D";
 const ZDK_SECRET: &str = "@#centralize#@";
 const ZALO_APP_TYPE: i64 = 2;
-const CLIENT_TYPE: i64 = 1;
-const ZALO_APP_VERSION: i64 = 261202911;
+pub const CLIENT_TYPE: i64 = 1;
+pub const ZALO_APP_VERSION: i64 = 261202911;
 const DISTRIBUTOR: &str = "GOO";
-const ANDROID_MODEL: &str = "SM-G998U";
+pub const ANDROID_MODEL: &str = "SM-G998U";
 const ANDROID_NAME: &str = "Samsung SM-G998U";
 const ANDROID_OS: &str = "15";
 const LANGUAGE: &str = "vi";
 const COUNTRY: &str = "VN";
 const TIME_ZONE: &str = "+07:00";
 const LOG_DISK: &str = r#"{"total_MB":60918,"free_MB":41200}"#;
-const MAX_AVATAR_BYTES: usize = 2 * 1024 * 1024;
-const MAX_AVATAR_SIDE: u32 = 2048;
+const MAX_PICTURE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_PICTURE_SIDE: u32 = 8192;
+const MESSAGE_ID_KEYS: &[&str] = &["id", "msgId", "globalMsgId", "gmi"];
 
 static RUSTLS_PROVIDER: OnceLock<()> = OnceLock::new();
 
@@ -85,13 +90,14 @@ pub struct Question {
     pub choices: Vec<Choice>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ChatSession {
     pub uid: i64,
     pub session_key: String,
     pub zcid: String,
     pub crypt_key: Vec<u8>,
     pub user_agent: String,
+    pub socket: Option<SocketConfig>,
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +107,24 @@ pub struct GroupInfo {
 }
 
 #[derive(Clone, Debug)]
+pub struct GroupMember {
+    pub id: i64,
+    pub name: String,
+    /// "Owner", "Admin" or empty.
+    pub role: &'static str,
+}
+
+#[derive(Clone, Debug)]
+pub struct GroupMembers {
+    /// Owner first, then admins, then everyone else.
+    pub members: Vec<GroupMember>,
+    /// Unique people Zalo sent, before a hidden list is filtered.
+    pub received: usize,
+    pub total: usize,
+    pub hidden: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub id: i64,
     pub cli_id: i64,
@@ -111,6 +135,17 @@ pub struct ChatMessage {
     pub sender_name: String,
     pub text: String,
     pub kind: String,
+    /// Address of the photo or sticker, empty if there is none.
+    #[serde(default)]
+    pub picture: String,
+}
+
+#[derive(Debug)]
+pub struct OlderPage {
+    pub messages: Vec<ChatMessage>,
+    /// Lowest message ID in the page, also counting items that are not shown; `None` if it is empty.
+    pub oldest_id: Option<i64>,
+    pub has_more: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -120,6 +155,8 @@ pub struct ChatPreview {
     pub last_ts_ms: i64,
     pub thread_id: i64,
     pub is_group: bool,
+    /// Oldest first.
+    pub messages: Vec<ChatMessage>,
 }
 
 #[derive(Clone, Debug)]
@@ -454,7 +491,8 @@ impl MobileClient {
     }
 
     /// Sends no cookies, tokens or device headers: the URL comes from server data and may be any host.
-    pub async fn fetch_avatar(&self, url: &str) -> Result<image::RgbaImage, String> {
+    /// The picture, shrunk to fit a square of `side` pixels.
+    pub async fn fetch_picture(&self, url: &str, side: u32) -> Result<image::RgbaImage, String> {
         // Errors drop the URL because it identifies a friend and ends up in the log.
         let describe = |error: reqwest::Error| error.without_url().to_string();
         let mut response = self
@@ -466,12 +504,12 @@ impl MobileClient {
             .map_err(describe)?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(describe)? {
-            if bytes.len() + chunk.len() > MAX_AVATAR_BYTES {
+            if bytes.len() + chunk.len() > MAX_PICTURE_BYTES {
                 return Err("picture is too large".to_string());
             }
             bytes.extend_from_slice(&chunk);
         }
-        decode_avatar(&bytes)
+        decode_picture(&bytes, side)
     }
 
     async fn h5_post_raw(
@@ -557,6 +595,31 @@ impl MobileClient {
         .await
     }
 
+    /// Group messages older than `global_msg_id`.
+    pub async fn chat_mfetch(
+        &self,
+        chat: &ChatSession,
+        group_id: i64,
+        client_msg_id: i64,
+        global_msg_id: i64,
+    ) -> Result<Value, String> {
+        self.chat_post(
+            chat,
+            HOST_CHAT_PRELOAD,
+            "/api/cm/mfetch",
+            // Zalo pages back from `f*` down to the optional `t*`, so `f*` is the newer end.
+            json!({
+                "gIds": [{
+                    "gId": group_id.to_string(),
+                    "fGmi": global_msg_id,
+                    "fCmi": client_msg_id,
+                    "load": 1,
+                }],
+            }),
+        )
+        .await
+    }
+
     pub async fn chat_groups(&self, chat: &ChatSession) -> Result<Vec<GroupInfo>, String> {
         let mut groups = Vec::new();
         let mut last_group_id = 0i64;
@@ -571,7 +634,7 @@ impl MobileClient {
             params.insert("tip".into(), json!("0"));
             params.insert("reddot".into(), json!("0"));
             let data = self
-                .chat_plain_get(chat, HOST_GROUP_API, "/group/list", params, Some(public_key))
+                .chat_plain_get(chat, HOST_GROUP_API, "/group/list", params, Some(public_key.to_string()))
                 .await?;
             let page_groups = parse_group_infos(&data);
             if page_groups.is_empty() {
@@ -600,6 +663,28 @@ impl MobileClient {
         Ok(groups)
     }
 
+    pub async fn chat_group_members(
+        &self,
+        chat: &ChatSession,
+        group_id: i64,
+    ) -> Result<GroupMembers, String> {
+        let public_key = 100_000_000 + (rand::random::<u32>() % 900_000_000) as i64;
+        let mut params = Map::new();
+        params.insert("session_key".into(), json!(chat.session_key));
+        params.insert("publicKey".into(), json!(public_key.to_string()));
+        params.insert("group_id".into(), json!(group_id.to_string()));
+        params.insert("avatar_size".into(), json!("120"));
+        // Bitmask: 1 = members, 2 = admins.
+        params.insert("filterType".into(), json!("3"));
+        params.insert("checkStatus".into(), json!("0"));
+        let key_suffix = format!("{group_id}{public_key}");
+        let data = self
+            .chat_plain_get(chat, HOST_GROUP_API, "/group/info", params, Some(key_suffix))
+            .await?;
+        parse_group_members(&data, chat.uid)
+            .ok_or_else(|| "Zalo did not return a member list for this group.".to_string())
+    }
+
     pub async fn chat_profile_name(
         &self,
         chat: &ChatSession,
@@ -615,6 +700,62 @@ impl MobileClient {
             .await?;
         let profile = data.get("profile").unwrap_or(&data);
         Ok(text_field(profile, &["displayName", "zaloName", "name"]).unwrap_or_default())
+    }
+
+    /// Describes the message backup the official app last uploaded. Read-only.
+    pub async fn chat_backup_info(&self, chat: &ChatSession) -> Result<Value, String> {
+        let mut params = Map::new();
+        params.insert("session_key".into(), json!(chat.session_key));
+        params.insert("device_type".into(), json!("1"));
+        self.chat_plain_get(chat, HOST_BACKUP, "/api/msgbackup/info", params, None)
+            .await
+    }
+
+    /// Downloads the backup file at the `url` from `chat_backup_info`.
+    pub async fn chat_backup_file(
+        &self,
+        chat: &ChatSession,
+        url: &str,
+        encrypt_type: i64,
+    ) -> Result<Vec<u8>, String> {
+        let mut url = reqwest::Url::parse(url).map_err(|_| "Zalo sent no backup address.")?;
+        // The request carries the session key.
+        if !url.host_str().is_some_and(|host| host.ends_with(".zaloapp.com")) {
+            return Err("Zalo sent an unexpected backup address.".to_string());
+        }
+        url.query_pairs_mut()
+            .append_pair("backup_type", "1")
+            .append_pair("encrypt_type", &encrypt_type.to_string())
+            .append_pair("imei_status", "2");
+        let params = url
+            .query_pairs()
+            .map(|(key, value)| (key.into_owned(), json!(value)))
+            .collect();
+        let response = self
+            .client
+            .get(url)
+            .timeout(std::time::Duration::from_secs(600))
+            .header("User-Agent", &chat.user_agent)
+            .header(
+                "Cookie",
+                format!(
+                    "session_key={}; api_key={}; sig={};",
+                    chat.session_key,
+                    ZALO_API_KEY,
+                    generate_sig(&params)
+                ),
+            )
+            .send()
+            .await
+            .map_err(|e| format!("Backup network error: {}", e.without_url()))?;
+        if !response.status().is_success() {
+            return Err(format!("Zalo returned HTTP {} for the backup.", response.status()));
+        }
+        let file = response
+            .bytes()
+            .await
+            .map_err(|e| format!("Could not download the backup: {}", e.without_url()))?;
+        Ok(file.into())
     }
 
     async fn chat_post(
@@ -682,7 +823,7 @@ impl MobileClient {
         host: &str,
         path: &str,
         params: Map<String, Value>,
-        noised_public_key: Option<i64>,
+        noised_key_suffix: Option<String>,
     ) -> Result<Value, String> {
         let secured = apply_api_security(params, &chat.zcid)?;
         let signature = secured
@@ -728,13 +869,13 @@ impl MobileClient {
         }
         let data = response.data.unwrap_or(Value::Null);
         if noised {
-            let public_key = noised_public_key.ok_or_else(|| {
+            let key_suffix = noised_key_suffix.ok_or_else(|| {
                 "Zalo returned a noised directory without a public key.".to_string()
             })?;
             let encoded = data.as_str().ok_or_else(|| {
                 "Zalo returned a noised directory in an unexpected shape.".to_string()
             })?;
-            return decrypt_noised_group_data(encoded, chat.uid, public_key);
+            return decrypt_noised_group_data(encoded, chat.uid, &key_suffix);
         }
         decode_chat_data(data, &chat.zcid)
     }
@@ -951,16 +1092,18 @@ fn build_question(
 }
 
 // shortcut: PNG and JPEG only, enable image's "webp" feature if Zalo starts sending WebP.
-fn decode_avatar(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+fn decode_picture(bytes: &[u8], side: u32) -> Result<image::RgbaImage, String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_AVATAR_SIDE);
-    limits.max_image_height = Some(MAX_AVATAR_SIDE);
+    limits.max_image_width = Some(MAX_PICTURE_SIDE);
+    limits.max_image_height = Some(MAX_PICTURE_SIDE);
     reader.limits(limits);
     let picture = reader.decode().map_err(|e| e.to_string())?;
-    Ok(picture.thumbnail(160, 160).to_rgba8())
+    // `thumbnail` would enlarge a small sticker.
+    let side = side.min(picture.width().max(picture.height()));
+    Ok(picture.thumbnail(side, side).to_rgba8())
 }
 
 pub fn extract_field(value: &Value, keys: &[&str]) -> Option<Value> {
@@ -1032,7 +1175,7 @@ pub fn android_user_agent() -> String {
     format!("Zalo/{ZALO_APP_VERSION} (Linux; U; Android {ANDROID_OS}; {ANDROID_MODEL}; vi_VN)")
 }
 
-fn unix_ms() -> u64 {
+pub fn unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -1219,7 +1362,7 @@ fn zdk_signature(params: &[(&str, &str)]) -> String {
     md5_hex(raw.as_bytes())
 }
 
-fn md5_hex(data: &[u8]) -> String {
+pub fn md5_hex(data: &[u8]) -> String {
     let mut digest = Md5::new();
     digest.update(data);
     hex::encode(digest.finalize())
@@ -1280,17 +1423,18 @@ fn decode_chat_data(data: Value, zcid: &str) -> Result<Value, String> {
     Err("Could not decode Zalo chat data.".to_string())
 }
 
-fn decrypt_noised_group_data(encoded: &str, uid: i64, public_key: i64) -> Result<Value, String> {
+/// `key_suffix` is the public key for `/group/list`, or the group ID then the public key for `/group/info`.
+fn decrypt_noised_group_data(encoded: &str, uid: i64, key_suffix: &str) -> Result<Value, String> {
     let ciphertext = base64::engine::general_purpose::STANDARD
         .decode(encoded.trim())
-        .map_err(|_| "Zalo group list was not valid Base64.".to_string())?;
-    let key = md5_hex(format!("{uid}{public_key}").as_bytes());
+        .map_err(|_| "Zalo group data was not valid Base64.".to_string())?;
+    let key = md5_hex(format!("{uid}{key_suffix}").as_bytes());
     let plain = aes256_cbc_decrypt(&ciphertext, key.as_bytes())?;
     value_from_bytes(&plain)
-        .ok_or_else(|| "Could not decode the Zalo group list.".to_string())
+        .ok_or_else(|| "Could not decode the Zalo group data.".to_string())
 }
 
-fn value_from_bytes(bytes: &[u8]) -> Option<Value> {
+pub fn value_from_bytes(bytes: &[u8]) -> Option<Value> {
     if let Ok(value) = serde_json::from_slice(bytes) {
         return Some(value);
     }
@@ -1364,6 +1508,73 @@ fn parse_group_infos(data: &Value) -> Vec<GroupInfo> {
         .collect()
 }
 
+fn parse_group_members(data: &Value, self_uid: i64) -> Option<GroupMembers> {
+    let group = data.get("group").unwrap_or(data);
+    let list = |key: &str| {
+        group
+            .get(key)
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    };
+    let owner = i64_field(group, &["creatorId"])
+        .or_else(|| i64_field(group, &["owner_id"]))
+        .unwrap_or(0);
+    let admins: HashSet<i64> = list("admins")
+        .iter()
+        .filter_map(|item| i64_field(item, &["id"]))
+        .chain(list("adminIds").iter().filter_map(value_to_i64))
+        .collect();
+    let mut seen = HashSet::new();
+    let mut members: Vec<GroupMember> = list("admins")
+        .iter()
+        .chain(list("currentMems"))
+        .filter_map(|item| {
+            let id = i64_field(item, &["id"]).filter(|id| *id > 0 && seen.insert(*id))?;
+            let name = ["dName", "displayName", "zaloName"]
+                .iter()
+                .find_map(|key| text_field(item, &[key]))
+                .unwrap_or_else(|| format!("UID {id}"));
+            let role = if id == owner {
+                "Owner"
+            } else if admins.contains(&id) {
+                "Admin"
+            } else {
+                ""
+            };
+            Some(GroupMember { id, name, role })
+        })
+        .collect();
+    if members.is_empty() {
+        return None;
+    }
+    let received = members.len();
+    let total = int_field(group, &["totalMembers"]).unwrap_or(0).max(received);
+    // Zalo sends some group sub-objects as a JSON string.
+    let setting = match group.get("setting") {
+        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or(Value::Null),
+        Some(value) => value.clone(),
+        None => Value::Null,
+    };
+    let hidden = i64_field(&setting, &["lockViewMember"]) == Some(1)
+        && self_uid != owner
+        && !admins.contains(&self_uid);
+    if hidden {
+        members.retain(|member| !member.role.is_empty() || member.id == self_uid);
+    }
+    members.sort_by_key(|member| match member.role {
+        "Owner" => 0,
+        "Admin" => 1,
+        _ => 2,
+    });
+    Some(GroupMembers {
+        members,
+        received,
+        total,
+        hidden,
+    })
+}
+
 pub fn parse_chat_messages(
     value: &Value,
     self_uid: i64,
@@ -1378,6 +1589,118 @@ pub fn parse_chat_messages(
         .collect()
 }
 
+/// The socket body for a text message. One-to-one text is encrypted with the session's `CrypKey`.
+pub fn outgoing_text(text: &str, is_group: bool, crypt_key: &[u8]) -> Result<OutgoingBody, String> {
+    if is_group {
+        return Ok(OutgoingBody { cmd: 201, sub_cmd: 1, body: text.as_bytes().to_vec() });
+    }
+    let encrypted = crypt_key.len() == 16;
+    let sub_cmd = if encrypted { 41 } else { 1 };
+    let mut body = vec![sub_cmd, 0, 0]; // sub-command as u16, then no extra properties
+    if encrypted {
+        let iv: [u8; 16] = rand::random();
+        let cipher = cbc::Encryptor::<Aes128>::new_from_slices(crypt_key, &iv)
+            .map_err(|_| "Invalid AES-128 chat key".to_string())?
+            .encrypt_padded_vec_mut::<Pkcs7>(text.as_bytes());
+        let len = u16::try_from(cipher.len()).map_err(|_| "The message is too long.".to_string())?;
+        body.push(1);
+        body.extend(iv);
+        body.extend(len.to_le_bytes());
+        body.extend(cipher);
+    } else {
+        body.extend(text.as_bytes());
+    }
+    Ok(OutgoingBody { cmd: 113, sub_cmd, body })
+}
+
+/// Reads the one-to-one messages in a pushed frame. A lone message can leave its sender,
+/// recipient and ID to the frame header.
+pub fn parse_pushed_messages(frame: &Frame, self_uid: i64, crypt_key: &[u8]) -> Vec<ChatMessage> {
+    let mut items = Vec::new();
+    collect_chat_items(&frame.body, &mut items);
+    if items.is_empty() && ["msg", "content"].iter().any(|key| frame.body[*key].is_string()) {
+        items.push(&frame.body);
+    }
+    let is_lone = items.len() == 1;
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let mut item = item.clone();
+            if is_lone {
+                let header: [(&[&str], i64); 4] = [
+                    (&["fromU", "uidFrom", "src", "si"], frame.from),
+                    (&["to", "idTo", "des", "di"], frame.to),
+                    (MESSAGE_ID_KEYS, frame.id),
+                    (&["ts"], unix_ms() as i64),
+                ];
+                for (keys, value) in header {
+                    let inner = item.pointer("/text/data").unwrap_or(&Value::Null);
+                    let missing =
+                        keys.iter().all(|key| item.get(*key).is_none() && inner.get(*key).is_none());
+                    if missing && value > 0 {
+                        item[keys[0]] = value.into();
+                    }
+                }
+            }
+            parse_chat_item(&item, self_uid, &HashSet::new(), crypt_key)
+        })
+        .collect()
+}
+
+/// Reads one page of older messages: `mfetch` for a group, `femc` for My Cloud.
+pub fn parse_older_page(
+    data: &Value,
+    thread_id: i64,
+    is_group: bool,
+    self_uid: i64,
+    crypt_key: &[u8],
+) -> Result<OlderPage, String> {
+    let empty = data.is_null() || data.as_object().is_some_and(Map::is_empty);
+    let (page, key) = if is_group {
+        let groups = data.get("groupMessages").and_then(Value::as_array);
+        if groups.is_none() && !empty {
+            return Err("Zalo returned older messages in an unexpected shape.".to_string());
+        }
+        let page = groups.into_iter().flatten().find(|group| {
+            group.get("gid").and_then(value_to_i64) == Some(thread_id)
+        });
+        (page, "messages")
+    } else {
+        (Some(data), "msg")
+    };
+    let items: &[Value] = page
+        .and_then(|page| page.get(key))
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice);
+    let group_ids: HashSet<i64> = is_group.then_some(thread_id).into_iter().collect();
+    let messages = items
+        .iter()
+        .filter_map(|item| parse_chat_item(item, self_uid, &group_ids, crypt_key))
+        .map(|message| ChatMessage {
+            // Items inside a group's own list do not always repeat the group ID.
+            thread_id: if is_group { thread_id } else { message.thread_id },
+            is_group,
+            ..message
+        })
+        .filter(|message| message.thread_id == thread_id)
+        .collect();
+    Ok(OlderPage {
+        messages,
+        oldest_id: items.iter().filter_map(chat_item_id).filter(|id| *id > 0).min(),
+        has_more: page
+            .and_then(|page| page.get("hasMore"))
+            .is_none_or(|flag| flag.as_bool().unwrap_or_else(|| value_to_i64(flag) == Some(1))),
+    })
+}
+
+fn chat_item_id(item: &Value) -> Option<i64> {
+    let inner = item.get("text").and_then(|text| text.get("data"));
+    [inner, Some(item)]
+        .into_iter()
+        .flatten()
+        .find_map(|item| map_i64(item.as_object()?, MESSAGE_ID_KEYS))
+}
+
 fn collect_chat_items<'a>(value: &'a Value, output: &mut Vec<&'a Value>) {
     match value {
         Value::Array(items) => {
@@ -1390,7 +1713,10 @@ fn collect_chat_items<'a>(value: &'a Value, output: &mut Vec<&'a Value>) {
                 || object.contains_key("fromU")
                 || object.contains_key("uidFrom")
                 || object.contains_key("fromD")
-                || object.contains_key("dName");
+                || object.contains_key("dName")
+                || object.contains_key("cliMsgId")
+                || object.contains_key("cmi")
+                || object.contains_key("gmi");
             if looks_like_message {
                 output.push(value);
                 return;
@@ -1453,8 +1779,8 @@ fn parse_chat_item(
     if ts_ms > 0 && ts_ms < 1_000_000_000_000 {
         ts_ms *= 1000;
     }
-    let id = map_i64(inner, &["id", "msgId", "globalMsgId", "gmi"])
-        .or_else(|| map_i64(item_object, &["id", "msgId", "globalMsgId", "gmi"]))
+    let id = map_i64(inner, MESSAGE_ID_KEYS)
+        .or_else(|| map_i64(item_object, MESSAGE_ID_KEYS))
         .unwrap_or(0);
     let cli_id = map_i64(inner, &["cliMsgId", "cmi"])
         .or_else(|| map_i64(item_object, &["cliMsgId", "cmi"]))
@@ -1467,6 +1793,14 @@ fn parse_chat_item(
         .unwrap_or_default();
     let iv = map_text(inner, &["iv"]).or_else(|| map_text(item_object, &["iv"]));
     let text = decrypt_chat_text(&raw_text, iv.as_deref(), mcrypt, crypt_key);
+    // Photos keep their addresses in `attach`; stickers can be in the message content instead.
+    let picture = ["attach", "content", "msg"]
+        .into_iter()
+        .filter_map(|key| inner.get(key).or_else(|| item_object.get(key)))
+        .map(|attachment| picture_url(&kind, attachment))
+        .chain([picture_url(&kind, &Value::from(text.as_str()))])
+        .find(|url| !url.is_empty())
+        .unwrap_or_default();
     let sender_name = map_text(inner, &["fromD", "dName"])
         .or_else(|| map_text(item_object, &["fromD", "dName"]))
         .unwrap_or_default();
@@ -1499,6 +1833,71 @@ fn parse_chat_item(
         sender_name,
         text,
         kind,
+        picture,
+    })
+}
+
+/// Address of the photo or sticker described by `attachment`, an object or its JSON text.
+pub fn picture_url(kind: &str, attachment: &Value) -> String {
+    let object = |value: &Value| match value {
+        Value::Object(object) => Some(object.clone()),
+        Value::String(text) => serde_json::from_str(text).ok(),
+        _ => None,
+    };
+    let is_sticker = matches!(kind, "chat.sticker" | "sticker");
+    if !is_sticker && !matches!(kind, "chat.photo" | "photo") {
+        return String::new();
+    }
+    let Some(attachment) = object(attachment) else {
+        return String::new();
+    };
+    let params = attachment.get("params").and_then(object).unwrap_or_default();
+    let links = || {
+        [&attachment, &params].into_iter().flat_map(|object| {
+            ["href", "normalUrl", "url", "thumb", "thumbUrl"]
+                .into_iter()
+                .filter_map(|key| map_text(object, &[key]))
+        })
+    };
+    // Stickers can also arrive as a photo that links to a strip of animation frames.
+    let linked_sticker = || {
+        links().filter(|link| link.contains("/emoticon/")).find_map(|link| {
+            let id = link.split_once("eid=")?.1.split('&').next()?;
+            id.parse::<i64>().ok()
+        })
+    };
+    let sticker = is_sticker
+        .then(|| map_i64(&attachment, &["id", "stickerId", "eid"]))
+        .flatten()
+        .or_else(linked_sticker)
+        .filter(|id| *id > 0);
+    if let Some(id) = sticker {
+        let category = map_i64(&attachment, &["catId", "cateId"]).unwrap_or(0);
+        return if category == 0 && is_sticker && id <= 30 {
+            format!("https://stc-chat.zdn.vn/images/stickers/default/thumb/{id}.png")
+        } else {
+            format!("https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid={id}&size=130")
+        };
+    }
+    links()
+        .map(|link| {
+            let link = link.trim().replacen("http://", "https://", 1);
+            // Group photos come with a path that Zalo's server does not have.
+            if link.contains("zpg") { link.replacen(".zdn.vn/jpg/", ".zdn.vn/", 1) } else { link }
+        })
+        .find(|link| is_zalo_host(link))
+        .unwrap_or_default()
+}
+
+/// The sender chooses the link, and loading it from elsewhere would show them this phone's address.
+fn is_zalo_host(link: &str) -> bool {
+    reqwest::Url::parse(link).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str().is_some_and(|host| {
+                [".zdn.vn", ".zadn.vn", ".dlfl.vn", ".zalo.me", ".zaloapp.com"]
+                    .iter()
+                    .any(|domain| host.ends_with(domain))
+            })
     })
 }
 
@@ -1593,6 +1992,7 @@ pub fn build_chat_previews(
             last_ts_ms: last.ts_ms,
             thread_id,
             is_group: last.is_group,
+            messages,
         });
     }
     previews.sort_by(|left, right| {
@@ -1606,11 +2006,20 @@ pub fn build_chat_previews(
 }
 
 fn chat_preview_text(message: &ChatMessage) -> String {
+    chat_message_text(message)
+        .chars()
+        .take(160)
+        .collect::<String>()
+        .replace('\n', " ")
+}
+
+pub fn chat_message_text(message: &ChatMessage) -> String {
     let text = message.text.trim();
-    if !text.is_empty() {
-        return text.chars().take(160).collect::<String>().replace('\n', " ");
-    }
     let kind = message.kind.to_ascii_lowercase();
+    // Attachments can carry their metadata as a JSON string in the text field.
+    if !text.is_empty() && (kind == "webchat" || !text.starts_with('{')) {
+        return text.to_string();
+    }
     match kind.as_str() {
         "webchat" => "[Message]",
         "chat.photo" | "photo" => "[Photo]",
@@ -1647,6 +2056,19 @@ fn i64_field(value: &Value, keys: &[&str]) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outgoing_text_can_be_read_back() {
+        let key = b"0123456789abcdef";
+        let single = outgoing_text("Xin chào 👋", false, key).unwrap();
+        assert_eq!((single.cmd, single.sub_cmd, &single.body[..4]), (113, 41, &[41, 0, 0, 1][..]));
+        let wire = base64::engine::general_purpose::STANDARD.encode(&single.body[3..]);
+        assert_eq!(decrypt_chat_text(&wire, None, 1, key), "Xin chào 👋");
+        assert!(outgoing_text(&"a".repeat(70_000), false, key).is_err());
+
+        let group = outgoing_text("hi", true, key).unwrap();
+        assert_eq!((group.cmd, group.sub_cmd, group.body), (201, 1, b"hi".to_vec()));
+    }
 
     #[test]
     fn phone_normalization() {
@@ -1770,7 +2192,7 @@ mod tests {
     }
 
     #[test]
-    fn avatar_decoding_shrinks_and_rejects_bad_images() {
+    fn picture_decoding_shrinks_and_rejects_bad_images() {
         let png = |width, height| {
             let mut bytes = std::io::Cursor::new(Vec::new());
             image::RgbaImage::new(width, height)
@@ -1778,9 +2200,10 @@ mod tests {
                 .unwrap();
             bytes.into_inner()
         };
-        assert_eq!(decode_avatar(&png(320, 320)).unwrap().dimensions(), (160, 160));
-        assert!(decode_avatar(&png(MAX_AVATAR_SIDE + 1, 1)).is_err());
-        assert!(decode_avatar(b"<html>not a picture</html>").is_err());
+        assert_eq!(decode_picture(&png(320, 320), 160).unwrap().dimensions(), (160, 160));
+        assert_eq!(decode_picture(&png(130, 65), 160).unwrap().dimensions(), (130, 65));
+        assert!(decode_picture(&png(MAX_PICTURE_SIDE + 1, 1), 160).is_err());
+        assert!(decode_picture(b"<html>not a picture</html>", 160).is_err());
     }
 
     #[test]
@@ -1837,12 +2260,88 @@ mod tests {
             .unwrap();
         assert_eq!(direct.title, "An");
         assert_eq!(direct.preview, "my reply");
+        let texts: Vec<String> = direct.messages.iter().map(chat_message_text).collect();
+        assert_eq!(texts, ["hello", "my reply"]);
         let group = previews
             .iter()
             .find(|preview| preview.thread_id == 900)
             .unwrap();
         assert_eq!(group.title, "Team");
         assert_eq!(group.preview, "group hello");
+    }
+
+    #[test]
+    fn older_group_page_uses_its_own_group_and_counts_hidden_items() {
+        let data = json!({"groupMessages": [
+            {"gid": "8", "messages": [{"msgId": "1", "uidFrom": "5", "content": "other group"}]},
+            {"gid": "7", "hasMore": 1, "messages": [
+                {"msgId": "31", "uidFrom": "5", "dName": "An", "content": "hi", "ts": "1700000000001"},
+                {"msgId": "32", "uidFrom": "42", "content": "mine", "ts": "1700000000002"},
+                {"msgId": "30", "uidFrom": "5", "msgType": "chat.reaction", "content": "x"},
+            ]},
+        ]});
+        let page = parse_older_page(&data, 7, true, 42, &[]).unwrap();
+        let ids: Vec<i64> = page.messages.iter().map(|message| message.id).collect();
+        assert_eq!(ids, [31, 32]);
+        assert!(page.messages.iter().all(|message| message.is_group && message.thread_id == 7));
+        assert!(page.messages[1].is_self);
+        assert_eq!((page.oldest_id, page.has_more), (Some(30), true));
+
+        let end = parse_older_page(&Value::Null, 7, true, 42, &[]).unwrap();
+        assert!(end.messages.is_empty() && end.oldest_id.is_none());
+        assert!(parse_older_page(&json!({"other": []}), 7, true, 42, &[]).is_err());
+    }
+
+    #[test]
+    fn message_text_keeps_lines_and_hides_attachment_json() {
+        let message = |kind: &str, text: &str| ChatMessage {
+            id: 1,
+            cli_id: 1,
+            thread_id: 200,
+            is_group: false,
+            is_self: false,
+            ts_ms: 1,
+            sender_name: String::new(),
+            text: text.to_string(),
+            kind: kind.to_string(),
+            picture: String::new(),
+        };
+        assert_eq!(chat_message_text(&message("webchat", "a\nb")), "a\nb");
+        assert_eq!(chat_preview_text(&message("webchat", "a\nb")), "a b");
+        assert_eq!(chat_message_text(&message("webchat", "{x}")), "{x}");
+        assert_eq!(chat_message_text(&message("chat.photo", "{\"href\":1}")), "[Photo]");
+        assert_eq!(chat_message_text(&message("chat.sticker", "")), "[Sticker]");
+    }
+
+    #[test]
+    fn pictures_come_only_from_zalo() {
+        let sticker = |id: i64| {
+            format!("https://zalo-api.zadn.vn/api/emoticon/sticker/webpc?eid={id}&size=130")
+        };
+        let photo = |link: &str| picture_url("chat.photo", &json!({"href": link}));
+        assert_eq!(photo("http://a.zdn.vn/1.jpg"), "https://a.zdn.vn/1.jpg");
+        assert_eq!(photo("https://f64-zpg-r.zdn.vn/jpg/1/a.jpg"), "https://f64-zpg-r.zdn.vn/1/a.jpg");
+        assert_eq!(photo("https://zalo-api.zadn.vn/api/emoticon/sprite?eid=5&size=130"), sticker(5));
+        for link in ["https://evil.test/a.zdn.vn", "https://a.zdn.vn@evil.test/", "https://evilzdn.vn/", "x"] {
+            assert_eq!(photo(link), "");
+        }
+        let params = json!({"href": "", "params": "{\"normalUrl\":\"https://a.zdn.vn/2.jpg\"}"});
+        assert_eq!(picture_url("chat.photo", &params), "https://a.zdn.vn/2.jpg");
+        assert_eq!(picture_url("webchat", &json!({"href": "https://a.zdn.vn/1.jpg"})), "");
+        assert_eq!(
+            picture_url("chat.sticker", &json!({"id": 12, "catId": 0})),
+            "https://stc-chat.zdn.vn/images/stickers/default/thumb/12.png"
+        );
+
+        let messages = parse_chat_messages(
+            &json!({"msg": [{"text": {"type": "chat.sticker", "data": {
+                "id": 1, "fromU": 5, "to": 42, "ts": 1, "attach": "", "msg": "{\"id\":23456,\"catId\":102}"
+            }}}]}),
+            42,
+            &HashSet::new(),
+            &[],
+        );
+        assert_eq!(messages[0].picture, sticker(23456));
     }
 
     #[test]
@@ -1893,9 +2392,49 @@ mod tests {
             aes256_cbc_encrypt(serde_json::to_string(&payload).unwrap().as_bytes(), key.as_bytes())
                 .unwrap();
         let encoded = base64::engine::general_purpose::STANDARD.encode(encrypted);
-        let decoded = decrypt_noised_group_data(&encoded, uid, public_key).unwrap();
+        let decoded = decrypt_noised_group_data(&encoded, uid, &public_key.to_string()).unwrap();
         let groups = parse_group_infos(&decoded);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].name, "Team");
+    }
+
+    #[test]
+    fn group_members_are_merged_ordered_and_hidden() {
+        let group = |lock: Value| {
+            json!({
+                "groupId": 900, "creatorId": "3", "totalMembers": 5,
+                "admins": [{"id": 2, "dName": "Binh"}, {"id": 3, "dName": "Chi"}],
+                "currentMems": [
+                    {"id": 1, "dName": "An"}, {"id": "2", "dName": "Binh"}, {"id": 4, "dName": ""}
+                ],
+                "setting": lock
+            })
+        };
+        let rows = |list: &GroupMembers| -> Vec<(i64, &'static str)> {
+            list.members.iter().map(|member| (member.id, member.role)).collect()
+        };
+
+        let open = parse_group_members(&group(json!({"lockViewMember": 0})), 1).unwrap();
+        assert_eq!(rows(&open), [(3, "Owner"), (2, "Admin"), (1, ""), (4, "")]);
+        assert_eq!((open.received, open.total, open.hidden), (4, 5, false));
+        assert_eq!(open.members[3].name, "UID 4");
+
+        for lock in [json!({"lockViewMember": 1}), json!("{\"lockViewMember\":1}")] {
+            let member = parse_group_members(&group(lock.clone()), 1).unwrap();
+            assert_eq!(rows(&member), [(3, "Owner"), (2, "Admin"), (1, "")]);
+            assert_eq!((member.received, member.hidden), (4, true));
+            assert_eq!(parse_group_members(&group(lock.clone()), 2).unwrap().members.len(), 4);
+            assert_eq!(parse_group_members(&group(lock), 3).unwrap().members.len(), 4);
+        }
+        assert!(parse_group_members(&json!({"groupId": 900}), 1).is_none());
+    }
+
+    #[test]
+    fn noised_group_info_key_includes_the_group_id() {
+        let key = md5_hex(b"100900123456789");
+        let encrypted = aes256_cbc_encrypt(br#"{"groupId":900}"#, key.as_bytes()).unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(encrypted);
+        let decoded = decrypt_noised_group_data(&encoded, 100, "900123456789").unwrap();
+        assert_eq!(decoded["groupId"], 900);
     }
 }

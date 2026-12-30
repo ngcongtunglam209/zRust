@@ -1,4 +1,7 @@
+mod backup;
+mod history;
 mod mobile;
+mod socket;
 mod store;
 
 #[cfg(target_os = "android")]

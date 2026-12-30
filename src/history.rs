@@ -1,0 +1,290 @@
+//! Messages kept on this phone, because Zalo only returns the latest few on each load.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::mobile::ChatMessage;
+
+/// Zalo's fixed account ID for the My Cloud conversation.
+pub const MY_CLOUD: i64 = 204_278_670;
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct History {
+    pub uid: i64,
+    pub messages: Vec<ChatMessage>,
+    /// By conversation: nothing is missing between this message ID and the newest message.
+    /// Anything older stays hidden until paging reaches it, so a hole is never shown as complete.
+    pub starts: HashMap<i64, i64>,
+    /// Whether the messages were saved by a version that keeps picture addresses.
+    #[serde(default)]
+    pub pictures: bool,
+}
+
+/// Zalo's app pages back only in groups and My Cloud.
+pub fn loads_older(thread_id: i64, is_group: bool) -> bool {
+    is_group || thread_id == MY_CLOUD
+}
+
+impl History {
+    /// Messages saved by an older version have no picture addresses. Forgetting `starts` makes
+    /// paging fetch them again; the held messages stay.
+    pub fn refetch_for_pictures(&mut self) {
+        if !self.pictures {
+            self.starts.clear();
+            self.pictures = true;
+        }
+    }
+
+    /// Call before replacing `messages`: `latest` has to be compared with what was held until now.
+    pub fn note_latest(&mut self, latest: &[ChatMessage]) {
+        let mut oldest: HashMap<i64, i64> = HashMap::new();
+        for message in latest {
+            if message.id > 0 && loads_older(message.thread_id, message.is_group) {
+                let id = oldest.entry(message.thread_id).or_insert(message.id);
+                *id = message.id.min(*id);
+            }
+        }
+        for (thread_id, oldest) in oldest {
+            let joined = self.starts.get(&thread_id).is_some_and(|start| {
+                self.messages.iter().any(|held| {
+                    held.thread_id == thread_id && held.id >= oldest.max(*start)
+                        && latest.iter().any(|new| new.thread_id == thread_id && new.id == held.id)
+                })
+            });
+            if !joined {
+                self.starts.insert(thread_id, oldest);
+            }
+        }
+    }
+
+    /// Adds one-to-one messages that only the chat socket delivers. Groups and My Cloud come from
+    /// the inbox reload, where `note_latest` can see whether something is missing.
+    pub fn add_pushed(&mut self, pushed: Vec<ChatMessage>) {
+        for message in pushed {
+            // A message sent from this phone is saved before its server ID is known.
+            let mut known = self.messages.iter_mut().find(|held| {
+                held.thread_id == message.thread_id
+                    && if message.id > 0 && held.id > 0 {
+                        held.id == message.id
+                    } else {
+                        held.cli_id == message.cli_id && held.is_self == message.is_self
+                    }
+            });
+            if let Some(held) = known.as_deref_mut().filter(|held| held.picture.is_empty()) {
+                held.picture.clone_from(&message.picture);
+            }
+            match known {
+                Some(held) if held.id <= 0 => held.id = message.id,
+                Some(_) => {}
+                None if loads_older(message.thread_id, message.is_group) => {}
+                None => self.messages.push(message),
+            }
+        }
+    }
+
+    /// Newest message ID that `add_pushed` keeps, to ask for what came after it.
+    pub fn newest_pushed(&self) -> i64 {
+        self.messages
+            .iter()
+            .filter(|message| !loads_older(message.thread_id, message.is_group))
+            .map(|message| message.id)
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn shows(&self, message: &ChatMessage) -> bool {
+        message.id <= 0
+            || self.starts.get(&message.thread_id).is_none_or(|start| message.id >= *start)
+    }
+
+    /// Shown messages of one conversation, oldest first.
+    pub fn thread(&self, thread_id: i64) -> Vec<ChatMessage> {
+        let mut messages: Vec<ChatMessage> = self
+            .messages
+            .iter()
+            .filter(|message| message.thread_id == thread_id && self.shows(message))
+            .cloned()
+            .collect();
+        messages.sort_by_key(|message| (message.ts_ms, message.id, message.cli_id));
+        messages
+    }
+
+    /// Client and global ID to page back from.
+    pub fn cursor(&self, thread_id: i64) -> Option<(i64, i64)> {
+        let held = || {
+            self.messages.iter().filter(|message| message.thread_id == thread_id && message.id > 0)
+        };
+        let id = match self.starts.get(&thread_id) {
+            Some(start) => *start,
+            None => held().map(|message| message.id).min()?,
+        };
+        let cli_id = held().find(|message| message.id == id).map_or(0, |message| message.cli_id);
+        Some((cli_id, id))
+    }
+
+    /// Adds a page requested from `cursor`. `oldest_id` also counts messages that are not shown.
+    /// Returns whether older messages became visible.
+    pub fn add_older(
+        &mut self,
+        thread_id: i64,
+        cursor: i64,
+        page: Vec<ChatMessage>,
+        oldest_id: i64,
+        finished: bool,
+    ) -> bool {
+        // A live update can move the start while the page is loading; this page is then below a hole.
+        let current = self.cursor(thread_id).is_some_and(|(_, id)| id == cursor);
+        for message in page {
+            match self
+                .messages
+                .iter_mut()
+                .find(|held| held.thread_id == thread_id && held.id == message.id)
+            {
+                Some(held) => *held = message,
+                None => self.messages.push(message),
+            }
+        }
+        if !current {
+            return false;
+        }
+        let mut start = cursor.min(oldest_id);
+        if finished {
+            // Zalo has nothing older, so whatever this phone still holds is all there is.
+            start = self
+                .messages
+                .iter()
+                .filter(|message| message.thread_id == thread_id && message.id > 0)
+                .map(|message| message.id)
+                .fold(start, i64::min);
+        }
+        self.starts.insert(thread_id, start);
+        self.messages
+            .iter()
+            .any(|message| message.thread_id == thread_id && (start..cursor).contains(&message.id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GROUP: i64 = 7;
+
+    fn messages(thread_id: i64, ids: impl IntoIterator<Item = i64>) -> Vec<ChatMessage> {
+        ids.into_iter()
+            .map(|id| ChatMessage {
+                id,
+                cli_id: id + 1000,
+                thread_id,
+                is_group: thread_id == GROUP,
+                is_self: false,
+                ts_ms: id,
+                sender_name: String::new(),
+                text: String::new(),
+                kind: String::new(),
+                picture: String::new(),
+            })
+            .collect()
+    }
+
+    fn shown(history: &History, thread_id: i64) -> Vec<i64> {
+        history.thread(thread_id).iter().map(|message| message.id).collect()
+    }
+
+    fn load_latest(history: &mut History, latest: Vec<ChatMessage>) {
+        history.note_latest(&latest);
+        for message in latest {
+            if !history.messages.iter().any(|held| held.id == message.id) {
+                history.messages.push(message);
+            }
+        }
+    }
+
+    #[test]
+    fn messages_saved_without_pictures_get_them_when_paged_again() {
+        let mut history = History {
+            messages: messages(GROUP, 1..=12),
+            starts: HashMap::from([(GROUP, 1)]),
+            ..History::default()
+        };
+        history.refetch_for_pictures();
+        load_latest(&mut history, messages(GROUP, 11..=12));
+        assert_eq!(shown(&history, GROUP), [11, 12]);
+
+        let mut page = messages(GROUP, 5..=10);
+        page[0].picture = "sticker".into();
+        assert!(history.add_older(GROUP, 11, page, 5, true));
+        assert_eq!(shown(&history, GROUP), (1..=12).collect::<Vec<_>>());
+        assert_eq!(history.thread(GROUP)[4].picture, "sticker");
+
+        history.refetch_for_pictures();
+        assert_eq!(history.starts[&GROUP], 1);
+    }
+
+    #[test]
+    fn hole_after_time_away_stays_hidden_until_paged_through() {
+        let mut history = History::default();
+        load_latest(&mut history, messages(GROUP, 10..=12));
+        load_latest(&mut history, messages(GROUP, 12..=14));
+        assert_eq!(shown(&history, GROUP), [10, 11, 12, 13, 14]);
+
+        load_latest(&mut history, messages(GROUP, 20..=21));
+        assert_eq!(shown(&history, GROUP), [20, 21]);
+        assert_eq!(history.cursor(GROUP), Some((1020, 20)));
+
+        assert!(history.add_older(GROUP, 20, messages(GROUP, 13..=19), 13, false));
+        assert_eq!(shown(&history, GROUP), (13..=21).collect::<Vec<_>>());
+        // The server kept nothing below 13, but this phone did.
+        assert!(history.add_older(GROUP, 13, Vec::new(), 13, true));
+        assert_eq!(shown(&history, GROUP), (10..=21).collect::<Vec<_>>());
+        assert!(!history.add_older(GROUP, 10, Vec::new(), 10, true));
+    }
+
+    #[test]
+    fn page_that_raced_a_live_update_does_not_close_the_hole() {
+        let mut history = History::default();
+        load_latest(&mut history, messages(GROUP, 10..=12));
+        load_latest(&mut history, messages(GROUP, 20..=21));
+        assert!(!history.add_older(GROUP, 10, messages(GROUP, 8..=9), 8, false));
+        assert_eq!(shown(&history, GROUP), [20, 21]);
+    }
+
+    #[test]
+    fn page_without_visible_messages_still_moves_the_cursor() {
+        let mut history = History::default();
+        load_latest(&mut history, messages(MY_CLOUD, 10..=12));
+        assert!(!history.add_older(MY_CLOUD, 10, Vec::new(), 5, false));
+        assert_eq!(history.cursor(MY_CLOUD), Some((0, 5)));
+    }
+
+    #[test]
+    fn pushed_messages_are_kept_once_and_only_for_one_to_one_chats() {
+        let mut history = History::default();
+        history.add_pushed(messages(9, 1..=2));
+        history.add_pushed(messages(9, 2..=3));
+        history.add_pushed(messages(GROUP, 50..=50));
+        history.add_pushed(messages(MY_CLOUD, 60..=60));
+        assert_eq!(shown(&history, 9), [1, 2, 3]);
+        assert_eq!(history.messages.len(), 3);
+        assert_eq!(history.newest_pushed(), 3);
+
+        let mut sent = messages(9, 4..=4);
+        sent[0].id = 0;
+        history.add_pushed(sent);
+        history.add_pushed(messages(9, 4..=4)); // Zalo sends it back with its ID
+        assert_eq!(shown(&history, 9), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn one_to_one_messages_are_always_shown_and_survive_saving() {
+        let mut history = History { uid: 1, ..History::default() };
+        load_latest(&mut history, messages(9, 1..=2));
+        load_latest(&mut history, messages(9, 8..=9));
+        load_latest(&mut history, messages(GROUP, 20..=21));
+        let saved = serde_json::to_vec(&history).unwrap();
+        let restored: History = serde_json::from_slice(&saved).unwrap();
+        assert!(restored == history);
+        assert_eq!(shown(&restored, 9), [1, 2, 8, 9]);
+    }
+}

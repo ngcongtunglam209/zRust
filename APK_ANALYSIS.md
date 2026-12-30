@@ -156,3 +156,62 @@ preview construction. A real login with the H5 friend challenge, final account
 verification, and the mobile inbox load have been performed; native
 security-question, captcha, and deeper chat-history branches still need
 live-account coverage.
+
+### Chat socket (live updates, 2026-12-30)
+
+The login response's `socketServers` (`host`, `port`, `pubKey`) and `keySet` are
+enough to open the chat socket. Framing and encryption follow the two reference
+clients: a pseudo-HTTP preamble, then command 1/5 sealed with the key set and
+again with an X25519 key; later frames use the key set only. The APK builds this
+packet in native code, so platform type `1`, the bare model name as device
+string and network type `1` are assumptions. Zalo accepted them on the phone,
+and answered command 2/2 pings. Opening a second socket for the same session
+makes Zalo push command 3 to the first one and close it.
+
+A one-to-one message arrived as command 101, but `femc` and `preload` still
+returned the same messages afterwards, so such messages have to be read from the
+socket. Command 121 with the newest known message ID (8 bytes) and a page size
+(1 byte) asks for missed ones. Zalo answered with `e`, `hasMore`, `last`,
+`lastMsgId` and `msg[]{text,ts}`. The first answer ignores the given ID: it repeats
+every message that was never confirmed as delivered, and zrust confirms none.
+
+### Older messages (read from the APK, 2026-12-30)
+
+Live on the phone, `mfetch` returned page after page of 49 older group messages.
+My Cloud's `femc` returned an empty page with `hasMore=false`, so its paging
+direction is still unproven.
+
+- `pxk.a(isGroup, isMyCloud)` gates paging in the chat view, so the APK pages
+  back only in groups and My Cloud (`204278670`), never in one-to-one chats.
+- Groups: `qyk.o` sends `POST fe-gr-chat.zalo.me/api/cm/mfetch` with
+  `data = {gIds: [{gId, fGmi, fCmi, tGmi, tCmi, load: 1}]}`. `gId` is a string
+  and unset bounds are omitted. `nxk.f()` treats a gap as valid only when the
+  `t` ID is lower than the `f` ID, so `f` is the newer end. ZolaKit sends the
+  opposite. The reply is `{groupMessages: [{gid, messages, hasMore}]}`
+  (`sxf.t`).
+- My Cloud: `oxv.j1` sends `/api/cm/femc` with `lastClientMsgId` and
+  `lastGlobalMsgId` of the message to page back from. The reply is
+  `{msg, hasMore, lastClientMsgId, lastMsgId, isOld}` (`wjm.a`).
+- The APK can also ask over the chat socket: command 1853 (1854 when a reply
+  had `isOld`), sub-command 2, with user type 5 for a person or 6 for a group
+  (`oxv.K0`, `oxv.L0`). zrust does not use it.
+- Tested live on 2026-12-30: 1853 with type 6 returned 50 older group messages.
+  With type 5 and a friend's ID, Zalo answered code 0 but ignored the ID and
+  returned the account's own My Cloud messages, from two different cursors. So
+  the server gives no older one-to-one messages this way; the APK keeps them in
+  its local database and restores them from a backup. Check `to` before trusting
+  a type 5 answer.
+
+### Sending text
+
+`oxv.B3` in the APK and both reference clients build the same body: sub-command
+(u16), property count (u8), properties, then the text. Encrypted one-to-one text
+is `1`, a 16-byte IV, the length (u16) and AES-128-CBC with `CrypKey`, under
+command 113 and sub-command 41. Plain group text is command 201, sub-command 1,
+without that prefix. The 36-byte header adds the recipient ID, its type (3 user,
+4 group) and the client message ID. zrust sends no optional properties.
+
+In a live run Zalo answered command 113 with message type 4, code 0, the same
+sequence number and no body. A My Cloud message was in `femc` right after; for
+one-to-one messages command 102 (delivery update) followed. Command 201 to
+a group was answered the same way.

@@ -7,6 +7,14 @@ Zalo's protocol is undocumented and can change or lock accounts that use
 third-party clients. Use it only on an account you can afford to lose and only
 where you are authorised to do so.
 
+## No trackers
+
+zrust does not and will not include ads, analytics, crash reporting or any other
+tracker. It connects only to servers used for sign-in and chat. Sign-in
+requires registering a device ID with Zalo; zrust uses a random one, not your
+phone's advertising ID or IMEI. Zalo can still see what reaches its servers, such
+as your account, IP address and messages.
+
 ## What works in this milestone
 
 - Android app with a touch UI built in Rust using Slint.
@@ -21,16 +29,34 @@ where you are authorised to do so.
 - Captcha image display and retry when Zalo returns a captcha bitmap.
 - Main screen after sign-in showing recent conversations and their latest
   message preview (groups and one-to-one threads), with a refresh action.
+- Tap a conversation to read its messages (photos and
+  stickers are shown; files, voice and video are labels). In groups and My Cloud, scrolling near the top loads older messages,
+  as far back as Zalo's server keeps them. This is tested on a real group; My
+  Cloud answered that it had nothing older.
+- Loaded messages are saved in the app's private data directory, unencrypted.
+  One-to-one chats have no older-message loading, because Zalo's own app only
+  does this for groups and My Cloud; their history builds up from what this app
+  has loaded.
+- Live updates while the app is on screen: it stays connected to Zalo's chat
+  socket and updates the inbox and the open conversation when Zalo signals a new
+  message. One-to-one messages sent while it was closed are requested on connect. There are no background notifications, and no "received" or "seen"
+  receipts are sent.
+- Send text messages in one-to-one chats, My Cloud and groups. A message counts as
+  sent only when Zalo confirms it.
+- Group member list with the owner and admins marked. If a group hides its
+  members, people who are not the owner or an admin see only the owner, admins
+  and themselves.
 - Mobile message decryption using the session's `CrypKey`, and saved mobile
   device state for chat requests.
 - Mobile session saved in the app's private data directory and restored on the
   next launch (not revalidated against Zalo until a future feature uses it).
-- "Forget local session" removes the saved session from the phone only; it does
+- "Forget local session" removes the saved session and messages from the phone only; it does
   not call the server logout endpoint.
 
 The current build does not support QR fallback, SMS OTP, password reset,
-registration, enterprise login, opening a conversation's message history,
-sending messages, media loading, or two-factor flows not represented by the
+registration, enterprise login, older one-to-one history, sending anything
+other than text,
+media loading, or two-factor flows not represented by the
 challenges above. Zalo may still reject an untrusted device or require a flow
 this build does not implement; in that case it shows Zalo's error and asks you
 to start over.
@@ -49,8 +75,11 @@ and H5 flow cross-checked against the MIT-licensed reference implementation at
 - Zalo's H5 `/verify/v3/api/...` endpoints when Zalo asks to verify friends
 - `POST https://fe-mc.chat.zalo.me/api/cm/femc` (recent one-to-one messages)
 - `POST https://fe-gr-chat.zalo.me/api/preload` (recent conversation previews)
+- `POST https://fe-gr-chat.zalo.me/api/cm/mfetch` (older group messages)
 - `GET  https://group.api.zaloapp.com/group/list` (group names)
+- `GET  https://group.api.zaloapp.com/group/info` (group members)
 - `GET  https://tapi.api.zaloapp.com/api/contact/getProfile` (one-to-one titles)
+- Zalo's chat socket (TCP, servers from the login response) for live updates
 
 Requests use Android app type `2`, `client_type=1`, distributor `GOO`, app
 version `261202911`, an Android device profile, and encrypted parameters signed
@@ -72,8 +101,8 @@ The app ID is `app.zrust.unofficial`. It is not Zalo's `com.zing.zalo` ID.
 
 ## Current artifact
 
-- APK: `dist\zrust.apk` (8,729,050 bytes)
-- SHA-256: `C1B33C90F840283074781198398FB642D43BF100FE3497D1D0E581C0D1E15931`
+- APK: `dist\zrust.apk` (8,978,906 bytes)
+- SHA-256: `1F3621EF75B84EF555DCB4C96B0D660D8E02E13384132DFC066B6541832046D0`
 - ABI: `arm64-v8a`
 - Android: minSdk 26 (8.0), targetSdk 34
 - Signed with APK Signature Scheme v2 and v3 using the local debug key
@@ -136,8 +165,8 @@ cargo test
 
 Host tests cover password encryption padding and key derivation, ZAID signatures,
 request signatures, phone normalization, challenge parsing, mobile chat request
-data decryption, message parsing, group preview construction, and private file
-handling. The release APK is checked with `apksigner verify` and
+data decryption, message parsing, group preview construction, private file
+handling, and a chat-socket sign-in against a local fake server. The release APK is checked with `apksigner verify` and
 `aapt2 dump badging`. Android-specific behaviour still needs the connected phone.
 
 ## Licensing

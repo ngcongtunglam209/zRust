@@ -1,7 +1,9 @@
 use crate::{
+    history::{self, History},
     mobile::{
-        self, Choice, MobileClient, MobileDevice, Question,
+        self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Question,
     },
+    socket::{self, ChatSocket, Event, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
 };
 use base64::Engine as _;
@@ -11,18 +13,53 @@ use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
 use std::{
-    collections::HashSet,
+    cell::RefCell,
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock},
+    time::Duration,
 };
-use tokio::runtime::Runtime;
+use tokio::{
+    runtime::Runtime,
+    sync::{mpsc, oneshot, watch},
+    time::{Instant, sleep, sleep_until, timeout},
+};
 
 slint::include_modules!();
 
 const SESSION_FILE: &str = "zalo-session.json";
 const DEVICE_ID_FILE: &str = "mobile-advertising-id";
+const HISTORY_FILE: &str = "messages.json";
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+static LIVE: LazyLock<watch::Sender<Live>> = LazyLock::new(Default::default);
+/// The account's messages, also saved in `HISTORY_FILE`.
+static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(Default::default);
+
+/// Messages for the open chat socket. Sending fails once that socket is closed.
+static OUTBOX: Mutex<Option<mpsc::UnboundedSender<Outgoing>>> = Mutex::new(None);
+
+/// Pictures kept in memory; about 50 MB of photos at most.
+const HELD_PICTURES: usize = 40;
+
+thread_local! {
+    /// By address, oldest first. `None` while loading.
+    static PICTURES: RefCell<VecDeque<(SharedString, Option<Image>)>> = const { RefCell::new(VecDeque::new()) };
+}
+
+struct Outgoing {
+    thread_id: i64,
+    is_group: bool,
+    text: String,
+    reply: oneshot::Sender<Result<(), String>>,
+}
+
+/// The chat socket is open only while both are true.
+#[derive(Default)]
+struct Live {
+    visible: bool,
+    signed_in: bool,
+}
 
 #[derive(Clone)]
 struct Env {
@@ -126,12 +163,13 @@ enum UiEvent {
         note: String,
     },
     Messages {
-        items: Vec<(String, String)>,
+        items: Vec<ChatPreview>,
         note: String,
     },
     MessagesFailed {
         message: String,
     },
+    Members(Result<GroupMembers, String>),
     Failed {
         message: String,
     },
@@ -142,7 +180,15 @@ pub fn run(app: slint::android::AndroidApp) {
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
     );
     let data_dir = app.internal_data_path();
-    slint::android::init(app).expect("initialize Slint Android backend");
+    slint::android::init_with_event_listener(app, |event| {
+        use slint::android::android_activity::{MainEvent, PollEvent};
+        match event {
+            PollEvent::Main(MainEvent::Start) => LIVE.send_modify(|live| live.visible = true),
+            PollEvent::Main(MainEvent::Stop) => LIVE.send_modify(|live| live.visible = false),
+            _ => {}
+        }
+    })
+    .expect("initialize Slint Android backend");
     RUNTIME
         .set(
             tokio::runtime::Builder::new_multi_thread()
@@ -171,8 +217,16 @@ pub fn run(app: slint::android::AndroidApp) {
     wire_callbacks(&ui, &env, &attempt);
     if ui.get_signed_in() {
         load_messages(ui.as_weak(), env.clone());
+        LIVE.send_modify(|live| live.signed_in = true);
     }
-    ui.run().expect("run Slint event loop");
+    let live = RUNTIME
+        .get()
+        .expect("runtime is initialized")
+        .spawn(keep_live(ui.as_weak(), env));
+    let result = ui.run();
+    // Android can reopen the activity in this process; a second socket would get the first one kicked.
+    live.abort();
+    result.expect("run Slint event loop");
 }
 
 fn prepare_env(data_dir: &Path) -> Result<Env, String> {
@@ -342,6 +396,36 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
     }
     {
         let weak = ui.as_weak();
+        let env = env.clone();
+        ui.on_load_members(move |group_id| load_members(weak.clone(), env.clone(), &group_id));
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_send_message(move |thread_id, is_group, text| {
+            if let Some(ui) = weak.upgrade() {
+                send_message(&ui, thread_id, is_group, &text);
+            }
+        });
+    }
+    match MobileClient::new() {
+        Ok(client) => {
+            let weak = ui.as_weak();
+            let client = Arc::new(client);
+            ui.on_picture(move |url, _version| picture(&weak, &client, url));
+        }
+        Err(error) => log::warn!("Could not start the picture client: {error}"),
+    }
+    {
+        let weak = ui.as_weak();
+        let env = env.clone();
+        ui.on_load_older(move |thread_id, is_group| {
+            if let Some(ui) = weak.upgrade() {
+                load_older(&ui, env.clone(), thread_id, is_group);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
         let data_dir = env.data_dir.clone();
         let attempt = attempt.clone();
         ui.on_forget_session(move || {
@@ -351,6 +435,7 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
             match std::fs::remove_file(data_dir.join(SESSION_FILE)) {
                 Ok(()) => {
                     lock(&attempt).clear();
+                    LIVE.send_modify(|live| live.signed_in = false);
                     ui.set_signed_in(false);
                     ui.set_account_id(SharedString::default());
                     ui.set_password(SharedString::default());
@@ -360,6 +445,7 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
                     ui.set_error(false);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    LIVE.send_modify(|live| live.signed_in = false);
                     ui.set_signed_in(false);
                     ui.set_account_id(SharedString::default());
                     ui.set_status("No saved session was found.".into());
@@ -368,7 +454,19 @@ fn wire_callbacks(ui: &AppWindow, env: &Env, attempt: &Arc<Mutex<Attempt>>) {
                 Err(error) => {
                     ui.set_status(format!("Could not remove the local session: {error}").into());
                     ui.set_error(true);
+                    return;
                 }
+            }
+            ui.set_messages(ModelRc::default());
+            ui.set_open_thread(MessageItem::default());
+            PICTURES.with_borrow_mut(VecDeque::clear);
+            // After the session is gone, so a load that is still running cannot save them again.
+            if let Err(error) = clear_history(&data_dir) {
+                ui.set_status(
+                    format!("Session removed, but saved messages could not be deleted: {error}")
+                        .into(),
+                );
+                ui.set_error(true);
             }
         });
     }
@@ -446,7 +544,7 @@ fn load_messages(weak: slint::Weak<AppWindow>, env: Env) {
         .expect("runtime is initialized")
         .spawn(async move {
             let event = match tokio::spawn(finish_load_messages(env)).await {
-                Ok(Ok((items, note))) => UiEvent::Messages { items, note },
+                Ok(Ok((items, note, _))) => UiEvent::Messages { items, note },
                 Ok(Err(message)) => UiEvent::MessagesFailed { message },
                 Err(error) => UiEvent::MessagesFailed {
                     message: format!("Message task failed: {error}"),
@@ -460,19 +558,468 @@ fn load_messages(weak: slint::Weak<AppWindow>, env: Env) {
         });
 }
 
-async fn finish_load_messages(env: Env) -> Result<(Vec<(String, String)>, String), String> {
+/// Keeps the chat socket open while the app is on screen, reconnecting with growing delays.
+async fn keep_live(weak: slint::Weak<AppWindow>, env: Env) {
+    let mut live = LIVE.subscribe();
+    let mut failures = 0;
+    loop {
+        wait_live(&mut live, true).await;
+        let started = Instant::now();
+        let error = tokio::select! {
+            Err(error) = run_live(&weak, &env, failures) => error,
+            _ = wait_live(&mut live, false) => {
+                failures = 0;
+                continue;
+            }
+        };
+        log::warn!("Live updates stopped: {error:?}");
+        if started.elapsed() > Duration::from_secs(60) {
+            failures = 0;
+        }
+        failures += 1;
+        let (note, delay) = match error {
+            SocketError::Rejected(code) => (
+                format!(
+                    "Live updates are off (Zalo error {code}). Sign in again to turn them on, or use Refresh."
+                ),
+                300,
+            ),
+            SocketError::Lost(_) => (
+                "Reconnecting for live updates. You can still use Refresh.".to_string(),
+                (1 << failures.min(6)).min(60),
+            ),
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if ui.get_signed_in() && !ui.get_busy() {
+                ui.set_status(note.into());
+                ui.set_error(false);
+            }
+        });
+        tokio::select! {
+            _ = sleep(Duration::from_secs(delay)) => {}
+            _ = wait_live(&mut live, false) => {}
+        }
+    }
+}
+
+async fn wait_live(live: &mut watch::Receiver<Live>, wanted: bool) {
+    let _ = live
+        .wait_for(|live| (live.visible && live.signed_in) == wanted)
+        .await;
+}
+
+async fn run_live(
+    weak: &slint::Weak<AppWindow>,
+    env: &Env,
+    attempt: usize,
+) -> Result<std::convert::Infallible, SocketError> {
+    let chat = read_chat_session(env).map_err(SocketError::Lost)?;
+    let config = chat.socket.as_ref().ok_or(SocketError::Rejected(0))?;
+    let mut socket = ChatSocket::connect(
+        config,
+        chat.uid,
+        &chat.session_key,
+        &env.advertising_id,
+        attempt,
+    )
+    .await?;
+    log::info!("Live updates connected");
+    let newest_saved = keep_pushed(env, &chat, Vec::new()).map_err(SocketError::Lost)?;
+    socket.request_missed(newest_saved, true).await?;
+    // Zalo resends every message we never confirmed, even saved ones, so page by its answers.
+    let mut missed_after = 0;
+    // The first reload catches anything that arrived while disconnected.
+    let mut reload_at = Some(Instant::now());
+    let (sender, mut outbox) = mpsc::unbounded_channel();
+    *lock(&OUTBOX) = Some(sender);
+    let mut unconfirmed = HashMap::new();
+    loop {
+        let wake = async {
+            tokio::select! {
+                Some(outgoing) = outbox.recv() => Some(outgoing),
+                _ = sleep_until(reload_at.unwrap_or_else(Instant::now)), if reload_at.is_some() => None,
+            }
+        };
+        let event = socket.next(wake).await?;
+        if let Event::Woken(Some(outgoing)) = event {
+            // The user was already told this one is unconfirmed, and may have sent it again.
+            if outgoing.reply.is_closed() {
+                continue;
+            }
+            let body = mobile::outgoing_text(&outgoing.text, outgoing.is_group, &chat.crypt_key);
+            let id = u32::try_from(outgoing.thread_id).map_err(|_| "Unknown recipient.".to_string());
+            match body.and_then(|body| Ok((id?, body))) {
+                Ok((id, body)) => {
+                    let sent_at = mobile::unix_ms() as i64;
+                    let to = Recipient { id, is_group: outgoing.is_group, message_id: sent_at };
+                    let seq = socket.send_message(to, &body).await?;
+                    let message = ChatMessage {
+                        id: 0,
+                        cli_id: sent_at,
+                        thread_id: outgoing.thread_id,
+                        is_group: outgoing.is_group,
+                        is_self: true,
+                        ts_ms: sent_at,
+                        sender_name: String::new(),
+                        text: outgoing.text,
+                        kind: "webchat".to_string(),
+                        picture: String::new(),
+                    };
+                    unconfirmed.insert(seq, (message, outgoing.reply));
+                }
+                Err(error) => {
+                    let _ = outgoing.reply.send(Err(error));
+                }
+            }
+            continue;
+        }
+        if let Event::Frame(frame) = event {
+            if frame.is_answer && unconfirmed.contains_key(&frame.seq) {
+                let code = match frame.code {
+                    0 => frame.body["error_code"].as_i64().unwrap_or(0),
+                    code => code as i64,
+                };
+                log::info!(
+                    "Send answer: command={}, receipt={}, code={code}, body={}",
+                    frame.cmd,
+                    frame.is_receipt,
+                    describe_object(&frame.body)
+                );
+                if (frame.is_receipt || code != 0)
+                    && let Some((message, reply)) = unconfirmed.remove(&frame.seq)
+                {
+                    if code == 0 {
+                        let _ = reply.send(Ok(()));
+                        keep_pushed(env, &chat, vec![message]).map_err(SocketError::Lost)?;
+                        reload_at = Some(Instant::now());
+                    } else {
+                        let _ = reply.send(Err(format!("Zalo refused the message (error {code}).")));
+                    }
+                }
+                continue;
+            }
+            if frame.is_receipt {
+                continue;
+            }
+            let mut is_message = socket::is_message_command(frame.cmd);
+            log::info!("Pushed command {}, message={is_message}", frame.cmd);
+            if socket::is_one_to_one_command(frame.cmd) {
+                let messages = mobile::parse_pushed_messages(&frame, chat.uid, &chat.crypt_key);
+                log::info!(
+                    "Pushed messages: {}, code={}, body={}",
+                    messages.len(),
+                    frame.code,
+                    describe_object(&frame.body)
+                );
+                is_message |= !messages.is_empty();
+                let newest = messages.iter().map(|message| message.id).max().unwrap_or(0);
+                let more = json_flag(&frame.body, "more")
+                    || json_flag(&frame.body, "hasMore")
+                    || messages.len() >= socket::MISSED_PAGE;
+                keep_pushed(env, &chat, messages).map_err(SocketError::Lost)?;
+                if frame.cmd == socket::CMD_MISSED && more && newest > missed_after {
+                    missed_after = newest;
+                    socket.request_missed(missed_after, false).await?;
+                }
+            }
+            if is_message {
+                reload_at.get_or_insert(Instant::now() + Duration::from_millis(300));
+            }
+            continue;
+        }
+        // shortcut: every push reloads the whole inbox; show pushed messages directly if busy groups make this slow.
+        reload_at = match finish_load_messages(env.clone()).await {
+            Ok((items, note, true)) => {
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if ui.get_signed_in() {
+                        show_messages(&ui, items, note);
+                    }
+                });
+                None
+            }
+            Ok((_, note, false)) | Err(note) => {
+                log::warn!("Live reload failed: {note}");
+                Some(Instant::now() + Duration::from_secs(10))
+            }
+        };
+    }
+}
+
+fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &str) {
+    let (Ok(id), text) = (thread_id.parse::<i64>(), text.trim().to_string()) else {
+        return;
+    };
+    if text.is_empty() || ui.get_sending() || !ui.get_signed_in() {
+        return;
+    }
+    ui.set_sending(true);
+    ui.set_draft(SharedString::default());
+    ui.set_send_note(SharedString::default());
+    let weak = ui.as_weak();
+    RUNTIME
+        .get()
+        .expect("runtime is initialized")
+        .spawn(async move {
+            let (reply, answer) = oneshot::channel();
+            let outgoing = Outgoing { thread_id: id, is_group, text: text.clone(), reply };
+            let outbox = lock(&OUTBOX).clone();
+            let result = if outbox.is_some_and(|outbox| outbox.send(outgoing).is_ok()) {
+                match timeout(Duration::from_secs(20), answer).await {
+                    Ok(Ok(result)) => result,
+                    _ => Err("Zalo did not confirm this message. Check the chat before sending it again.".to_string()),
+                }
+            } else {
+                Err("Not connected to Zalo, so nothing was sent. Try again in a moment.".to_string())
+            };
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_sending(false);
+                let open = ui.get_open_thread();
+                let still_open = open.thread_id == thread_id;
+                match result {
+                    Ok(()) => {
+                        // Shown at once; the reload that follows replaces the whole list.
+                        if still_open
+                            && let Some(messages) =
+                                open.messages.as_any().downcast_ref::<VecModel<ThreadMessage>>()
+                        {
+                            messages.push(ThreadMessage {
+                                sender: SharedString::default(),
+                                text: text.into(),
+                                from_me: true,
+                                picture: SharedString::default(),
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("Message not sent: {error}");
+                        if still_open {
+                            // Put it back in front of anything typed meanwhile.
+                            ui.set_draft(format!("{text} {}", ui.get_draft()).trim_end().into());
+                            ui.set_send_note(error.as_str().into());
+                        }
+                        ui.set_status(error.into());
+                        ui.set_error(true);
+                    }
+                }
+            });
+        });
+}
+
+fn load_members(weak: slint::Weak<AppWindow>, env: Env, group_id: &str) {
+    let (Some(ui), Ok(group_id)) = (weak.upgrade(), group_id.parse::<i64>()) else {
+        return;
+    };
+    if ui.get_busy() || !ui.get_signed_in() {
+        return;
+    }
+    ui.set_busy(true);
+    ui.set_members(ModelRc::default());
+    ui.set_members_error(false);
+    ui.set_members_note("Loading members...".into());
+    RUNTIME
+        .get()
+        .expect("runtime is initialized")
+        .spawn(async move {
+            let result = tokio::spawn(async move {
+                let chat = read_chat_session(&env)?;
+                MobileClient::new()?.chat_group_members(&chat, group_id).await
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("Member task failed: {error}")));
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    apply_event(&ui, UiEvent::Members(result));
+                }
+            });
+        });
+}
+
+/// Loads the next older page of a group or My Cloud when the user nears the top of the thread.
+fn load_older(ui: &AppWindow, env: Env, thread_id: SharedString, is_group: bool) {
+    let Ok(id) = thread_id.parse::<i64>() else {
+        return;
+    };
+    if ui.get_older_loading() || !ui.get_signed_in() {
+        return;
+    }
+    ui.set_older_loading(true);
+    ui.set_older_failed(false);
+    let weak = ui.as_weak();
+    RUNTIME
+        .get()
+        .expect("runtime is initialized")
+        .spawn(async move {
+            let result = tokio::spawn(finish_load_older(env.clone(), id, is_group))
+                .await
+                .unwrap_or_else(|error| Err(format!("Older-message task failed: {error}")));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.set_older_loading(false);
+                let mut open = ui.get_open_thread();
+                let still_open = open.thread_id == thread_id;
+                match result {
+                    Ok((messages, more)) => {
+                        let messages = thread_messages(&messages);
+                        let rows = ui.get_messages();
+                        for (row, mut item) in rows.iter().enumerate() {
+                            if item.thread_id == thread_id {
+                                item.messages = messages.clone();
+                                rows.set_row_data(row, item);
+                                break;
+                            }
+                        }
+                        if still_open {
+                            ui.set_older_done(!more);
+                            ui.set_older_arrived(messages.row_count() > open.messages.row_count());
+                            open.messages = messages;
+                            ui.set_open_thread(open);
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("Could not load older messages: {error}");
+                        ui.set_older_failed(still_open);
+                    }
+                }
+                // Another conversation was opened meanwhile and its own request was skipped.
+                let open = ui.get_open_thread();
+                if !still_open && open.loads_older {
+                    load_older(&ui, env, open.thread_id, !open.group_id.is_empty());
+                }
+            });
+        });
+}
+
+/// The conversation with its new messages, and whether Zalo may have even older ones.
+async fn finish_load_older(
+    env: Env,
+    thread_id: i64,
+    is_group: bool,
+) -> Result<(Vec<ChatMessage>, bool), String> {
+    let chat = read_chat_session(&env)?;
+    let client = MobileClient::new()?;
+    // A page can hold only reactions, which are not shown, so look a little further.
+    for page in 0..10 {
+        if page > 0 {
+            sleep(Duration::from_millis(400)).await;
+        }
+        let (cli_id, id) = {
+            let history = lock(&HISTORY);
+            (history.uid == chat.uid).then(|| history.cursor(thread_id)).flatten()
+        }
+        .ok_or("the conversation is not saved yet; refresh first")?;
+        let data = if is_group {
+            client.chat_mfetch(&chat, thread_id, cli_id, id).await?
+        } else {
+            client.chat_femc(&chat, cli_id, id).await?
+        };
+        let older =
+            mobile::parse_older_page(&data, thread_id, is_group, chat.uid, &chat.crypt_key)?;
+        let oldest_id = older.oldest_id.unwrap_or(id);
+        let finished = !older.has_more || oldest_id >= id;
+        log::info!(
+            "Older page: {} messages, group={is_group}, finished={finished}, reply={}",
+            older.messages.len(),
+            describe_object(&data)
+        );
+        let mut history = lock(&HISTORY);
+        if history.uid != chat.uid || !is_current_session(&env, &chat) {
+            return Err("the account changed".to_string());
+        }
+        let added = history.add_older(thread_id, id, older.messages, oldest_id, finished);
+        save_history(&env, &history);
+        if added || finished {
+            return Ok((history.thread(thread_id), !finished));
+        }
+    }
+    Ok((lock(&HISTORY).thread(thread_id), true))
+}
+
+/// Saves one-to-one messages from the socket and returns the newest saved ID.
+fn keep_pushed(
+    env: &Env,
+    chat: &mobile::ChatSession,
+    messages: Vec<ChatMessage>,
+) -> Result<i64, String> {
+    let mut history = lock(&HISTORY);
+    if !is_current_session(env, chat) {
+        return Err("the account changed".to_string());
+    }
+    open_history(&mut history, env, chat.uid)?;
+    let held = history.messages.clone();
+    history.add_pushed(messages);
+    if history.messages != held {
+        save_history(env, &history);
+    }
+    Ok(history.newest_pushed())
+}
+
+fn is_current_session(env: &Env, chat: &mobile::ChatSession) -> bool {
+    read_chat_session(env)
+        .is_ok_and(|now| now.uid == chat.uid && now.session_key == chat.session_key)
+}
+
+/// Makes `history` this account's saved messages. An error means the file could not be read, so do not replace it.
+fn open_history(history: &mut History, env: &Env, uid: i64) -> Result<(), String> {
+    if history.uid == uid {
+        return Ok(());
+    }
+    let text = read_text(&env.data_dir.join(HISTORY_FILE))
+        .map_err(|e| format!("saved messages: {e}"))?
+        .unwrap_or_default();
+    *history = serde_json::from_str(&text)
+        .ok()
+        .filter(|saved: &History| saved.uid == uid)
+        .unwrap_or_else(|| History { uid, ..History::default() });
+    history.refetch_for_pictures();
+    log::info!("Opened {} saved messages", history.messages.len());
+    Ok(())
+}
+
+// shortcut: every change rewrites the whole file; use a database when it reaches several megabytes.
+fn save_history(env: &Env, history: &History) {
+    let path = env.data_dir.join(HISTORY_FILE);
+    let draft = path.with_extension("tmp");
+    // Renamed into place so being killed mid-write cannot lose messages Zalo no longer has.
+    let saved = serde_json::to_vec(history)
+        .map_err(std::io::Error::from)
+        .and_then(|bytes| write_private(&draft, &bytes))
+        .and_then(|()| std::fs::rename(&draft, &path));
+    if let Err(error) = saved {
+        log::error!("Could not save messages: {error}");
+    }
+}
+
+fn clear_history(data_dir: &Path) -> std::io::Result<()> {
+    let mut history = lock(&HISTORY);
+    *history = History::default();
+    let path = data_dir.join(HISTORY_FILE);
+    for path in [path.with_extension("tmp"), path] {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn read_chat_session(env: &Env) -> Result<mobile::ChatSession, String> {
     let text = read_text(&env.data_dir.join(SESSION_FILE))
         .map_err(|e| format!("Could not read the saved session: {e}"))?
         .ok_or_else(|| "No saved session. Sign in again.".to_string())?;
     let mut saved: SavedSession = serde_json::from_str(&text)
         .map_err(|e| format!("The saved session is unreadable: {e}"))?;
-    let (chat, zcid_changed) = build_chat_session(&mut saved, &env)?;
+    let (chat, zcid_changed) = build_chat_session(&mut saved, env)?;
     if zcid_changed {
         let bytes = serde_json::to_vec_pretty(&saved)
             .map_err(|e| format!("Could not encode the saved session: {e}"))?;
         write_private(&env.data_dir.join(SESSION_FILE), &bytes)
             .map_err(|e| format!("Could not update the saved session: {e}"))?;
     }
+    Ok(chat)
+}
+
+/// The conversations, a note for the status line, and whether every request succeeded.
+async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, bool), String> {
+    let chat = read_chat_session(&env)?;
     let client = MobileClient::new()?;
     let mut errors = Vec::new();
     let groups = match client.chat_groups(&chat).await {
@@ -520,6 +1067,9 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<(String, String)>, String
             }
         }
     }
+    // Only the newest messages of each thread: `lastSeenMsgs` in the preload can sit before a hole.
+    let mut latest = Vec::new();
+    let from_femc = messages.clone();
     let group_params: Vec<(i64, i64, i64)> =
         groups.iter().map(|group| (group.id, 1, 1)).collect();
     let single_threads: HashSet<i64> = messages
@@ -539,6 +1089,10 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<(String, String)>, String
                     mobile::parse_chat_messages(&data, chat.uid, &group_ids, &chat.crypt_key);
                 log::info!("Preload page: {} messages", page.len());
                 messages.extend(page);
+                if let Some(last) = data.get("lastMsgs") {
+                    latest =
+                        mobile::parse_chat_messages(last, chat.uid, &group_ids, &chat.crypt_key);
+                }
             }
             Err(error) => errors.push(format!("preload: {error}")),
         }
@@ -549,9 +1103,39 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<(String, String)>, String
         messages.len(),
         thread_count.len()
     );
-    let mut previews = mobile::build_chat_previews(messages, &groups, 50);
+    latest.extend(from_femc);
+    let mut items;
+    {
+        // Locked throughout so an older page that arrives meanwhile is not overwritten.
+        let mut history = lock(&HISTORY);
+        if let Err(error) = open_history(&mut history, &env, chat.uid) {
+            errors.push(error);
+        }
+        messages.extend(history.messages.iter().cloned());
+        items = mobile::build_chat_previews(messages, &groups, usize::MAX);
+        // Without the group list, group messages can be filed under their sender, so do not keep them.
+        if errors.is_empty() && is_current_session(&env, &chat) {
+            let mut next = history.clone();
+            next.note_latest(&latest);
+            next.messages = items.iter().flat_map(|item| item.messages.clone()).collect();
+            if next != *history {
+                *history = next;
+                save_history(&env, &history);
+            }
+        }
+        for item in &mut items {
+            item.messages.retain(|message| history.shows(message));
+        }
+    }
+    let (with, without): (Vec<_>, Vec<_>) = items
+        .iter()
+        .flat_map(|item| &item.messages)
+        .filter(|message| matches!(message.kind.as_str(), "chat.photo" | "chat.sticker"))
+        .partition(|message| !message.picture.is_empty());
+    log::info!("Photos and stickers: {} with an address, {} without", with.len(), without.len());
+    items.truncate(50);
     let mut resolved = 0;
-    for preview in &mut previews {
+    for preview in &mut items {
         if resolved >= 10 {
             break;
         }
@@ -566,10 +1150,6 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<(String, String)>, String
             }
         }
     }
-    let items: Vec<(String, String)> = previews
-        .into_iter()
-        .map(|preview| (preview.title, preview.preview))
-        .collect();
     if items.is_empty() && !errors.is_empty() {
         return Err(errors.join("; "));
     }
@@ -582,7 +1162,10 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<(String, String)>, String
             if items.len() == 1 { "" } else { "s" }
         )
     };
-    Ok((items, note))
+    if errors.is_empty() {
+        return Ok((items, note, true));
+    }
+    Ok((items, format!("{note}. Some messages could not be loaded: {}", errors.join("; ")), false))
 }
 
 fn build_chat_session(
@@ -636,6 +1219,7 @@ fn build_chat_session(
             zcid: device.zcid,
             crypt_key,
             user_agent: device.user_agent,
+            socket: SocketConfig::from_session(&saved.data),
         },
         zcid_changed,
     ))
@@ -1087,24 +1671,51 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_phone(SharedString::default());
             ui.set_password(SharedString::default());
             ui.set_captcha_answer(SharedString::default());
+            LIVE.send_modify(|live| live.signed_in = true);
             log::info!("Phone sign-in succeeded");
         }
-        UiEvent::Messages { items, note } => {
-            let items: Vec<MessageItem> = items
-                .into_iter()
-                .map(|(title, preview)| MessageItem {
-                    title: title.into(),
-                    preview: preview.into(),
-                })
-                .collect();
-            ui.set_messages(ModelRc::new(VecModel::from(items)));
-            ui.set_status(note.into());
-            ui.set_error(false);
-        }
+        UiEvent::Messages { items, note } => show_messages(ui, items, note),
         UiEvent::MessagesFailed { message } => {
             log::error!("Could not load messages: {message}");
             ui.set_status(message.into());
             ui.set_error(true);
+        }
+        UiEvent::Members(Ok(list)) => {
+            log::info!(
+                "Group members: received={} admins={} total={} hidden={} shown={}",
+                list.received,
+                list.members.iter().filter(|member| !member.role.is_empty()).count(),
+                list.total,
+                list.hidden,
+                list.members.len()
+            );
+            ui.set_members_note(
+                if list.hidden {
+                    format!(
+                        "{} members. This group hides its member list, so only the owner, admins and you are shown.",
+                        list.total
+                    )
+                } else if list.received < list.total {
+                    format!("Zalo returned {} of {} members.", list.received, list.total)
+                } else {
+                    format!("{} members", list.total)
+                }
+                .into(),
+            );
+            let members: Vec<MemberItem> = list
+                .members
+                .into_iter()
+                .map(|member| MemberItem {
+                    name: member.name.into(),
+                    role: member.role.into(),
+                })
+                .collect();
+            ui.set_members(ModelRc::new(VecModel::from(members)));
+        }
+        UiEvent::Members(Err(message)) => {
+            log::error!("Could not load group members: {message}");
+            ui.set_members_note(message.into());
+            ui.set_members_error(true);
         }
         UiEvent::Failed { message } => {
             log::error!("Sign-in failed: {message}");
@@ -1112,6 +1723,50 @@ fn apply_event(ui: &AppWindow, event: UiEvent) {
             ui.set_error(true);
         }
     }
+}
+
+fn thread_messages(messages: &[ChatMessage]) -> ModelRc<ThreadMessage> {
+    let messages: Vec<ThreadMessage> = messages
+        .iter()
+        .map(|message| ThreadMessage {
+            sender: if message.is_group && !message.is_self {
+                message.sender_name.trim().into()
+            } else {
+                SharedString::default()
+            },
+            text: mobile::chat_message_text(message).into(),
+            from_me: message.is_self,
+            picture: message.picture.as_str().into(),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(messages))
+}
+
+fn show_messages(ui: &AppWindow, items: Vec<ChatPreview>, note: String) {
+    let items: Vec<MessageItem> = items
+        .into_iter()
+        .map(|item| {
+            MessageItem {
+                loads_older: history::loads_older(item.thread_id, item.is_group),
+                thread_id: item.thread_id.to_string().into(),
+                group_id: if item.is_group {
+                    item.thread_id.to_string().into()
+                } else {
+                    SharedString::default()
+                },
+                title: item.title.into(),
+                preview: item.preview.into(),
+                messages: thread_messages(&item.messages),
+            }
+        })
+        .collect();
+    let open = ui.get_open_thread().thread_id;
+    if let Some(item) = items.iter().find(|item| item.thread_id == open) {
+        ui.set_open_thread(item.clone());
+    }
+    ui.set_messages(ModelRc::new(VecModel::from(items)));
+    ui.set_status(note.into());
+    ui.set_error(false);
 }
 
 fn clear_challenges(ui: &AppWindow) {
@@ -1170,7 +1825,7 @@ fn load_avatars(ui: &AppWindow, choices: &[Choice]) {
             .get()
             .expect("runtime is initialized")
             .spawn(async move {
-                let picture = match client.fetch_avatar(&url).await {
+                let picture = match client.fetch_picture(&url, 160).await {
                     Ok(picture) => picture,
                     Err(error) => {
                         log::warn!("Could not load a choice picture: {error}");
@@ -1181,11 +1836,7 @@ fn load_avatars(ui: &AppWindow, choices: &[Choice]) {
                     let Some(ui) = weak.upgrade() else {
                         return;
                     };
-                    let image = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
-                        picture.as_raw(),
-                        picture.width(),
-                        picture.height(),
-                    ));
+                    let image = to_image(&picture);
                     // Matched by URL because a newer question may have replaced the rows.
                     let choices = ui.get_choices();
                     for row in 0..choices.row_count() {
@@ -1199,6 +1850,58 @@ fn load_avatars(ui: &AppWindow, choices: &[Choice]) {
                 });
             });
     }
+}
+
+fn to_image(picture: &image::RgbaImage) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+        picture.as_raw(),
+        picture.width(),
+        picture.height(),
+    ))
+}
+
+/// The picture if it is loaded. Otherwise empty, and `picture-version` changes once it is.
+// shortcut: kept in memory only, save them as files if loading them again uses too much data.
+fn picture(weak: &slint::Weak<AppWindow>, client: &Arc<MobileClient>, url: SharedString) -> Image {
+    let held = PICTURES.with_borrow_mut(|pictures| {
+        let held = pictures.iter().find(|(held, _)| *held == url).map(|(_, image)| image.clone());
+        if held.is_none() {
+            if pictures.len() >= HELD_PICTURES {
+                pictures.pop_front();
+            }
+            pictures.push_back((url.clone(), None));
+        }
+        held
+    });
+    if let Some(image) = held {
+        return image.unwrap_or_default();
+    }
+    let weak = weak.clone();
+    let client = client.clone();
+    RUNTIME
+        .get()
+        .expect("runtime is initialized")
+        .spawn(async move {
+            let result = client.fetch_picture(&url, 640).await;
+            let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                Ok(picture) => {
+                    log::info!("Loaded a chat picture, {}x{}", picture.width(), picture.height());
+                    let image = to_image(&picture);
+                    PICTURES.with_borrow_mut(|pictures| {
+                        if let Some(held) = pictures.iter_mut().find(|(held, _)| *held == url) {
+                            held.1 = Some(image);
+                        }
+                    });
+                    ui.set_picture_version(ui.get_picture_version() + 1);
+                }
+                Err(error) => {
+                    log::warn!("Could not load a chat picture: {error}");
+                    // Forgotten, so it is tried again when it comes back into view.
+                    PICTURES.with_borrow_mut(|pictures| pictures.retain(|(held, _)| *held != url));
+                }
+            });
+        });
+    Image::default()
 }
 
 fn question_hint(question: &Question) -> String {
