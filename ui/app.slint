@@ -845,8 +845,8 @@ export component AppWindow inherits Window {
 
                 Text {
                     text: (root.restore-needs-code ? "Enter your Zalo data access code: the 6-digit PIN or the 64-character code. Zalo blocks more tries after too many wrong codes. " : "Your Zalo account unlocks this backup, so you need no code. ") + "Only one-to-one messages are restored; hidden chats are skipped.";
-                    font-size: 13px;
-                    color: #334155;
+                    font-size: 1rem;
+                    color: Theme.label;
                     wrap: word-wrap;
                 }
                 if root.restore-needs-code : LineEdit {
@@ -856,11 +856,10 @@ export component AppWindow inherits Window {
                     enabled: !root.busy;
                     height: 46px;
                 }
-                restore-button := Button {
+                restore-button := WrapButton {
                     text: "Restore";
                     primary: true;
                     enabled: !root.busy;
-                    height: 48px;
                     clicked => {
                         restore-button.focus(); // ends the keyboard's composing, so the code is complete
                         root.restore-backup(root.restore-code);
@@ -869,10 +868,9 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            Button {
+            WrapButton {
                 text: root.restore-open ? "Cancel restore" : "Restore Zalo backup";
                 enabled: !root.busy;
-                height: 48px;
                 clicked => {
                     root.restore-code = "";
                     root.restore-needs-code = root.backup-needs-code();

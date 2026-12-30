@@ -708,8 +708,7 @@ impl MobileClient {
         let data = self
             .chat_plain_get(chat, HOST_TAPI, "/api/contact/getProfile", params, None)
             .await?;
-        let profile = data.get("profile").unwrap_or(&data);
-        Ok(text_field(profile, &["displayName", "zaloName", "name"]).unwrap_or_default())
+        Ok(profile_name(&data))
     }
 
     /// Describes the message backup the official app last uploaded. Read-only.
@@ -756,12 +755,12 @@ impl MobileClient {
             ))
             .send()
             .await
-            .map_err(|e| format!("Backup key network error: {}", e.without_url()))?;
+            .map_err(|error| no_answer("backup key", error))?;
         let status = response.status();
         let answer: Value = response
             .json()
             .await
-            .map_err(|_| format!("Zalo returned HTTP {status} for the backup key."))?;
+            .map_err(|_| bad_answer("backup key", format!("HTTP {status}")))?;
         let answer = MobileResponse::from_json(answer);
         let data = decode_chat_data(answer.data.clone().unwrap_or(Value::Null), &chat.zcid);
         backup_key_answer(answer.code, &answer.error_text(), data)
@@ -802,15 +801,15 @@ impl MobileClient {
             )
             .send()
             .await
-            .map_err(|e| format!("Backup network error: {}", e.without_url()))?;
+            .map_err(|error| no_answer("backup file", error))?;
         if !response.status().is_success() {
-            return Err(format!("Zalo returned HTTP {} for the backup.", response.status()));
+            return Err(bad_answer("backup file", format!("HTTP {}", response.status())));
         }
         let mut file = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|e| format!("Could not download the backup: {}", e.without_url()))?
+            .map_err(|error| no_answer("backup file", error))?
         {
             if file.len() + chunk.len() > MAX_BACKUP_BYTES {
                 return Err("The backup is too large for this version.".to_string());
@@ -1448,6 +1447,11 @@ fn zdk_signature(params: &[(&str, &str)]) -> String {
     pairs.sort();
     let raw = format!("{}{ZDK_SECRET}", pairs.concat());
     md5_hex(raw.as_bytes())
+}
+
+fn profile_name(data: &Value) -> String {
+    let profile = data.get("profile").unwrap_or(data);
+    text_field(profile, &["dpn", "displayName", "zaloName", "name"]).unwrap_or_default()
 }
 
 fn backup_key_answer(
@@ -2642,6 +2646,7 @@ mod tests {
 
     #[test]
     fn wrong_backup_code_shows_the_tries_left() {
+        assert_eq!(profile_name(&json!({"uid": 7, "dpn": "Friend"})), "Friend");
         let answer = |code, data| backup_key_answer(code, "", Ok(data));
         assert_eq!(answer(0, json!({"backup_key": {"version": 1}})).unwrap()["version"], 1);
         assert!(answer(-210, json!({"attempt_left": 4})).unwrap_err().contains("left: 4"));

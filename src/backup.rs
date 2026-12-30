@@ -149,18 +149,23 @@ pub fn read_messages(
         let mut entry = stream.by_ref().take(size);
         let thread_id = one_to_one_id(&name).filter(|id| !hidden.contains(id));
         let Some(thread_id) = thread_id else {
-            io::copy(&mut entry, &mut io::sink()).map_err(|e| format!("backup data: {e}"))?;
+            io::copy(&mut entry, &mut io::sink()).map_err(|e| damaged(&e))?;
             continue;
         };
         let mut database = Vec::new();
-        entry.read_to_end(&mut database).map_err(|e| format!("backup data: {e}"))?;
+        entry.read_to_end(&mut database).map_err(|e| damaged(&e))?;
         if database.len() as u64 != size {
             return Err("the backup file is incomplete".to_string());
         }
         read_conversation(database, thread_id, uid, &mut messages)
-            .map_err(|e| format!("backup database: {e}"))?;
+            .map_err(|e| damaged(&e))?;
     }
     Ok(messages)
+}
+
+fn damaged(error: &dyn std::fmt::Display) -> String {
+    log::warn!("Backup: {error}");
+    "the backup file is damaged".to_string()
 }
 
 fn take<'a>(rest: &mut &'a [u8], length: usize) -> Result<&'a [u8], String> {

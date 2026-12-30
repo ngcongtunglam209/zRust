@@ -1186,9 +1186,10 @@ async fn finish_restore(env: &Env, code: &str) -> Result<String, String> {
         .await?;
     let key = backup::unlock_key(&answer, &protection_key)
         .ok_or("The backup key from Zalo could not be opened.")?;
-    let hidden = backup::hidden_chats(hidden, &key)?;
+    let unreadable = |reason| format!("Could not restore: {reason}.");
+    let hidden = backup::hidden_chats(hidden, &key).map_err(unreadable)?;
     let file = client.chat_backup_file(&chat, url).await?;
-    let restored = backup::read_messages(file, &key, chat.uid, &hidden)?;
+    let restored = backup::read_messages(file, &key, chat.uid, &hidden).map_err(unreadable)?;
 
     let mut history = lock(&HISTORY);
     if !is_current_session(env, &chat) {
@@ -1385,6 +1386,10 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
         }
         for item in &mut items {
             item.messages.retain(|message| history.shows(message));
+            let id = item.thread_id;
+            if let Some(name) = history.names.get(&id).filter(|_| is_unnamed(item)) {
+                item.title.clone_from(name);
+            }
         }
     }
     let (with, without): (Vec<_>, Vec<_>) = items
@@ -1394,20 +1399,30 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
         .partition(|message| !message.picture.is_empty());
     log::info!("Photos and stickers: {} with an address, {} without", with.len(), without.len());
     items.truncate(50);
-    let mut resolved = 0;
-    for preview in &mut items {
-        if resolved >= 10 {
+    let mut names = HashMap::new();
+    let mut missed = 0;
+    for preview in items.iter_mut().filter(|item| is_unnamed(item)) {
+        if missed >= 10 {
             break;
         }
-        if !preview.is_group && preview.title == mobile::UNKNOWN_CONTACT {
-            resolved += 1;
-            match client.chat_profile_name(&chat, preview.thread_id).await {
-                Ok(name) if !name.trim().is_empty() => preview.title = name.trim().to_string(),
-                Ok(_) => {}
-                Err(error) => {
-                    log::warn!("Could not resolve a conversation title: {error}");
-                }
+        match client.chat_profile_name(&chat, preview.thread_id).await {
+            Ok(name) if !name.trim().is_empty() => {
+                preview.title = name.trim().to_string();
+                names.insert(preview.thread_id, preview.title.clone());
             }
+            Ok(_) => missed += 1,
+            Err(error) => {
+                missed += 1;
+                log::warn!("Could not resolve a conversation title: {error}");
+            }
+        }
+    }
+    if !names.is_empty() {
+        log::info!("Names looked up: {} found, {missed} missing", names.len());
+        let mut history = lock(&HISTORY);
+        if history.uid == chat.uid && is_current_session(&env, &chat) {
+            history.names.extend(names);
+            save_history(&env, &history);
         }
     }
     if items.is_empty() && !errors.is_empty() {
@@ -1419,6 +1434,10 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
         None => String::new(),
     };
     Ok((items, note, errors.is_empty()))
+}
+
+fn is_unnamed(item: &ChatPreview) -> bool {
+    !item.is_group && item.title == mobile::UNKNOWN_CONTACT
 }
 
 fn build_chat_session(

@@ -25,6 +25,9 @@ pub struct History {
     /// Messages up to this time never count as unread; 0 until the first complete load.
     #[serde(default)]
     pub unread_since: i64,
+    /// Names looked up for people whose messages came without one, by account ID.
+    #[serde(default)]
+    pub names: HashMap<i64, String>,
 }
 
 /// Zalo's app pages back only in groups and My Cloud.
@@ -112,6 +115,11 @@ impl History {
 
     /// Adds one-to-one messages from a backup and returns how many were new. Held messages stay.
     pub fn add_restored(&mut self, restored: Vec<ChatMessage>) -> usize {
+        // The official app already had these, so they are not unread here.
+        for message in &restored {
+            let opened = self.opened.entry(message.thread_id).or_default();
+            *opened = message.ts_ms.max(*opened);
+        }
         let mut ids = HashSet::new();
         // A message sent from this phone can be held without its server ID.
         let mut cli_ids = HashSet::new();
@@ -409,6 +417,10 @@ mod tests {
         assert_eq!(history.add_restored(messages(9, 1..=7)), 4);
         assert_eq!(shown(&history, 9), [1, 2, 3, 4, 5, 6, 0]);
         assert_eq!(history.add_restored(messages(9, 1..=7)), 0);
+
+        history.unread_since = 3;
+        assert!(!history.is_unread(&messages(9, 7..=7)[0]));
+        assert!(history.is_unread(&messages(9, 8..=8)[0]));
     }
 
     #[test]
