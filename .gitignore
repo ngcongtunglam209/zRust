@@ -1,0 +1,9 @@
+/target/
+/qr.png
+/zalo-session.json
+/analysis/
+/*.apkm
+/tools/
+/.tmp/
+/signing/
+/dist/
