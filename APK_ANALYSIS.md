@@ -240,8 +240,9 @@ a group was answered the same way.
 
 ### Stickers (read from the APK, 2026-12-31)
 
-Nothing here has been tried against Zalo yet. zrust has the request builders and
-the parsers in `src/mobile.rs`, but nothing calls them.
+Nothing here has been tried against Zalo yet. `sticker_packs`, `sticker_pack` and
+`send_sticker` in `src/android.rs` use it, but no screen calls them. They expect
+the answer to a request to be message type 3 or 4 with the same sequence number.
 
 Sending uses the chat socket, like text. The fields are the sticker ID (i32), the
 pack ID (i32), the type (one byte) and the length of a JSON text (i32), all

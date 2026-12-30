@@ -3,8 +3,9 @@ use crate::{
     history::{self, History},
     mobile::{
         self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Question,
+        Sticker,
     },
-    socket::{self, ChatSocket, Event, OutgoingBody, Recipient, SocketConfig, SocketError},
+    socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
     times,
 };
@@ -40,8 +41,8 @@ static LIVE: LazyLock<watch::Sender<Live>> = LazyLock::new(Default::default);
 /// The account's messages, also saved in `HISTORY_FILE`.
 static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(Default::default);
 
-/// Messages for the open chat socket. Sending fails once that socket is closed.
-static OUTBOX: Mutex<Option<mpsc::UnboundedSender<Outgoing>>> = Mutex::new(None);
+/// Messages and requests for the open chat socket. Sending fails once that socket is closed.
+static OUTBOX: Mutex<Option<mpsc::UnboundedSender<ToSocket>>> = Mutex::new(None);
 
 thread_local! {
     /// Unsent text of the conversations that are not open, by thread ID.
@@ -70,6 +71,11 @@ enum Picture {
 
 /// Builds what goes over the socket, from the session's `CrypKey`.
 type BuildBody = Box<dyn FnOnce(&[u8]) -> Result<OutgoingBody, String> + Send>;
+
+enum ToSocket {
+    Message(Outgoing),
+    Request(OutgoingBody, oneshot::Sender<Frame>),
+}
 
 struct Outgoing {
     /// Saved once Zalo confirms it. Its client ID and time are set when it is sent.
@@ -795,6 +801,7 @@ async fn run_live(
     let (sender, mut outbox) = mpsc::unbounded_channel();
     *lock(&OUTBOX) = Some(sender);
     let mut unconfirmed = HashMap::new();
+    let mut unanswered = HashMap::new();
     loop {
         let wake = async {
             tokio::select! {
@@ -803,7 +810,11 @@ async fn run_live(
             }
         };
         let event = socket.next(wake).await?;
-        if let Event::Woken(Some(outgoing)) = event {
+        if let Event::Woken(Some(ToSocket::Request(request, reply))) = event {
+            unanswered.insert(socket.request(&request).await?, reply);
+            continue;
+        }
+        if let Event::Woken(Some(ToSocket::Message(outgoing))) = event {
             // The user was already told this one is unconfirmed, and may have sent it again.
             if outgoing.reply.is_closed() {
                 continue;
@@ -827,6 +838,16 @@ async fn run_live(
             continue;
         }
         if let Event::Frame(frame) = event {
+            if frame.is_answer && let Some(reply) = unanswered.remove(&frame.seq) {
+                log::info!(
+                    "Request answer: command={}, code={}, body={}",
+                    frame.cmd,
+                    frame.code,
+                    describe_object(&frame.body)
+                );
+                let _ = reply.send(frame);
+                continue;
+            }
             if frame.is_answer && unconfirmed.contains_key(&frame.seq) {
                 let code = match frame.code {
                     0 => frame.body["error_code"].as_i64().unwrap_or(0),
@@ -910,13 +931,64 @@ async fn run_live(
 async fn deliver(message: ChatMessage, body: BuildBody) -> Result<(), String> {
     let (reply, answer) = oneshot::channel();
     let outbox = lock(&OUTBOX).clone();
-    if !outbox.is_some_and(|outbox| outbox.send(Outgoing { message, body, reply }).is_ok()) {
+    let message = ToSocket::Message(Outgoing { message, body, reply });
+    if !outbox.is_some_and(|outbox| outbox.send(message).is_ok()) {
         return Err("Not connected to Zalo, so nothing was sent. Try again in a moment.".to_string());
     }
     match timeout(Duration::from_secs(20), answer).await {
         Ok(Ok(result)) => result,
         _ => Err("Zalo did not confirm this message. Check the chat before sending it again.".to_string()),
     }
+}
+
+/// Asks Zalo something over the open chat socket.
+async fn ask(request: OutgoingBody) -> Result<Frame, String> {
+    let (reply, answer) = oneshot::channel();
+    let outbox = lock(&OUTBOX).clone();
+    if !outbox.is_some_and(|outbox| outbox.send(ToSocket::Request(request, reply)).is_ok()) {
+        return Err("Not connected to Zalo. Try again in a moment.".to_string());
+    }
+    match timeout(Duration::from_secs(20), answer).await {
+        Ok(Ok(frame)) => Ok(frame),
+        _ => Err("Zalo did not answer. Try again in a moment.".to_string()),
+    }
+}
+
+/// The IDs of the user's sticker packs, in their order.
+pub async fn sticker_packs() -> Result<Vec<i32>, String> {
+    mobile::parse_sticker_packs(&ask(mobile::sticker_packs_request()).await?)
+}
+
+/// The name and stickers of one of the packs from `sticker_packs`; do not ask for any other pack.
+pub async fn sticker_pack(pack: i32) -> Result<(String, Vec<Sticker>), String> {
+    if pack == 0 {
+        return Ok(("Built-in stickers".to_string(), mobile::built_in_stickers()));
+    }
+    let (name, stickers) = tokio::join!(
+        ask(mobile::sticker_pack_request(pack)),
+        ask(mobile::stickers_request(pack)),
+    );
+    let stickers = mobile::parse_stickers(&stickers?, pack)?;
+    // The stickers can be used without the pack's name.
+    let name = name.and_then(|answer| mobile::parse_sticker_pack_name(&answer));
+    Ok((name.unwrap_or_else(|_| "Stickers".to_string()), stickers))
+}
+
+/// Sends a sticker once. `Ok` only when Zalo confirmed it.
+pub async fn send_sticker(thread_id: i64, is_group: bool, sticker: Sticker) -> Result<(), String> {
+    let message = ChatMessage {
+        id: 0,
+        cli_id: 0,
+        thread_id,
+        is_group,
+        is_self: true,
+        ts_ms: 0,
+        sender_name: String::new(),
+        text: "[Sticker]".to_string(),
+        kind: "chat.sticker".to_string(),
+        picture: sticker.picture_url(),
+    };
+    deliver(message, Box::new(move |_| Ok(mobile::outgoing_sticker(&sticker, is_group)))).await
 }
 
 fn send_message(ui: &AppWindow, thread_id: SharedString, is_group: bool, text: &str) {
