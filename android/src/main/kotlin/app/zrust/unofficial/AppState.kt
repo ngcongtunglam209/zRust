@@ -49,10 +49,11 @@ class AppState(
     val attach = AttachState()
     val downloads = DownloadState(core)
     val stickers = StickerState(core)
-    val calls = CallState(core, phone)
+    val calls = CallState(core, phone, isOnScreen = { visible && !lock.locked }, nameOf = { nameOf(it) })
     val notify = NotifyState(notifier)
     val update = UpdateState(updater)
     private var visible = false
+    private var callVisible = false
 
     /** Where Back leads from a profile. */
     private var beforeProfile = Screen.INBOX
@@ -108,8 +109,15 @@ class AppState(
     fun setVisible(on: Boolean) {
         visible = on
         if (on) lock.returned() else lock.left()
-        core.setVisible(on)
+        core.setVisible(on || callVisible)
         if (on) notify.refresh(account != null)
+        calls.announce()
+    }
+
+    /** `CallActivity` needs the chat connection too, but shows nothing that is under the app lock. */
+    fun setCallVisible(on: Boolean) {
+        callVisible = on
+        core.setVisible(on || visible)
     }
 
     /** The user sees new messages of this conversation without a notification. */

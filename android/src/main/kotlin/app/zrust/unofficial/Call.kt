@@ -66,7 +66,12 @@ enum class CallStep(@StringRes val outgoing: Int, @StringRes val incoming: Int =
 }
 
 /** The one voice call there can be. Only the debug build uses it: see `HAS_CALLS`. */
-class CallState(private val core: Core, private val phone: CallPhone?) {
+class CallState(
+    private val core: Core,
+    private val phone: CallPhone?,
+    private val isOnScreen: () -> Boolean,
+    private val nameOf: (Long) -> String,
+) {
     /** Stays after its end, to say why, until the user closes it. */
     var call by mutableStateOf<Event.Call?>(null)
         private set
@@ -107,11 +112,29 @@ class CallState(private val core: Core, private val phone: CallPhone?) {
 
     /** The phone goes on ringing if the microphone is not allowed. */
     fun accept(allowed: Boolean) {
-        if (call?.step != CallStep.RINGING) return
+        val ringing = call?.takeIf { it.step == CallStep.RINGING } ?: return
         needsMicrophone = !allowed
         if (!allowed) return
+        call = ringing.copy(step = CallStep.CONNECTING) // before the core says so, or leaving a screen now would ring again
         phone?.begin()
         core.acceptCall()
+    }
+
+    /** Declines, cancels or ends the call. */
+    fun hangUp() {
+        if (isComingIn) {
+            // At once, whatever Zalo does. Any other call needs the connection until Zalo knows.
+            call = null
+            phone?.end()
+        }
+        core.hangUp()
+    }
+
+    private val isComingIn get() = call?.run { !outgoing && step == CallStep.RINGING } == true
+
+    /** Rings for an incoming call, with a notification while the user does not see its screen. */
+    fun announce() {
+        if (isComingIn) phone?.announce(nameOf(call!!.peer), isOnScreen())
     }
 
     fun mute(on: Boolean) {
@@ -143,6 +166,7 @@ class CallState(private val core: Core, private val phone: CallPhone?) {
                 } else if (event.step == CallStep.RINGING && event.outgoing) {
                     phone?.ring()
                 }
+                announce()
             }
             Event.SignedOut -> {
                 call = null
@@ -168,13 +192,13 @@ fun askMicrophone(onAnswer: (Boolean) -> Unit): () -> Unit {
     return { ask.launch(Manifest.permission.RECORD_AUDIO) }
 }
 
-/** Covers every other screen during a call. */
+/** Covers every other screen during a call. Without `showsWho` it does not say with whom. */
 @Composable
-fun CallScreen(state: AppState, call: Event.Call) {
+fun CallScreen(state: AppState, call: Event.Call, showsWho: Boolean = true) {
     val calls = state.calls
     // Back never ends a call, which only the buttons do.
     BackHandler(onBack = calls::close)
-    val name = state.nameOf(call.peer)
+    val name = if (showsWho) state.nameOf(call.peer) else stringResource(R.string.call_going_on)
     Column(
         Modifier
             .fillMaxSize()
@@ -187,7 +211,7 @@ fun CallScreen(state: AppState, call: Event.Call) {
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Avatar(name, picture = loaded(state.pictures, state.friends.avatar(call.peer)), size = 112.dp)
+            Avatar(name, picture = loaded(state.pictures, if (showsWho) state.friends.avatar(call.peer) else ""), size = 112.dp)
             Text(
                 name,
                 Modifier.semantics { heading() },
@@ -220,16 +244,16 @@ fun CallScreen(state: AppState, call: Event.Call) {
                 call.step.isOver ->
                     CallButton(Symbols.close, stringResource(R.string.close), MaterialTheme.colorScheme.outline, calls::close)
                 call.outgoing && call.step < CallStep.ACTIVE ->
-                    CallButton(Symbols.close, stringResource(R.string.cancel), red, state.core::hangUp)
+                    CallButton(Symbols.close, stringResource(R.string.cancel), red, calls::hangUp)
                 call.step == CallStep.RINGING -> {
-                    CallButton(Symbols.close, stringResource(R.string.call_decline), red, state.core::hangUp)
+                    CallButton(Symbols.close, stringResource(R.string.call_decline), red, calls::hangUp)
                     CallButton(Symbols.call, stringResource(R.string.call_accept), MaterialTheme.colorScheme.primary, askMicrophone(calls::accept))
                 }
-                call.step < CallStep.ACTIVE -> CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, state.core::hangUp)
+                call.step < CallStep.ACTIVE -> CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, calls::hangUp)
                 else -> {
                     val microphone = if (calls.muted) Symbols.microphoneOff else Symbols.microphone
                     CallSwitch(microphone, stringResource(R.string.call_mute), calls.muted, calls::mute)
-                    CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, state.core::hangUp)
+                    CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, calls::hangUp)
                     CallSwitch(Symbols.loudspeaker, stringResource(R.string.call_loudspeaker), calls.loudspeaker, calls::useLoudspeaker)
                 }
             }
@@ -273,7 +297,7 @@ private fun Named(name: String, button: @Composable () -> Unit) {
     }
 }
 
-private fun AppState.nameOf(id: Long) = inbox.conversations.find { !it.isGroup && it.id == id }?.title
+fun AppState.nameOf(id: Long) = inbox.conversations.find { !it.isGroup && it.id == id }?.title
     ?: chat.newChats[id]?.title
     ?: friends.list?.find { it.id == id }?.name
     ?: UNKNOWN_CONTACT

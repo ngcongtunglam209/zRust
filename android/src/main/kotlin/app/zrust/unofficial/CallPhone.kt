@@ -12,10 +12,29 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.Bundle
 import android.os.Process
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
+import android.provider.Settings.System.VIBRATE_WHEN_RINGING
 import android.util.Log
+import android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+import android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.edit
 import kotlin.concurrent.thread
 
@@ -28,6 +47,9 @@ interface CallPhone {
     fun begin()
     /** Lets the caller hear that the other phone rings, until `talk` or `end`. */
     fun ring()
+
+    /** Rings for an incoming call until `begin` or `end`, with a notification unless it is `onScreen`. */
+    fun announce(caller: String, onScreen: Boolean)
     fun talk()
     fun mute(on: Boolean)
     fun loudspeaker(on: Boolean)
@@ -35,17 +57,21 @@ interface CallPhone {
 }
 
 /** Android's side of `CallState`. */
-class AndroidPhone(private val context: Context, private val core: Core) : CallPhone {
+class AndroidPhone(private val context: Context, private val core: Core, private val notifier: Notifier) : CallPhone {
     private val service = Intent(context, CallService::class.java)
     private val settings = context.getSharedPreferences("calls", Context.MODE_PRIVATE)
     private var sound: CallSound? = null
     private var tone: ToneGenerator? = null
+    private val vibrator = context.getSystemService(Vibrator::class.java)
+    private var isAnnounced = false
+    private var ringtone: Ringtone? = null
 
     override var takesCalls
         get() = settings.getBoolean("take", false)
         set(value) = settings.edit { putBoolean("take", value) }
 
     override fun begin() {
+        stopRinging()
         try {
             context.startService(service)
         } catch (_: IllegalStateException) {
@@ -63,9 +89,50 @@ class AndroidPhone(private val context: Context, private val core: Core) : CallP
         }
     }
 
+    override fun announce(caller: String, onScreen: Boolean) {
+        if (!isAnnounced) startRingtone()
+        isAnnounced = true
+        if (onScreen) notifier.stopRinging() else notifier.ringing(caller)
+    }
+
+    /** As the phone's own calls do, in its ringer mode and with Do Not Disturb. */
+    private fun startRingtone() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val mode = audio.ringerMode
+        val mayDisturb = notifier.letsCallsRing()
+        Log.i(TAG, "This phone rings: ringer mode $mode, allowed by Do Not Disturb: $mayDisturb")
+        if (!mayDisturb || audio.mode != AudioManager.MODE_NORMAL) return // or during a call of another app
+        val ringing = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        if (mode == AudioManager.RINGER_MODE_NORMAL) {
+            // Null if the user chose none.
+            val chosen = RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+            ringtone = chosen?.let { RingtoneManager.getRingtone(context, it) }?.apply {
+                audioAttributes = ringing
+                // shortcut: before Android 9 a ringtone that does not repeat by itself plays once, use a MediaPlayer if that matters.
+                if (Build.VERSION.SDK_INT >= 28) isLooping = true
+                play()
+            }
+        }
+        val vibrates = when (mode) {
+            AudioManager.RINGER_MODE_SILENT -> false
+            AudioManager.RINGER_MODE_VIBRATE -> true
+            // From Android 13 the phone checks its setting by itself.
+            else -> Build.VERSION.SDK_INT >= 33 || Settings.System.getInt(context.contentResolver, VIBRATE_WHEN_RINGING, 0) == 1
+        }
+        if (vibrates) vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 1000, 1000), 0), ringing)
+    }
+
     private fun stopRinging() {
         tone?.release()
         tone = null
+        ringtone?.stop()
+        ringtone = null
+        if (isAnnounced) vibrator.cancel()
+        isAnnounced = false
+        notifier.stopRinging()
     }
 
     override fun talk() {
@@ -198,7 +265,61 @@ private class CallSound(context: Context, private val core: Core) {
 }
 
 private const val TAG = "zrust call"
-private const val HANG_UP = "hang up"
+const val HANG_UP = "hang up"
+const val ACCEPT = "accept"
+
+/**
+ * The call alone, for its notifications. Unlike `MainActivity` it opens over a locked phone, and over the
+ * app lock, so it must never show anything else.
+ */
+class CallActivity : ComponentActivity() {
+    private val app get() = application as ZrustApp
+    private var accepting by mutableStateOf(false)
+    private var showsWho by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        // Later versions read the manifest.
+        if (Build.VERSION.SDK_INT < 27) @Suppress("DEPRECATION") window.addFlags(FLAG_SHOW_WHEN_LOCKED or FLAG_TURN_SCREEN_ON)
+        if (savedInstanceState == null) onNewIntent(intent)
+        val state = app.state
+        setContent {
+            ZrustTheme {
+                val accept = askMicrophone(state.calls::accept)
+                // Here the activity is visible, as Android demands for the microphone.
+                LaunchedEffect(accepting) {
+                    if (accepting) accept()
+                    accepting = false
+                }
+                Surface(Modifier.fillMaxSize()) {
+                    val call = state.calls.call
+                    if (call != null) CallScreen(state, call, showsWho) else LaunchedEffect(Unit) { finish() }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACCEPT) accepting = true
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.state.setCallVisible(true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showsWho = app.notifier.showsCaller(appLock = app.state.lock.on)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) app.state.setCallVisible(false)
+    }
+}
 
 /**
  * Keeps the process, the microphone and the chat connection for a call while the app is not on screen,
@@ -211,11 +332,12 @@ class CallService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == HANG_UP) {
-            app.state.core.hangUp()
+            app.state.calls.hangUp()
+            if (app.state.calls.call == null) stopSelf() // from a notification that outlived its process
             return START_NOT_STICKY
         }
         try {
-            app.notifier.startCall(this, Intent(this, CallService::class.java).setAction(HANG_UP))
+            app.notifier.startCall(this)
             app.state.core.setInCall(true)
         } catch (error: RuntimeException) {
             // Android does not allow it now. The call goes on while the app is on screen.

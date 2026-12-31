@@ -1,10 +1,13 @@
 package app.zrust.unofficial
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.NotificationManager.Policy
 import android.app.PendingIntent
+import android.app.Person
 import android.app.RemoteInput
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -13,6 +16,7 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.Arrangement
@@ -166,6 +170,8 @@ private const val NOT_SENT_ID = 3 // the same
 private const val SESSION_OVER_ID = 4
 private const val CALLS = "calls"
 private const val CALL_ID = 5
+private const val INCOMING = "incoming_calls"
+private const val INCOMING_ID = 6
 private const val REPLY = "reply"
 private const val IS_GROUP = "is_group"
 private const val TITLE = "title"
@@ -207,15 +213,72 @@ class Notifier(private val context: Context) {
     }
 
     /** Shows that a call is going on, without saying with whom. Throws if Android does not allow it now. */
-    fun startCall(service: Service, hangUp: Intent) {
-        val end = PendingIntent.getService(context, 0, hangUp, PendingIntent.FLAG_IMMUTABLE)
+    fun startCall(service: Service) {
         val notice = builder(CALLS, R.string.calls, NotificationManager.IMPORTANCE_LOW)
             .setContentTitle(context.getString(R.string.call_going_on))
+            .setContentIntent(callScreen())
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.call_hang_up), end).build())
+            .addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.call_hang_up), hangUp()).build())
             .build()
         service.startForeground(CALL_ID, notice)
+    }
+
+    private fun hangUp() = PendingIntent.getService(
+        context, 0, Intent(context, CallService::class.java).setAction(HANG_UP), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun callScreen(action: String? = null): PendingIntent {
+        val open = Intent(context, CallActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    /** `AndroidPhone` makes the sound. On a locked phone Android opens the call screen by itself. */
+    fun ringing(caller: String) {
+        fun notice(name: String) = builder(INCOMING, R.string.incoming_calls, NotificationManager.IMPORTANCE_HIGH, silent = true)
+            .setContentTitle(name)
+            .setContentText(context.getString(R.string.call_incoming))
+            .setContentIntent(callScreen())
+            .setFullScreenIntent(callScreen(), true)
+            .setCategory(Notification.CATEGORY_CALL)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setTimeoutAfter(65_000) // if the process ends. The core stops ringing after 60 seconds.
+            .apply {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val person = Person.Builder().setName(name).build()
+                    setStyle(Notification.CallStyle.forIncomingCall(person, hangUp(), callScreen(ACCEPT)))
+                } else {
+                    addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.call_decline), hangUp()).build())
+                    addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.call_accept), callScreen(ACCEPT)).build())
+                }
+            }
+        val hidden = notice(context.getString(R.string.call_going_on)).build()
+        val shown = if (hideText) hidden else {
+            notice(caller).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden).build()
+        }
+        manager.notify(INCOMING_ID, shown)
+    }
+
+    fun stopRinging() {
+        manager.cancel(INCOMING_ID)
+    }
+
+    /** Whether `CallActivity` may name the caller: as the notifications do, or if the user could open zrust anyway. */
+    fun showsCaller(appLock: Boolean): Boolean {
+        val isLocked = context.getSystemService(KeyguardManager::class.java).isDeviceLocked
+        if (hideText) return !isLocked && !appLock
+        // Android's own switch for what notifications show there. It has no public name.
+        return !isLocked || Settings.Secure.getInt(context.contentResolver, "lock_screen_allow_private_notifications", 0) == 1
+    }
+
+    /** What Do Not Disturb says about calls from anyone, because zrust cannot tell Android who calls. */
+    fun letsCallsRing() = when (manager.currentInterruptionFilter) {
+        NotificationManager.INTERRUPTION_FILTER_ALL, NotificationManager.INTERRUPTION_FILTER_UNKNOWN -> true
+        NotificationManager.INTERRUPTION_FILTER_PRIORITY -> Build.VERSION.SDK_INT >= 30 && manager.consolidatedNotificationPolicy.run {
+            priorityCategories and Policy.PRIORITY_CATEGORY_CALLS != 0 && priorityCallSenders == Policy.PRIORITY_SENDERS_ANY
+        }
+        else -> false
     }
 
     fun stoppedWaiting() {
@@ -341,8 +404,10 @@ class Notifier(private val context: Context) {
         for (shown in manager.activeNotifications) shown.tag?.toLongOrNull()?.let(::cancel)
     }
 
-    private fun builder(channel: String, name: Int, importance: Int): Notification.Builder {
-        manager.createNotificationChannel(NotificationChannel(channel, context.getString(name), importance))
+    private fun builder(channel: String, name: Int, importance: Int, silent: Boolean = false): Notification.Builder {
+        val described = NotificationChannel(channel, context.getString(name), importance)
+        if (silent) described.setSound(null, null)
+        manager.createNotificationChannel(described)
         val open = Intent(context, MainActivity::class.java)
         return Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_message)

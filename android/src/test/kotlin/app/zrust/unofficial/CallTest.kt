@@ -19,6 +19,9 @@ class CallTest {
         override fun ring() {
             asked.add("ring")
         }
+        override fun announce(caller: String, onScreen: Boolean) {
+            asked.add("announce $caller $onScreen")
+        }
         override fun talk() {
             asked.add("talk")
         }
@@ -39,6 +42,9 @@ class CallTest {
         override fun acceptCall() {
             asked.add("accept")
         }
+        override fun hangUp() {
+            asked.add("hang up")
+        }
         override fun setTakesCalls(on: Boolean) {
             asked.add("take $on")
         }
@@ -46,7 +52,7 @@ class CallTest {
     private val state = AppState(core, phone = phone)
     private val calls = state.calls
 
-    private fun step(step: CallStep) = state.onEvent(Event.Call(7, outgoing = true, step))
+    private fun step(step: CallStep, outgoing: Boolean = true) = state.onEvent(Event.Call(7, outgoing, step))
 
     @Test
     fun leavingTheScreenNeverEndsACall() {
@@ -116,13 +122,71 @@ class CallTest {
         calls.accept(allowed = false)
         assertTrue(calls.needsMicrophone)
         assertEquals(CallStep.RINGING, calls.call?.step)
-        assertEquals(emptyList<String>(), asked)
+        assertEquals(listOf("announce $UNKNOWN_CONTACT false"), asked)
+        asked.clear()
         // The user answered the question about the microphone after a call had come in.
         calls.start(8, allowed = true)
         assertEquals(7L, calls.call?.peer)
         calls.accept(allowed = true)
         assertFalse(calls.needsMicrophone)
         assertEquals(listOf("begin", "accept"), asked)
+    }
+
+    @Test
+    fun anIncomingCallRingsUntilItIsAnsweredOrEnds() {
+        val friend = Conversation(7, false, "Test", "", 1, false, false, false, emptyList())
+        state.onEvent(Event.Inbox(listOf(friend)))
+        fun ring() {
+            asked.clear()
+            step(CallStep.CONNECTING, outgoing = false)
+            step(CallStep.RINGING, outgoing = false)
+        }
+        // Off screen, and then on it and off again.
+        ring()
+        state.setVisible(true)
+        state.setVisible(false)
+        assertEquals(listOf("announce Test false", "announce Test true", "announce Test false"), asked)
+        calls.accept(allowed = true) // also from the notification
+        assertEquals(listOf("begin", "accept"), asked.takeLast(2))
+        state.setVisible(true)
+        step(CallStep.CONNECTING, outgoing = false)
+        assertEquals("accept", asked.last()) // no longer rings
+
+        // The user declines: silent at once, before Zalo is asked.
+        ring()
+        calls.hangUp()
+        state.setVisible(false)
+        state.setVisible(true)
+        assertEquals(listOf("announce Test true", "end", "hang up"), asked)
+        step(CallStep.HUNG_UP, outgoing = false)
+        calls.accept(allowed = true) // too late
+        assertEquals("end", asked.last())
+
+        // The caller gives up, the time is over, the connection or the account is gone.
+        val ends = CallStep.entries.filter { it.isOver }.map { Event.Call(7, outgoing = false, it) } + Event.SignedOut
+        for (end in ends) {
+            ring()
+            state.onEvent(end)
+            assertEquals(end.toString(), listOf("announce Test true", "end"), asked - "take false")
+        }
+
+        // Hanging up any other call leaves the connection until Zalo knows.
+        step(CallStep.ACTIVE)
+        asked.clear()
+        calls.hangUp()
+        assertEquals(listOf("hang up"), asked)
+    }
+
+    @Test
+    fun aLockedAppShowsACallOnlyInItsNotification() {
+        val locked = AppState(core, lock = LockState(on = true, now = { 0 }), phone = phone)
+        locked.setVisible(true)
+        locked.onEvent(Event.Call(7, outgoing = false, CallStep.RINGING))
+        assertEquals(listOf("announce $UNKNOWN_CONTACT false"), asked)
+        locked.setCallVisible(true) // opened from it
+        locked.setVisible(false)
+        locked.calls.accept(allowed = true)
+        assertTrue(locked.lock.locked)
     }
 
     @Test
