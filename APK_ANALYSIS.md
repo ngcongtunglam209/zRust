@@ -278,6 +278,32 @@ Pictures use the same addresses as received stickers. The APK adds the session k
 to its sticker addresses; zrust does not. Recent stickers seem to stay on the phone:
 no request for them was found.
 
+### Muted conversations (read from the APK, 2026-12-31)
+
+Nothing here has been tried against Zalo yet. `run_live` in `src/app_core.rs` uses it,
+for the Kotlin interface only.
+
+- Command 620 over the chat socket (`nqd.p`, called through `orh` and `goq`): `1`, then
+  the client version (i32) and a reason (u16), little-endian. The reason (`hoq`) is 1 for
+  the regular check, at most once per `expiredDuration`, and 2 for the settings screen.
+  zrust sends 1. What Zalo does with the reason is not known.
+- The answer (`orh.a`) has `data.group[]` and `data.chat[]` with `id`, `start_time`,
+  `duration`, `mention` and `reminder`, and `data.expiredDuration`, all times in seconds.
+  A group's `id` is the bare number. The APK allows either list to be missing; zrust
+  treats an answer with neither as unreadable.
+- A negative `duration` has no end (`ol20.c`). Otherwise the mute ends at `start_time`
+  plus `duration` (`ol20.b`), on Zalo's clock. zrust compares with the phone's clock.
+- `mention` (2 me, 3 me and all, 4 all) and `reminder` (2 on) are exceptions that still
+  notify (`pth.a`, `vrh.d`). zrust ignores them, so a muted group is silent.
+- After reading, the APK starts another step with the entries it calls invalid (`foq`,
+  `kek`, `nrh`). That step could not be decompiled; it probably clears them at Zalo.
+  zrust sends nothing after the answer.
+- Zalo also pushes a change made on another device (`xej.E`: `conversationType`,
+  `userId`, `action`, `startTimeServer`, `duration`). Its command number was not found,
+  so zrust learns of a change with the next connection.
+- ZolaKit reads mutes over HTTP instead (`api/social/profile/getmute`), with the web
+  session. The APK does not have that address.
+
 ### Sending photos, videos and files (read from the APK, 2026-12-31)
 
 Nothing here has been tried against Zalo yet. `src/media.rs` and `send_media` in

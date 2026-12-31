@@ -139,8 +139,8 @@ class NotifyState(private val notifier: Notifier?) {
     }
 
     /**
-     * The unread conversations with a newer message than before. The first load only shows where to
-     * start: what it brings is no news, and neither is an old conversation that it missed.
+     * The unread, not muted conversations with a newer message than before. The first load only shows
+     * where to start: what it brings is no news, and neither is an old conversation that it missed.
      */
     fun news(conversations: List<Conversation>): List<Conversation> {
         val before = known
@@ -149,7 +149,7 @@ class NotifyState(private val notifier: Notifier?) {
             knownUpTo = conversations.maxOfOrNull { it.lastTsMs } ?: 0
             return emptyList()
         }
-        return conversations.filter { it.unread && it.lastTsMs > (before[it.id] ?: knownUpTo) }
+        return conversations.filter { it.unread && !it.muted && it.lastTsMs > (before[it.id] ?: knownUpTo) }
     }
 }
 

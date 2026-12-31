@@ -31,7 +31,7 @@ class ChatTest {
 
     private fun message(id: Long) = Message(id, 1000 + id, "", "Tin $id", "", "", false, false)
     private fun thread(id: Long) =
-        Conversation(id, true, "Nhóm $id", "", 0, false, loadsOlder = true, messages = listOf(message(5)))
+        Conversation(id, true, "Nhóm $id", "", 0, false, loadsOlder = true, muted = false, messages = listOf(message(5)))
     private val sending = Message(0, 2000, "", "Chào", "", "", fromMe = true, sending = true)
 
     init {

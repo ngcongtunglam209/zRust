@@ -276,6 +276,8 @@ pub struct Conversation {
     pub last_ts_ms: i64,
     pub unread: bool,
     pub loads_older: bool,
+    /// Muted in Zalo at the moment.
+    pub muted: bool,
     /// Oldest first.
     pub messages: Vec<Message>,
 }
@@ -320,6 +322,8 @@ struct Flags {
     older_loading: bool,
     /// From Zalo's last answer. No other pack may be asked for.
     sticker_packs: Vec<i32>,
+    /// From `mobile::parse_mutes`. A failed request keeps the last list, and at first there is none.
+    mutes: HashMap<(bool, i64), i64>,
 }
 
 impl Flags {
@@ -372,10 +376,22 @@ impl Core {
     }
 
     fn emit_inbox(self: &Arc<Self>, flags: &Flags, mut items: Vec<Conversation>) {
+        let now = mobile::unix_ms() as i64;
         for item in &mut items {
             item.messages.extend(flags.sending_in(item.id));
+            item.muted = flags.mutes.get(&(item.is_group, item.id)).is_some_and(|until| now < *until);
         }
         self.emit(UiEvent::Inbox(items));
+    }
+
+    fn keep_mutes(&self, answer: &Frame) {
+        match mobile::parse_mutes(answer) {
+            Ok(mutes) => {
+                log::info!("Muted conversations: {}", mutes.len());
+                lock(&self.flags).mutes = mutes;
+            }
+            Err(error) => log::warn!("{error}"),
+        }
     }
 
     /// Says something that nobody asked for, unless it would replace the text of a running task.
@@ -589,6 +605,7 @@ impl Core {
         flags.signed_in = false;
         flags.sending = None;
         flags.sticker_packs.clear();
+        flags.mutes.clear();
         self.emit(UiEvent::SignedOut);
         self.emit(UiEvent::Status { text: note, error });
     }
@@ -902,6 +919,7 @@ fn conversations(items: Vec<ChatPreview>) -> Vec<Conversation> {
             is_group: item.is_group,
             unread: item.messages.last().is_some_and(|last| history.is_unread(last)),
             loads_older: history::loads_older(item.thread_id, item.is_group),
+            muted: false, // `emit_inbox` knows
             last_ts_ms: item.last_ts_ms,
             messages: message_rows(&item.messages),
             title: item.title,
@@ -1079,6 +1097,12 @@ async fn run_live(
     core.emit(UiEvent::Connected);
     let newest_saved = keep_pushed(env, &chat, Vec::new()).map_err(SocketError::Lost)?;
     socket.request_missed(newest_saved, true).await?;
+    // Only the Kotlin interface notifies.
+    let mutes_seq = if cfg!(feature = "kotlin-ui") {
+        Some(socket.request(&mobile::mutes_request()).await?)
+    } else {
+        None
+    };
     // Zalo resends every message we never confirmed, even saved ones, so page by its answers.
     let mut missed_after = 0;
     // The first reload catches anything that arrived while disconnected.
@@ -1124,6 +1148,13 @@ async fn run_live(
             continue;
         }
         if let Event::Frame(frame) = event {
+            if frame.is_answer && mutes_seq == Some(frame.seq) {
+                let data = frame.body.get("data").unwrap_or(&frame.body);
+                // Not `describe_object`: its keys could be IDs if Zalo's lists are not arrays.
+                log::info!("Mutes answer: code={}, data={}", frame.code, type_description(data));
+                core.keep_mutes(&frame);
+                continue;
+            }
             if frame.is_answer && let Some(reply) = unanswered.remove(&frame.seq) {
                 log::info!(
                     "Request answer: command={}, code={}, body={}",
@@ -2405,6 +2436,54 @@ mod tests {
             _ => None,
         });
         assert_eq!(stickers, mobile::built_in_stickers());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_conversation_is_muted_until_the_end_of_its_mute() {
+        let (core, events, dir) = start("mutes");
+        let answer = |code, body| Frame {
+            cmd: 620,
+            seq: 1,
+            code,
+            is_answer: true,
+            is_receipt: false,
+            from: 0,
+            to: 0,
+            id: 0,
+            body,
+        };
+        let muted = || {
+            let items = [(1, true), (2, true), (3, true), (1, false)].map(|(id, is_group)| Conversation {
+                id,
+                is_group,
+                title: String::new(),
+                preview: String::new(),
+                last_ts_ms: 0,
+                unread: true,
+                loads_older: false,
+                muted: false,
+                messages: Vec::new(),
+            });
+            core.emit_inbox(&lock(&core.flags), items.into());
+            wait(&events, |event| match event {
+                UiEvent::Inbox(items) => Some(items.iter().map(|item| item.muted).collect::<Vec<_>>()),
+                _ => None,
+            })
+        };
+        assert_eq!(muted(), [false; 4]);
+        let now = mobile::unix_ms() / 1000;
+        core.keep_mutes(&answer(0, serde_json::json!({"data": {"group": [
+            {"id": 1, "start_time": now - 100, "duration": 3600},
+            {"id": 2, "start_time": now - 100, "duration": 50},
+            {"id": 3, "start_time": now - 100, "duration": -1},
+        ]}})));
+        assert_eq!(muted(), [true, false, true, false]);
+        // A refused or unreadable answer changes nothing.
+        core.keep_mutes(&answer(5, Value::Null));
+        core.keep_mutes(&answer(0, Value::Null));
+        assert_eq!(muted(), [true, false, true, false]);
+        core.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

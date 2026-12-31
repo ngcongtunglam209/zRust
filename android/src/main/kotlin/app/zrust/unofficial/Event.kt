@@ -81,6 +81,8 @@ data class Conversation(
     val lastTsMs: Long,
     val unread: Boolean,
     val loadsOlder: Boolean,
+    /** Muted in Zalo at the moment. */
+    val muted: Boolean,
     /** Oldest first. */
     val messages: List<Message>,
 )
@@ -189,6 +191,7 @@ private fun conversation(json: JSONObject) = Conversation(
     lastTsMs = json.getLong("last_ts_ms"),
     unread = json.getBoolean("unread"),
     loadsOlder = json.getBoolean("loads_older"),
+    muted = json.getBoolean("muted"),
     messages = json.getJSONArray("messages").objects(::message),
 )
 
