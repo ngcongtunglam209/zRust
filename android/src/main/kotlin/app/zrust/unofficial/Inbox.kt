@@ -20,13 +20,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,12 +42,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.ZonedDateTime
+
+private val AVATAR = 52.dp
 
 class InboxState {
     /** Newest first. */
@@ -139,17 +138,10 @@ fun InboxScreen(state: AppState) {
             }
         }
         SendFailureText(state)
-        OutlinedTextField(
-            value = search,
-            onValueChange = {
-                search = it
-                list.requestScrollToItem(0)
-            },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.search)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        )
+        SearchField(search, stringResource(R.string.search)) {
+            search = it
+            list.requestScrollToItem(0)
+        }
         if (state.busy && inbox.conversations.isEmpty()) {
             LoadingRows()
             return@Column
@@ -207,6 +199,7 @@ private fun ConversationRow(item: Conversation, now: ZonedDateTime, picture: Ima
                     else -> null
                 },
                 picture,
+                AVATAR,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
@@ -230,7 +223,7 @@ private fun ConversationRow(item: Conversation, now: ZonedDateTime, picture: Ima
                 Text(item.preview, color = quiet, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        HorizontalDivider()
+        HorizontalDivider(Modifier.padding(start = 4.dp + AVATAR + 12.dp)) // from where the names start
     }
 }
 
@@ -241,11 +234,11 @@ private fun LoadingRows() {
     Column(Modifier.clearAndSetSemantics { contentDescription = loading }) {
         repeat(6) {
             Row(
-                Modifier.heightIn(min = 66.dp).padding(start = 4.dp),
+                Modifier.heightIn(min = 68.dp).padding(start = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GreyBar(40.dp, 40.dp)
+                GreyBar(AVATAR, AVATAR)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     GreyBar(140.dp, 12.dp)
                     GreyBar(200.dp, 10.dp)
