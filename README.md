@@ -193,6 +193,7 @@ zrust is a Rust library with a Kotlin interface, written with Jetpack Compose, o
 |---|---|
 | `src/mobile.rs` | Zalo's mobile protocol: device registration, request signing and encryption, sign-in and its checks, the chat requests |
 | `src/socket.rs` | The chat socket used for live updates and sending |
+| `src/call.rs`, `src/relay.rs` | Voice calls, which are being built: they have no sound, and the app does not offer them |
 | `src/history.rs` | Messages kept on the phone |
 | `src/app_core.rs` | The state machine on top of the protocol code |
 | `src/bridge.rs`, `src/events.rs` | What the Kotlin interface calls, and the events it gets back |

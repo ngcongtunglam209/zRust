@@ -763,8 +763,17 @@ Commands (read: `frt`, `uot`, `brt`, `d6e`, `nr30`). The header names no recipie
   the header names its sender, and the app ignores one whose sender and `id` do not both match.
 - The answer to 401 has `status` (0, 3 and 4 go on), `protocol` (must be 3), `sessId`, `servers`,
   `zrtc_config`, `timeoutNotRingring` (default 20 s) and `timeoutRinging` (default 35 s).
-- Status in 402 and 403: 0 accepted, 3 declined, 5 the callee's relay sign-in failed. That 1 is busy and
-  6 is no answer is inferred from the sounds and texts that follow.
+- Status in 402 and 403: 0 accepted, 1 busy (read, `uot.s2`), 3 declined, 5 the callee's relay sign-in
+  failed. That 6 is no answer is inferred from the sounds and texts that follow.
+- A second call during a call gets 402 with status 1, no codecs, and `{"reason": 3}` as the terms; 4 when it
+  is from the same person, 2 for a caller who tries to resume a call, and 1 during a call of the phone's
+  own. When two people call each other at once, the app compares the call IDs and connects them; zrust
+  answers busy.
+- A push of a call is dropped without an answer when the same sender and `id` came before, or when it is
+  too old (`jpt.m`): Zalo's time minus `ts` is more than `checkExpire`, both in milliseconds. Without
+  `checkExpire` the app takes it at any age. Which values Zalo sends is not known.
+- Zalo's time (`l5r`) is the phone's clock corrected by a time from the server. zrust keeps no such
+  correction.
 - Type in 405 (`uot.y`): before the other phone was reached, 5 when the user cancels and 6 after the
   time limit; after that, 4 and 2. The app sends no 405 before 416.
 - Codecs are a JSON list. zrust offers `opus/16000/1`, payload 112, 20 ms (320 samples, 20 kbit/s).
@@ -815,5 +824,5 @@ Not known, and needed before a call can work:
 - The clock of the RTP time: the encoder in `libzrtc.so` returns its own sample rate, so probably 16000
   and not the 48000 of RFC 7587.
 - Whether the app needs RTP header extensions or RTCP from the other side.
-- When a pushed call is too old to ring. The push has `ts` and `checkExpire`.
-- What a second call gets while one is active.
+- Whether Zalo minds a call ID or an age taken from the phone's clock.
+- Whether a relay that refuses a sign-in would accept a later one. zrust does not ask it again.

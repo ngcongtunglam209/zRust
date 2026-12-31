@@ -37,7 +37,7 @@ cargo test password_encryption      # APK password-padding vector
 ```
 
 - Host `cargo test` compiles all the Rust code; the Kotlin unit tests run in `build.ps1`. The chat socket loop, the answers of the real Zalo and the interface need a physical device.
-- Tests of `src/app_core.rs` must not reach Zalo: a session without a user ID stops every request before the network.
+- Tests of `src/app_core.rs` must not reach Zalo: a session without a user ID stops every request before the network. `LIVE` is shared by every core in the test process, so nothing outside `set_visible` and `set_stay_connected` may make `Live::wanted` true, or `keep_live` starts for all of them.
 - The APK build warns that `FILE_NOTE` and `VIDEO_NOTE` are unused. Keep both: a Kotlin test compares them with `strings.xml`.
 - `analysis/`, `tools/`, `signing/`, `dist/` and `target/` are git-ignored, so a root search skips them. To search the decompiled APK, pass `analysis/` as the path.
 
@@ -48,7 +48,7 @@ cargo test password_encryption      # APK password-padding vector
 - `src/mobile.rs`: host-testable mobile protocol client. It handles ZAID Android device registration, request signing/encryption, the password cipher, native security questions, H5 friend verification, captcha parsing, response parsing, and the mobile chat REST inbox. Keep crypto/message-parser vectors in its tests.
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
 - `src/media.rs`: host-testable photo, video and file sending: what leaves the phone, the upload over HTTP, and the message body.
-- `src/call.rs` + `src/relay.rs`: host-testable voice calls, not connected to anything yet.
+- `src/call.rs` + `src/relay.rs`: host-testable voice calls without sound. Only the debug build shows them, with made-up data.
 - `src/app_core.rs`: host-testable state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. Any interface can drive it, so keep Android and Kotlin types out of it.
 - `src/bridge.rs` + `src/events.rs`: the JNI side of the core and the JSON of its events, for the interface in `android/`. `events.rs` is host-tested; the JSON carries names and messages, so never log it. Read `android/README.md` before adding a screen. In `android/`, `ChatState.kt` holds the drafts, the sending state and paging: a failed message goes back in front of its own conversation's draft and is never resent, and `chatRows` gives every message its own key, because several can have the ID 0 and two equal keys crash the list.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
@@ -177,9 +177,16 @@ Untried against Zalo. One request returns every friend, sent only when the user 
 - `start_chat` sends nothing. Do not ask for a profile per friend.
 - Only `friend.api.zaloapp.com`: the APK's other host, `friend.talk.zing.vn`, must not get the session key.
 
-### Voice calls (`src/call.rs` + `src/relay.rs`)
+### Voice calls (`src/call.rs` + `src/relay.rs` + `Line` in `src/app_core.rs`)
 
-Untried against Zalo, and nothing starts a call yet. `call.rs` builds and reads the commands and holds the state of one call; `relay.rs` has the relay packets and SRTP. Neither opens a connection. APK_ANALYSIS.md says what is proven.
+Untried against Zalo, and without sound. `call.rs` builds and reads the commands and holds the state of one call. `Line` belongs to one run of `run_live`: it feeds the call with frames, the user's commands and its time limits, and starts `relay::join`, which signs in to the relay over UDP. Every change goes to the interface as `UiEvent::Call`; `Flags::call` is what it shows, and while it is set no other call starts. The screen is `Call.kt`. APK_ANALYSIS.md says what is proven.
+
+- `HAS_CALLS` in `RustCore.kt` keeps calls out of the release build. Turn it on only when they have sound.
+- Taking calls is off until `set_takes_calls`: the phone then answers a push by itself, and the caller hears it ring. While it is off, a pushed call does nothing.
+- A pushed call rings only with `ts` and `checkExpire`, not too old, and once per person and ID. zrust has no clock of Zalo's, so this and the ID of an outgoing call use the phone's.
+- Dropping `Line` ends the call and leaves the relay. That happens when the socket is lost, the user signs out or the screen closes, and the other phone is then told nothing. Before calls are released, a service must hold the socket, `back_after_long` must not end a call, and the inbox must reload during one.
+- Never repeat a call command.
+- Sound: call `Call::srtp` once, which its second answer of `None` enforces. Both directions can have the same key, so the SSRC must be random, and a packet with this phone's own SSRC must be dropped.
 
 - A test call rings a real phone. Never make one without the user choosing the person.
 - Relay only. Never send command 432 or `p2p`, and keep `sP2P` 0: a direct connection shows the user's IP address to the other person. The caller writes the relay address of an incoming call, so `Call::incoming` uses it only if it is in Zalo's own `servers`.
