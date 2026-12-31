@@ -220,6 +220,8 @@ fn read_conversation(
             text,
             kind: kind.to_string(),
             file: None,
+            sender_id: number(0)?,
+            quote: None,
         });
     }
     Ok(())

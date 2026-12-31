@@ -276,8 +276,8 @@ a group was answered the same way.
 
 ### Recall, delete, reply and reactions (read from the APK, 2026-12-31)
 
-Nothing here has been tried against Zalo. zrust uses the recall and reads recalls and
-deletions; it does not send deletions, and has no replies or reactions. Numbers are
+Nothing here has been tried against Zalo. zrust uses the recall and the reply, and reads recalls,
+deletions and quotes; it does not send deletions, and has no reactions. Numbers are
 little-endian. "Client ID" and "global ID" are those of the message acted on.
 
 **Recall** ("Thu hồi", `oxv.a3`; ZolaKit reads the same from the iOS app). Command 114 for
@@ -325,9 +325,22 @@ message type.
 
 **Reply** (`oxv.B3`): the text body with one property more, tag 2: author's ID (i32), client ID,
 global ID and time (i64 each), message type (u16), the quoted text and its attachment JSON (each a
-u16 length and bytes), time to live (i64). A person stays on command 113; both reference clients
-use 207 for a group with properties. It arrives as an ordinary message with `quote`:
+u16 length and bytes), time to live (i64). It arrives as an ordinary message with `quote`:
 `ownerId`, `fromD`, `cliMsgId`, `globalMsgId`, `cliMsgType`, `ts`, `msg`, `attach`, `ttl`.
+
+- The command is 113 for a person and **207 for every message to a group**, with or without
+  properties (`oxv.C2`, which jadx only gives as bytecode: `-m fallback`). `C2` always calls `B3`, so
+  the group body starts with the sub-command and the number of properties too. The rest of the header
+  is that of a text: message type 2, asking for a receipt, recipient type 3 or 4, sub-command 1 in a
+  group. Both reference clients agree about 207. zrust keeps 201, which works, for a
+  group text without a quote.
+- The quoted text is not encrypted with `CrypKey`, also when the text of the reply is (`B3`), and it
+  is not decrypted when it arrives (`ga20.c` changes only `msg`).
+- The type is the number from `szg.g`; quoted text is always 1, also if it was sent as 41 (`t8m.a`).
+- For anything but text the APK puts the attachment JSON, with addresses, in the quote. zrust leaves
+  it empty: `m920.j` then still names the kind, and `ChatRow` looks the original up by its ID.
+  What Zalo on a computer or an iPhone shows then is unknown.
+- `partialQuote` (`pos`, `len`) marks a part of the text. zrust ignores it.
 
 **Reactions** (`oxv.E2`, `szg.x0`): command 1780 for a person, 1785 for a group, message type 2,
 asking for a receipt. The body is a message type (u16), a zero byte, six zero u16, then a u16
@@ -343,7 +356,10 @@ stays as "Message recalled", or goes without a trace if `deleteMsg` is 1. A dele
 message removes it: for "only me" the sender must be the user, for everyone it must be the author
 or, in a group, anyone. `messages.json` keeps the IDs (`recalled`), so the original cannot come back
 from a later load or a backup. The deletion of a whole conversation is ignored and its shape logged
-once. Reactions are ignored, and a reply shows its own text without the quote.
+once. Reactions are ignored. A reply shows the quoted author and up to 100 characters of `msg`, or only
+the kind; the address in `attach` is not kept. A recall or deletion also clears the text in quotes
+of that message. A reply needs both IDs and, in a group, the author's, so `messages.json` keeps that ID
+(`sender_id`).
 
 ### Stickers (read from the APK, 2026-12-31)
 

@@ -191,8 +191,10 @@ commands! {
         core => core.download(thread_id, id, ts_ms)
     }
     Java_app_zrust_unofficial_RustCore_cancelDownload() { core => core.cancel_download() }
-    Java_app_zrust_unofficial_RustCore_sendText(thread_id: long, is_group: flag, text: text) -> jboolean {
-        core => core.send_text(thread_id, is_group, &text)
+    Java_app_zrust_unofficial_RustCore_sendText(
+        thread_id: long, is_group: flag, text: text, reply_to: long
+    ) -> jboolean {
+        core => core.send_text(thread_id, is_group, &text, reply_to)
     }
     Java_app_zrust_unofficial_RustCore_sendPhoto(thread_id: long, is_group: flag, path: text) -> jboolean {
         core => core.send_media(thread_id, is_group, path.into(), SendAs::Photo)

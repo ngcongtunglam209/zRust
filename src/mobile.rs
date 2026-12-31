@@ -170,6 +170,23 @@ pub struct ChatMessage {
     pub picture: String,
     #[serde(default)]
     pub file: Option<AttachedFile>,
+    /// Account ID of the author, 0 if unknown. A reply in a group needs it.
+    #[serde(default)]
+    pub sender_id: i64,
+    /// The message this one replies to.
+    #[serde(default)]
+    pub quote: Option<Quote>,
+}
+
+/// What a reply shows of the message it answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Quote {
+    pub id: i64,
+    pub cli_id: i64,
+    pub is_self: bool,
+    pub sender_name: String,
+    /// A short part of the text, or what kind of message it was. Never an address to load.
+    pub text: String,
 }
 
 /// A file or video in a message. The sender chose all of it, so check the address before using it.
@@ -217,6 +234,13 @@ impl Recall {
             } else {
                 message.is_self && message.cli_id > 0 && message.cli_id == self.cli_id
             }
+    }
+
+    pub fn is_quoted_in(&self, message: &ChatMessage) -> bool {
+        message.thread_id == self.thread_id
+            && message.quote.as_ref().is_some_and(|quote| {
+                self.id > 0 && quote.id == self.id || self.cli_id > 0 && quote.cli_id == self.cli_id
+            })
     }
 }
 
@@ -1937,9 +1961,9 @@ fn is_recall_notice(message: &ChatMessage) -> bool {
     matches!(message.kind.as_str(), RECALLED | DELETED)
 }
 
-/// Zalo's number for the kind of a message that the user can recall.
-fn recall_type(message: &ChatMessage) -> Option<i32> {
-    if !message.is_self || message.id <= 0 || message.cli_id <= 0 {
+/// Zalo's number for the kind of a message that the user can recall or reply to.
+fn message_type(message: &ChatMessage) -> Option<u16> {
+    if message.id <= 0 || message.cli_id <= 0 {
         return None;
     }
     match message.kind.as_str() {
@@ -1954,15 +1978,94 @@ fn recall_type(message: &ChatMessage) -> Option<i32> {
 }
 
 pub fn can_recall(message: &ChatMessage) -> bool {
-    recall_type(message).is_some()
+    message.is_self && message_type(message).is_some()
+}
+
+pub fn can_reply(message: &ChatMessage) -> bool {
+    quote_property(message, 0).is_some()
+}
+
+/// The property of a text that makes it a reply to `message`. As in the APK, except that attachments
+/// go without their details: the recipient's app then names the kind, or finds the original itself.
+pub fn quote_property(message: &ChatMessage, self_uid: i64) -> Option<Vec<u8>> {
+    let kind = message_type(message)?;
+    let author = match message {
+        _ if message.is_self => self_uid,
+        _ if message.is_group => Some(message.sender_id).filter(|id| *id > 0)?,
+        _ => message.thread_id,
+    };
+    let text = if kind == 1 { message.text.as_bytes() } else { &[] };
+    let mut property = vec![2];
+    property.extend(u32::try_from(author).ok()?.to_le_bytes());
+    property.extend(message.cli_id.to_le_bytes());
+    property.extend(message.id.to_le_bytes());
+    property.extend(message.ts_ms.to_le_bytes());
+    property.extend(kind.to_le_bytes());
+    property.extend(u16::try_from(text.len()).ok()?.to_le_bytes());
+    property.extend(text);
+    property.extend([0; 2 + 8]); // no attachment details, and no time to live
+    Some(property)
+}
+
+/// What a reply to `message` shows of it.
+pub fn quote_of(message: &ChatMessage) -> Option<Quote> {
+    Some(Quote {
+        id: message.id,
+        cli_id: message.cli_id,
+        is_self: message.is_self,
+        sender_name: message.sender_name.trim().to_string(),
+        text: quoted_text(message_type(message)?.into(), &message.text),
+    })
+}
+
+fn parse_quote(quote: &Value, self_uid: i64) -> Option<Quote> {
+    let quote = json_object(quote)?;
+    Some(Quote {
+        id: map_i64(&quote, &["globalMsgId"]).unwrap_or(0),
+        cli_id: map_i64(&quote, &["cliMsgId"]).unwrap_or(0),
+        is_self: map_i64(&quote, &["ownerId"]) == Some(self_uid),
+        sender_name: map_text(&quote, &["fromD"]).unwrap_or_default().trim().to_string(),
+        text: quoted_text(
+            map_i64(&quote, &["cliMsgType"]).unwrap_or(1),
+            &map_text(&quote, &["msg"]).unwrap_or_default(),
+        ),
+    })
+}
+
+/// A short part of a quoted text, or the name of its kind by Zalo's number.
+fn quoted_text(kind: i64, text: &str) -> String {
+    const MAX_CHARS: usize = 100;
+    let label = match kind {
+        31 => "[Voice message]",
+        32 => "[Photo]",
+        36 => "[Sticker]",
+        38 => "[Link]",
+        43 => "[Location]",
+        44 => "[Video]",
+        46 => "[File]",
+        _ if !text.trim().is_empty() => "",
+        1 | 41 => "[Message]",
+        _ => "[Attachment]",
+    };
+    if !label.is_empty() {
+        return label.to_string();
+    }
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match text.char_indices().nth(MAX_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text,
+    }
 }
 
 /// The socket body that recalls one of the user's own messages; the answer is for `recall_confirmed`.
 pub fn outgoing_recall(message: &ChatMessage, self_uid: i64) -> Option<OutgoingBody> {
+    if !can_recall(message) {
+        return None;
+    }
     let mut body = u32::try_from(message.thread_id).ok()?.to_le_bytes().to_vec();
     body.extend(message.cli_id.to_le_bytes());
     body.extend(message.id.to_le_bytes());
-    body.extend(recall_type(message)?.to_le_bytes());
+    body.extend(u32::from(message_type(message)?).to_le_bytes());
     body.extend(u32::try_from(self_uid).ok()?.to_le_bytes());
     Some(OutgoingBody { cmd: if message.is_group { 204 } else { 114 }, sub_cmd: 2, body })
 }
@@ -1979,14 +2082,21 @@ pub fn recall_confirmed(answer: &Frame, cmd: u16) -> Result<bool, String> {
     }
 }
 
-/// The socket body for a text message. One-to-one text is encrypted with the session's `CrypKey`.
-pub fn outgoing_text(text: &str, is_group: bool, crypt_key: &[u8]) -> Result<OutgoingBody, String> {
-    if is_group {
+/// The socket body for a text message, with the `quote_property` of what it replies to. One-to-one
+/// text is encrypted with the session's `CrypKey`; the quote is not, as in the APK.
+pub fn outgoing_text(
+    text: &str,
+    is_group: bool,
+    quote: Option<&[u8]>,
+    crypt_key: &[u8],
+) -> Result<OutgoingBody, String> {
+    if is_group && quote.is_none() {
         return Ok(OutgoingBody { cmd: 201, sub_cmd: 1, body: text.as_bytes().to_vec() });
     }
-    let encrypted = crypt_key.len() == 16;
+    let encrypted = !is_group && crypt_key.len() == 16;
     let sub_cmd = if encrypted { 41 } else { 1 };
-    let mut body = vec![sub_cmd, 0, 0]; // sub-command as u16, then no extra properties
+    let mut body = vec![sub_cmd, 0, quote.is_some().into()]; // sub-command as u16, number of properties
+    body.extend(quote.unwrap_or_default());
     if encrypted {
         let iv: [u8; 16] = rand::random();
         let cipher = cbc::Encryptor::<Aes128>::new_from_slices(crypt_key, &iv)
@@ -2000,7 +2110,7 @@ pub fn outgoing_text(text: &str, is_group: bool, crypt_key: &[u8]) -> Result<Out
     } else {
         body.extend(text.as_bytes());
     }
-    Ok(OutgoingBody { cmd: 113, sub_cmd, body })
+    Ok(OutgoingBody { cmd: if is_group { 207 } else { 113 }, sub_cmd, body })
 }
 
 /// A sticker the user can send. Pack 0 is the built-in one.
@@ -2390,6 +2500,7 @@ fn read_chat_item(
         .find(|url| !url.is_empty())
         .unwrap_or_default();
     let file = attachments().find_map(|attachment| attached_file(&kind, attachment));
+    let quote = inner.get("quote").or_else(|| item_object.get("quote"));
     let sender_name = map_text(inner, &["fromD", "dName"])
         .or_else(|| map_text(item_object, &["fromD", "dName"]))
         .unwrap_or_default();
@@ -2424,6 +2535,8 @@ fn read_chat_item(
         kind,
         picture,
         file,
+        sender_id: from_uid,
+        quote: quote.and_then(|quote| parse_quote(quote, self_uid)),
     })
 }
 
@@ -2783,13 +2896,13 @@ mod tests {
     #[test]
     fn outgoing_text_can_be_read_back() {
         let key = b"0123456789abcdef";
-        let single = outgoing_text("Xin chào 👋", false, key).unwrap();
+        let single = outgoing_text("Xin chào 👋", false, None, key).unwrap();
         assert_eq!((single.cmd, single.sub_cmd, &single.body[..4]), (113, 41, &[41, 0, 0, 1][..]));
         let wire = base64::engine::general_purpose::STANDARD.encode(&single.body[3..]);
         assert_eq!(decrypt_chat_text(&wire, None, 1, key), "Xin chào 👋");
-        assert!(outgoing_text(&"a".repeat(70_000), false, key).is_err());
+        assert!(outgoing_text(&"a".repeat(70_000), false, None, key).is_err());
 
-        let group = outgoing_text("hi", true, key).unwrap();
+        let group = outgoing_text("hi", true, None, key).unwrap();
         assert_eq!((group.cmd, group.sub_cmd, group.body), (201, 1, b"hi".to_vec()));
     }
 
@@ -3165,6 +3278,84 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_has_the_layout_of_the_apk() {
+        let key = b"0123456789abcdef";
+        let message = ChatMessage {
+            id: 5,
+            cli_id: 6,
+            thread_id: 7,
+            is_group: true,
+            is_self: false,
+            ts_ms: 8,
+            sender_name: " An ".to_string(),
+            text: "gốc".to_string(),
+            kind: "webchat".to_string(),
+            picture: String::new(),
+            file: None,
+            sender_id: 9,
+            quote: None,
+        };
+        let property = |author: u8, kind: u8, text: &[u8]| {
+            let mut bytes = vec![2, author, 0, 0, 0];
+            for number in [6, 5, 8] {
+                bytes.extend([number, 0, 0, 0, 0, 0, 0, 0]);
+            }
+            bytes.extend([kind, 0, text.len() as u8, 0]);
+            bytes.extend(text);
+            bytes.extend([0; 10]);
+            bytes
+        };
+        let quote = quote_property(&message, 42).unwrap();
+        assert_eq!(quote, property(9, 1, "gốc".as_bytes()));
+        let own = ChatMessage { is_self: true, kind: "chat.photo".to_string(), ..message.clone() };
+        assert_eq!(quote_property(&own, 42).unwrap(), property(42, 32, b""));
+        let person = ChatMessage { is_group: false, sender_id: 0, ..message.clone() };
+        assert_eq!(quote_property(&person, 42).unwrap(), property(7, 1, "gốc".as_bytes()));
+        for other in [
+            ChatMessage { sender_id: 0, ..message.clone() },
+            ChatMessage { id: 0, ..message.clone() },
+            ChatMessage { kind: RECALLED.to_string(), ..message.clone() },
+        ] {
+            assert!(!can_reply(&other));
+        }
+
+        let group = outgoing_text("hi", true, Some(&quote), key).unwrap();
+        assert_eq!((group.cmd, group.sub_cmd), (207, 1));
+        assert_eq!(group.body, [&[1, 0, 1][..], &quote, b"hi"].concat());
+        let single = outgoing_text("hi", false, Some(&quote), key).unwrap();
+        assert_eq!((single.cmd, single.sub_cmd, &single.body[..3]), (113, 41, &[41, 0, 1][..]));
+        assert_eq!(&single.body[3..3 + quote.len()], quote);
+        let wire = base64::engine::general_purpose::STANDARD.encode(&single.body[3 + quote.len()..]);
+        assert_eq!(decrypt_chat_text(&wire, None, 1, key), "hi");
+    }
+
+    #[test]
+    fn a_quote_is_short_and_has_no_address() {
+        let read = |quote: Value| {
+            let item = json!({"id": 1, "fromU": 5, "to": 42, "ts": 1, "msg": "trả lời", "quote": quote});
+            parse_chat_messages(&json!({"msg": [item]}), 42, &HashSet::new(), &[]).remove(0)
+        };
+        let quote = json!({
+            "ownerId": "42", "fromD": "An", "cliMsgId": "6", "globalMsgId": 5, "cliMsgType": 1,
+            "ts": 1, "msg": "dòng 1\n dòng 2", "attach": "", "ttl": 0,
+        });
+        let message = read(quote.clone());
+        let expected = Quote {
+            id: 5, cli_id: 6, is_self: true, sender_name: "An".to_string(), text: "dòng 1 dòng 2".to_string(),
+        };
+        assert_eq!((message.text.as_str(), message.sender_id), ("trả lời", 5));
+        assert_eq!(message.quote, Some(expected.clone()));
+        assert_eq!(read(quote.to_string().into()).quote, Some(expected));
+        assert_eq!(read(Value::Null).quote, None);
+
+        let photo = json!({"cliMsgType": 32, "msg": "", "attach": {"href": "https://a.zdn.vn/1", "thumb": "https://a.zdn.vn/2"}});
+        let message = read(photo);
+        assert_eq!((message.quote.unwrap().text.as_str(), message.picture.as_str()), ("[Photo]", ""));
+        assert_eq!(quoted_text(1, &"ế".repeat(300)), format!("{}…", "ế".repeat(100)));
+        assert_eq!((quoted_text(41, " ").as_str(), quoted_text(99, "").as_str()), ("[Message]", "[Attachment]"));
+    }
+
+    #[test]
     fn a_recall_has_the_layout_of_the_apk_and_needs_a_clear_answer() {
         let message = ChatMessage {
             id: 0x1112131415161718,
@@ -3178,6 +3369,8 @@ mod tests {
             kind: "webchat".to_string(),
             picture: String::new(),
             file: None,
+            sender_id: 0,
+            quote: None,
         };
         let request = outgoing_recall(&message, 42).unwrap();
         assert_eq!((request.cmd, request.sub_cmd), (114, 2));
@@ -3271,6 +3464,8 @@ mod tests {
             kind: kind.to_string(),
             picture: String::new(),
             file: None,
+            sender_id: 0,
+            quote: None,
         };
         assert_eq!(chat_message_text(&message("webchat", "a\nb")), "a\nb");
         assert_eq!(chat_preview_text(&message("webchat", "a\nb")), "a b");

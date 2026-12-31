@@ -25,6 +25,9 @@ pub struct History {
     /// The same for files and videos.
     #[serde(default)]
     pub files: bool,
+    /// The same for quotes and the authors' IDs.
+    #[serde(default)]
+    pub quotes: bool,
     /// By conversation: time of the newest message the user has opened. Stays on this phone.
     #[serde(default)]
     pub opened: HashMap<i64, i64>,
@@ -69,13 +72,14 @@ impl History {
         Ok(history)
     }
 
-    /// Messages saved by an older version have no picture or file addresses. Forgetting `starts`
-    /// makes paging fetch them again; the held messages stay.
+    /// Messages saved by an older version have no picture or file addresses, or no quotes. Forgetting
+    /// `starts` makes paging fetch them again; the held messages stay.
     fn refetch_for_addresses(&mut self) {
-        if !(self.pictures && self.files) {
+        if !(self.pictures && self.files && self.quotes) {
             self.starts.clear();
             self.pictures = true;
             self.files = true;
+            self.quotes = true;
         }
     }
 
@@ -110,6 +114,13 @@ impl History {
                 message.text.clear();
                 message.picture.clear();
                 message.file = None;
+                message.quote = None;
+            }
+            // The original must not live on in a reply to it.
+            if let Some(recall) = self.recalled.iter().find(|recall| recall.is_quoted_in(message))
+                && let Some(quote) = &mut message.quote
+            {
+                quote.text = if recall.gone { "[Message]" } else { "Message recalled" }.to_string();
             }
             !about.iter().any(|recall| recall.gone)
         });
@@ -157,6 +168,9 @@ impl History {
                 }
                 if held.file.is_none() {
                     held.file.clone_from(&message.file);
+                }
+                if held.quote.is_none() {
+                    held.quote.clone_from(&message.quote);
                 }
             }
             match known {
@@ -329,6 +343,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mobile::Quote;
 
     const GROUP: i64 = 7;
 
@@ -346,6 +361,8 @@ mod tests {
                 kind: String::new(),
                 picture: String::new(),
                 file: None,
+                sender_id: 0,
+                quote: None,
             })
             .collect()
     }
@@ -594,6 +611,22 @@ mod tests {
         history.add_pushed(own);
         history.recall(vec![Recall { thread_id: 9, id: 7, cli_id: 1007, is_self: true, gone: false }]);
         assert_eq!(readable(&history), [3, 4, 6, 22]);
+
+        // Nor does it live on in the replies to it, whichever comes first.
+        let reply = |id, to| {
+            let mut reply = messages(9, id..=id);
+            reply[0].quote = Some(Quote {
+                id: to, cli_id: to + 1000, is_self: false, sender_name: "An".into(), text: "secret".into(),
+            });
+            reply
+        };
+        for (id, to) in [(30, 1), (31, 2), (32, 4), (33, 6)] {
+            history.add_pushed(reply(id, to));
+        }
+        history.recall(vec![recall(9, 4, false), recall(9, 33, false)]);
+        let quoted: Vec<_> = history.messages.iter().filter(|m| m.id >= 30 && m.thread_id == 9)
+            .map(|m| m.quote.as_ref().map(|quote| quote.text.as_str())).collect();
+        assert_eq!(quoted, [Some("Message recalled"), Some("[Message]"), Some("Message recalled"), None]);
     }
 
     #[test]

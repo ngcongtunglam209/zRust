@@ -131,6 +131,9 @@
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="message_options">show options</string>
+    <string name="reply_to">reply to %1$s: %2$s</string>
+    <string name="replying_to">Replying to %s</string>
+    <string name="cancel_reply">Do not reply to this message</string>
     <string name="recall">Recall</string>
     <string name="recalling">Recalling…</string>
     <string name="recall_question">Recall this message?</string>

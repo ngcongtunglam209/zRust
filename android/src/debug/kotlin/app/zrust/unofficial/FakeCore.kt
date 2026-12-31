@@ -108,7 +108,7 @@ class FakeCore : Core {
             val to = conversations.first { it.id == id }
             val now = System.currentTimeMillis()
             val sender = if (to.isGroup) "Test Contact" else ""
-            val message = Message(now, now, sender, "Tin nhắn thử $arrived", "", "", fromMe = false, sending = false)
+            val message = Message(now, now, sender, "Tin nhắn thử $arrived", "", "", fromMe = false, sending = false, canReply = true)
             change(to.id) {
                 it.copy(messages = it.messages + message, preview = message.text, lastTsMs = now, unread = true)
             }
@@ -255,10 +255,12 @@ class FakeCore : Core {
         download = 0
     }
 
-    override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean {
+    override fun sendText(threadId: Long, isGroup: Boolean, text: String, replyTo: Long): Boolean {
         val sent = text.trim()
-        if (sent.isEmpty()) return false
-        return send(threadId, sent, draft = sent, fails = "fail" in sent)
+        val original = conversations.first { it.id == threadId }.messages.find { it.id == replyTo }
+        if (sent.isEmpty() || replyTo != 0L && original?.canReply != true) return false
+        val quote = original?.run { Quote(sender, this.text.take(100), fromMe) }
+        return send(threadId, sent, draft = sent, fails = "fail" in sent, quote = quote)
     }
 
     override fun sendPhoto(threadId: Long, isGroup: Boolean, path: String) =
@@ -293,8 +295,13 @@ class FakeCore : Core {
 
     private fun takeBack(threadId: Long, id: Long) {
         change(threadId) { chat ->
+            val text = chat.messages.first { it.id == id }.text.take(100)
             val messages = chat.messages.map {
-                if (it.id == id) it.copy(text = "Message recalled", link = "", picture = "", file = null, canRecall = false) else it
+                when {
+                    it.id == id -> Message(id, it.tsMs, it.sender, "Message recalled", "", "", it.fromMe, sending = false)
+                    it.quote?.text == text -> it.copy(quote = it.quote.copy(text = "Message recalled"))
+                    else -> it
+                }
             }
             chat.copy(messages = messages, preview = messages.last().text)
         }
@@ -304,10 +311,11 @@ class FakeCore : Core {
     /** Uploads 2 MB at a time, then the message. */
     private fun send(
         threadId: Long, text: String, draft: String = "", picture: String = "", megabytes: Long = 0, fails: Boolean = false,
+        quote: Quote? = null,
     ): Boolean {
         if (sending) return false
         sending = true
-        val message = Message(0, System.currentTimeMillis(), "", text, "", "", fromMe = true, sending = true)
+        val message = Message(0, System.currentTimeMillis(), "", text, "", "", fromMe = true, sending = true, quote = quote)
         emit(Event.Sending(threadId, message.copy(picture = if (megabytes == 0L) picture else "")))
         fun upload(done: Long) {
             if (done < megabytes) {
@@ -322,7 +330,7 @@ class FakeCore : Core {
                 emit(Event.SendDone(threadId, draft, if (fails) "Zalo did not confirm the message." else null))
                 if (fails) return@later
                 change(threadId) {
-                    val sent = message.copy(id = System.nanoTime(), picture = picture, sending = false, canRecall = true)
+                    val sent = message.copy(id = System.nanoTime(), picture = picture, sending = false, canRecall = true, canReply = true)
                     it.copy(messages = it.messages + sent, preview = text, lastTsMs = message.tsMs, unread = false)
                 }
                 conversations = conversations.sortedByDescending { it.lastTsMs }

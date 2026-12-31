@@ -328,6 +328,19 @@ pub struct Message {
     pub sending: bool,
     /// Whether `recall` takes it.
     pub can_recall: bool,
+    /// Whether `send_text` takes it as the message to reply to.
+    pub can_reply: bool,
+    /// What this message replies to.
+    pub quote: Option<QuoteInfo>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct QuoteInfo {
+    /// Can be empty.
+    pub sender: String,
+    /// Short, and for anything but text only its kind.
+    pub text: String,
+    pub from_me: bool,
 }
 
 /// The sender chose all of it.
@@ -936,15 +949,25 @@ impl Core {
         lock(&self.flags).download = None;
     }
 
-    /// Sends a text once. `false` if it was refused, and then the draft must stay as it is.
-    pub fn send_text(self: &Arc<Self>, thread_id: i64, is_group: bool, text: &str) -> bool {
+    /// Sends a text once, as a reply if `reply_to` is the ID of a message and not 0. `false` if it was
+    /// refused, and then the draft must stay as it is.
+    pub fn send_text(self: &Arc<Self>, thread_id: i64, is_group: bool, text: &str, reply_to: i64) -> bool {
         let text = text.trim().to_string();
         if text.is_empty() {
             return false;
         }
-        let message = outgoing(thread_id, is_group, "webchat", text.clone(), String::new());
+        let mut message = outgoing(thread_id, is_group, "webchat", text.clone(), String::new());
+        let mut quote = None;
+        if reply_to != 0 {
+            let (uid, original) = held_message(thread_id, reply_to);
+            quote = original.as_ref().and_then(|original| mobile::quote_property(original, uid));
+            if quote.is_none() {
+                return false; // recalled meanwhile
+            }
+            message.quote = original.as_ref().and_then(mobile::quote_of);
+        }
         let body = text.clone();
-        let build = move |crypt_key: &[u8]| mobile::outgoing_text(&body, is_group, crypt_key);
+        let build = move |crypt_key: &[u8]| mobile::outgoing_text(&body, is_group, quote.as_deref(), crypt_key);
         self.start_sending(&message, text, deliver(message.clone(), Box::new(build)))
     }
 
@@ -1024,11 +1047,7 @@ impl Core {
     /// Asks Zalo once to remove one of the user's own messages for everyone, and reports how it ended.
     /// Returns `false`, without asking, if the message cannot be recalled or something is being sent.
     pub fn recall(self: &Arc<Self>, thread_id: i64, id: i64) -> bool {
-        let (uid, message) = {
-            let history = lock(&HISTORY);
-            let mut held = history.messages.iter();
-            (history.uid, held.find(|held| held.thread_id == thread_id && held.id == id).cloned())
-        };
+        let (uid, message) = held_message(thread_id, id);
         let body = message.as_ref().and_then(|message| mobile::outgoing_recall(message, uid));
         let (Some(message), Some(body)) = (message, body) else {
             return false;
@@ -1159,8 +1178,21 @@ fn message_rows(messages: &[ChatMessage]) -> Vec<Message> {
             from_me: message.is_self,
             sending: false,
             can_recall: mobile::can_recall(message),
+            can_reply: mobile::can_reply(message),
+            quote: message.quote.as_ref().map(|quote| QuoteInfo {
+                sender: quote.sender_name.clone(),
+                text: quote.text.clone(),
+                from_me: quote.is_self,
+            }),
         })
         .collect()
+}
+
+/// The user's account ID, and the saved message.
+fn held_message(thread_id: i64, id: i64) -> (i64, Option<ChatMessage>) {
+    let history = lock(&HISTORY);
+    let mut held = history.messages.iter();
+    (history.uid, held.find(|held| held.thread_id == thread_id && held.id == id).cloned())
 }
 
 /// In Android's cache folder, which is beside the data folder.
@@ -1503,6 +1535,8 @@ fn outgoing(thread_id: i64, is_group: bool, kind: &str, text: String, picture: S
         kind: kind.to_string(),
         picture,
         file: None,
+        sender_id: 0,
+        quote: None,
     }
 }
 
@@ -2656,7 +2690,7 @@ mod tests {
             assert!(wait(&events, status).0.starts_with("Logged out on this phone, but"));
             assert!(!dir.join(SESSION_FILE).exists());
             assert_eq!(dir.join(HISTORY_FILE).exists(), !delete_messages);
-            assert!(!core.send_text(1, false, "hi"));
+            assert!(!core.send_text(1, false, "hi", 0));
             std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
         }
     }
@@ -2693,7 +2727,7 @@ mod tests {
         while events.try_recv().is_ok() {}
         core.load_messages();
         core.log_out(true);
-        assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "hi"));
+        assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "hi", 0));
         assert!(!core.download(1, 1, 1));
         assert!(events.try_recv().is_err());
 
@@ -2706,7 +2740,7 @@ mod tests {
         core.cancel_sign_in();
         core.toggle_choice(0);
         core.load_messages();
-        assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "  "));
+        assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "  ", 0));
         assert!(events.try_recv().is_err());
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
@@ -2715,7 +2749,7 @@ mod tests {
     fn a_message_being_sent_survives_a_reload_and_comes_back_when_it_fails() {
         let (core, events, dir) = start("send");
         lock(&core.flags).signed_in = true;
-        assert!(core.send_text(7, false, " hi "));
+        assert!(core.send_text(7, false, " hi ", 0));
         let sent = wait(&events, |event| match event {
             UiEvent::Sending { thread_id: 7, message } => Some(message),
             _ => None,
@@ -2741,7 +2775,7 @@ mod tests {
         };
         core.emit_inbox(&flags, conversations(vec![preview(7), preview(8)]));
         drop(flags);
-        assert!(!core.send_text(8, false, "second"));
+        assert!(!core.send_text(8, false, "second", 0));
         let items = wait(&events, |event| match event {
             UiEvent::Inbox(items) => Some(items),
             _ => None,
@@ -2764,9 +2798,22 @@ mod tests {
         assert!(!core.recall(CHAT, 5)); // signed out
         lock(&core.flags).signed_in = true;
         assert!(!core.recall(CHAT, 7) && !core.recall(CHAT, 0) && !core.recall(1, 5));
+        assert!(!core.send_text(CHAT, false, "hi", 8) && !core.send_text(1, false, "hi", 5));
         lock(&core.flags).recalling = true;
-        assert!(!core.recall(CHAT, 5) && !core.send_text(CHAT, false, "hi"));
+        assert!(!core.recall(CHAT, 5) && !core.send_text(CHAT, false, "hi", 0));
         lock(&core.flags).recalling = false;
+
+        assert!(core.send_text(CHAT, false, "answer", 7));
+        let quote = wait(&events, |event| match event {
+            UiEvent::Sending { message, .. } => message.quote,
+            _ => None,
+        });
+        assert_eq!((quote.text.as_str(), quote.from_me), ("secret", false));
+        let draft = wait(&events, |event| match event {
+            UiEvent::SendDone { text, error: Some(_), .. } => Some(text),
+            _ => None,
+        });
+        assert_eq!(draft, "answer");
 
         // Without a session it stops before the socket, and the message stays.
         assert!(core.recall(CHAT, 5));
