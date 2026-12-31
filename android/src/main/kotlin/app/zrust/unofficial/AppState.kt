@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-enum class Screen { INBOX, THREAD, MEMBERS, SETTINGS, PROFILE, FRIENDS }
+enum class Screen { INBOX, THREAD, MEMBERS, ME, SETTINGS, PROFILE, FRIENDS }
 
 /**
  * What the screens show. It lives as long as the process, because the core cannot be asked for its
@@ -105,8 +105,8 @@ class AppState(
     private fun isOnScreen(id: Long) = visible && !lock.locked && when (screen) {
         Screen.INBOX -> true
         Screen.THREAD, Screen.MEMBERS -> chat.open?.id == id
-        Screen.SETTINGS, Screen.FRIENDS -> false
-        Screen.PROFILE -> beforeProfile != Screen.SETTINGS && chat.open?.id == id
+        Screen.ME, Screen.SETTINGS, Screen.FRIENDS -> false
+        Screen.PROFILE -> beforeProfile != Screen.ME && chat.open?.id == id
     }
 
     fun open(next: Screen) {
@@ -171,6 +171,7 @@ class AppState(
         screen = when (screen) {
             Screen.PROFILE -> beforeProfile
             Screen.MEMBERS -> Screen.THREAD
+            Screen.SETTINGS -> Screen.ME
             else -> Screen.INBOX
         }
     }

@@ -66,7 +66,7 @@ Sending:
 
 Display:
 
-- A bar at the bottom leads to the conversations, your contacts, and your account with the settings. The number on it counts unread conversations that are not muted.
+- A bar at the bottom leads to the conversations, your contacts, and your own tab, which has your profile, My Cloud and the button for the settings. The number on it counts unread conversations that are not muted.
 - Light or dark theme, accent colour (from Android 12), text size and language follow the phone's settings. The interface is in Vietnamese and English.
 
 ## What does not work
@@ -78,7 +78,7 @@ Display:
 - Reactions: hold a message and choose one of six; a tap on your own takes it back. Under a message zrust shows how many people chose each emoji, not how often they tapped it, and only for reactions Zalo has sent it. You get no notification for a reaction.
 - Recalling a message: hold one of your own. zrust asks first, says when Zalo refuses or does not confirm it, and sets no time limit of its own. A one-to-one message you just sent can be recalled only after Zalo has sent back its number. When someone else recalls a message, its text, picture and downloaded file are removed here too, and its text also from the replies to it, but not what you saved.
 - Starting a chat with a friend: the Contacts tab shows your friends with name and picture, and you can search them by name. This has not been tried with Zalo. The list is asked for when you open it or tap "Refresh", and is kept only while the app runs. Nothing is sent before your first message. Finding people by phone number and friend requests are not there.
-- Profiles: the screens are there, but have not been tried with Zalo. Yours opens from the Me tab, which also has the settings, another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here.
+- Profiles: the screens are there, but have not been tried with Zalo. Yours opens from the Me tab, another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here.
 - Downloading files and videos: nothing is fetched before you tap "Download", and at most 100 MB. You can then save it where you like, or open it with another app. zrust only saves apps, scripts, web pages and certificates, because opening one can install or run something. What you do not save is deleted when zrust starts again or you log out.
 - Playing voice messages, and playing videos inside zrust.
 - Older one-to-one messages without a backup, because Zalo's servers do not hand these out. A backup protected by a Google account cannot be restored.

@@ -75,6 +75,9 @@ class InboxState {
     }
 }
 
+/** Of the chats that are not groups, only My Cloud loads older messages. */
+val Conversation.isMyCloud get() = !isGroup && loadsOlder
+
 /** Adds the message being sent. Later it gets its time, or goes away. The load that follows replaces it. */
 fun Conversation.after(event: Event): Conversation = when {
     event is Event.Sending && event.threadId == id -> copy(messages = messages + event.message)
@@ -142,7 +145,7 @@ fun ConversationAvatar(state: AppState, item: Conversation, size: Dp) {
     val url = if (item.isGroup) item.avatar else state.friends.avatar(item.id)
     val symbol = when {
         item.isGroup -> Symbols.group
-        item.loadsOlder -> Symbols.myCloud // of the chats that are not groups, only My Cloud does
+        item.isMyCloud -> Symbols.myCloud
         else -> null
     }
     // Not for the rows that only pass by.

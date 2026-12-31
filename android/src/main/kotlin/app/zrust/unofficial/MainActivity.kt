@@ -84,6 +84,7 @@ fun App(state: AppState) {
                                 Screen.INBOX -> InboxScreen(state)
                                 Screen.THREAD -> ChatScreen(state)
                                 Screen.MEMBERS -> MembersScreen(state)
+                                Screen.ME -> MeScreen(state)
                                 Screen.SETTINGS -> SettingsScreen(state)
                                 Screen.PROFILE -> ProfileScreen(state)
                                 Screen.FRIENDS -> FriendsScreen(state)
@@ -94,10 +95,8 @@ fun App(state: AppState) {
                 }
                 // A conversation starts at its newest message each time it is opened, and a profile or the settings at the top.
                 LaunchedEffect(state.screen) {
-                    if (state.screen != Screen.PROFILE) places.removeState(Screen.PROFILE)
+                    for (screen in listOf(Screen.PROFILE, Screen.SETTINGS)) if (state.screen != screen) places.removeState(screen)
                     if (state.screen == Screen.INBOX) places.removeState(Screen.THREAD)
-                    // Not after a profile, which leads back to the same place.
-                    if (state.screen == Screen.INBOX || state.screen == Screen.FRIENDS) places.removeState(Screen.SETTINGS)
                 }
             }
         }

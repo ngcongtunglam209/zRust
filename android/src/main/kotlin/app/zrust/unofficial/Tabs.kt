@@ -23,7 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 enum class Tab(val screen: Screen, @StringRes val label: Int, val icon: ImageVector) {
     MESSAGES(Screen.INBOX, R.string.messages, Symbols.chat),
     CONTACTS(Screen.FRIENDS, R.string.tab_contacts, Symbols.contacts),
-    ME(Screen.SETTINGS, R.string.tab_me, Symbols.person),
+    ME(Screen.ME, R.string.tab_me, Symbols.person),
 }
 
 @Composable
