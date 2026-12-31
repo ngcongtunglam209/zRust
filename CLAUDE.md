@@ -90,7 +90,7 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 - `run_live` asks for the muted conversations once per connection (command 620) and keeps them in `Flags::mutes`; `emit_inbox` sets `Conversation.muted` from it. The request only reads; send nothing that changes a mute. A failed answer keeps the last list, or none, so everything notifies.
 - Zalo allows one phone app per account: the later sign-in ends the other, in both directions. Only code 102 from `/group/list` may sign the user out (`session_is_over`); a socket refusal, any other code or a network failure only makes zrust ask. That sign-out keeps `messages.json` and sends no log-out request.
 - Refresh shows only while `live-down` (from a failed connection until the next one works) or `load-failed` is set. Closing the socket with the screen is not a failure.
-- The socket sends no delivered or seen receipts. Pushes 135 and 109 (read on another device, unproven) only clear zrust's own unread mark (`keep_reads`); they get no answer, because the only way to clear the badge on the user's other devices is the seen receipt the other person sees.
+- The socket sends no delivered or seen receipts. Pushes 135 and 109 (read on another device) only clear zrust's own unread mark (`keep_reads`); they get no answer, because the only way to clear the badge on the user's other devices is the seen receipt the other person sees.
 
 ### Sending (`Core::send_text` + `run_live` in `src/app_core.rs`)
 
@@ -104,7 +104,7 @@ The UI calls `Core::send_text`, which calls `deliver`: it hands the message and 
 
 ### Recalling (`Core::recall` + `History::recall`)
 
-Untried against Zalo; APK_ANALYSIS.md has the commands (114 and 204).
+Worked on a real account (2026-12-31); APK_ANALYSIS.md has the commands (114 and 204).
 
 - Only a clear yes from Zalo counts as recalled; never retry. It shares the one-at-a-time gate with sending.
 - Every new way into `HISTORY` must call `hide_recalled`, and every new content field of `ChatMessage` must be cleared there.
@@ -112,7 +112,7 @@ Untried against Zalo; APK_ANALYSIS.md has the commands (114 and 204).
 
 ### Reactions (`History::react` + `Core::react`)
 
-Untried against Zalo.
+Worked on a real account (2026-12-31).
 
 - Never send `source` or `insight`: usage tracking. Send no 1781/1786. If Zalo refuses a reaction without them, ask the user before adding anything.
 - Who reacted stays in `messages.json`; events carry only counts. What was taken back stays there too, because Zalo can repeat the older reaction.
@@ -121,7 +121,7 @@ Untried against Zalo.
 
 ### Replying (`mobile::quote_property` + `mobile::quote_of`)
 
-Untried against Zalo.
+Worked on a real account (2026-12-31).
 
 - A quote never keeps or sends an address. `hide_recalled` must also clear the quotes of a recalled message.
 - Groups: 207 for a reply, 201 for plain text. The reply target is in `ChatState.kt`, in memory only.
@@ -158,7 +158,7 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 
 ### Receiving files and videos (`mobile::attached_file` + `media::download` + `Core::download`)
 
-`ChatMessage.file` holds the address, name, size and MD5, all chosen by the sender. `download` looks the address up in `HISTORY`, so the interface never passes one, and saves to `downloads` in the cache under a random name. Nothing has been fetched from Zalo yet. The screen is `Files.kt`.
+`ChatMessage.file` holds the address, name, size and MD5, all chosen by the sender. `download` looks the address up in `HISTORY`, so the interface never passes one, and saves to `downloads` in the cache under a random name. Downloading has worked on a real account (2026-12-31). The screen is `Files.kt`.
 
 - `is_download_url` allows `*.dlmd.me` besides Zalo hosts, because a download starts only on a tap and carries no key. Pictures and video posters load by themselves, so they keep `is_zalo_url`.
 - Send no key, cookie, `zcid` or device header with a download. If Zalo refuses, find out why before adding one.
@@ -196,7 +196,7 @@ Zalo's server gives no older one-to-one messages, so they come from the official
 
 ### App lock (`Lock.kt`)
 
-Not tried on a phone. It hides the interface and encrypts nothing.
+Tried on one phone (2026-12-31). It hides the interface and encrypts nothing.
 
 - Only a passed check may unlock or change the switch; a check that cannot run leaves it as it was.
 - Everything the activity shows goes inside `Locked`. While it is locked nothing counts as seen, so messages still notify.

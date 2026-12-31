@@ -73,12 +73,12 @@ Display:
 - [Notifications](#notifications): the switch is there, but they have not been tried with Zalo. Without them, nothing happens while the app is in the background.
 - Sending voice.
 - Sending photos, videos, files and stickers: the buttons are there, but only a file under 1 MB to My Cloud has been tried with Zalo. It arrived.
-- Replying to a message: hold it and choose Reply. This has not been tried with Zalo. A reply can only be text, and links, locations and other special messages cannot be replied to yet. Replies from others show who and what they answer.
-- Reactions: hold a message and choose one of six; a tap on your own takes it back. This has not been tried with Zalo. Under a message zrust shows how many people chose each emoji, not how often they tapped it, and only for reactions Zalo has sent it. You get no notification for a reaction.
-- Recalling a message: hold one of your own, but this has not been tried with Zalo. zrust asks first, says when Zalo refuses or does not confirm it, and sets no time limit of its own. A one-to-one message you just sent can be recalled only after Zalo has sent back its number. When someone else recalls a message, its text, picture and downloaded file are removed here too, and its text also from the replies to it, but not what you saved.
+- Replying to a message: hold it and choose Reply. A reply can only be text, and links, locations and other special messages cannot be replied to yet. Replies from others show who and what they answer.
+- Reactions: hold a message and choose one of six; a tap on your own takes it back. Under a message zrust shows how many people chose each emoji, not how often they tapped it, and only for reactions Zalo has sent it. You get no notification for a reaction.
+- Recalling a message: hold one of your own. zrust asks first, says when Zalo refuses or does not confirm it, and sets no time limit of its own. A one-to-one message you just sent can be recalled only after Zalo has sent back its number. When someone else recalls a message, its text, picture and downloaded file are removed here too, and its text also from the replies to it, but not what you saved.
 - Starting a chat with a friend: the button at the top of the conversation list shows your friends with name and picture, and you can search them by name. This has not been tried with Zalo. The list is asked for when you open it or tap "Refresh", and is kept only while the app runs. Nothing is sent before your first message. Finding people by phone number and friend requests are not there.
 - Profiles: the screens are there, but have not been tried with Zalo. Yours opens from the Settings screen, another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here.
-- Downloading files and videos: the buttons are there, but this has not been tried with Zalo. Nothing is fetched before you tap "Download", and at most 100 MB. You can then save it where you like, or open it with another app. zrust only saves apps, scripts, web pages and certificates, because opening one can install or run something. What you do not save is deleted when zrust starts again or you log out.
+- Downloading files and videos: nothing is fetched before you tap "Download", and at most 100 MB. You can then save it where you like, or open it with another app. zrust only saves apps, scripts, web pages and certificates, because opening one can install or run something. What you do not save is deleted when zrust starts again or you log out.
 - Playing voice messages, and playing videos inside zrust.
 - Older one-to-one messages without a backup, because Zalo's servers do not hand these out. A backup protected by a Google account cannot be restored.
 - Sign-in by QR code or SMS code, registration and password reset.
@@ -93,7 +93,7 @@ Known limits:
 
 ## App lock
 
-"Lock zrust" in the Settings screen is off until you turn it on. It has not been tried on a phone.
+"Lock zrust" in the Settings screen is off until you turn it on.
 
 - zrust then shows nothing until you pass the phone's own check: fingerprint, face, or its PIN, pattern or password. It asks each time it starts, and again after 30 seconds or more away. zrust has no PIN of its own and learns only whether the check was passed.
 - It keeps out someone who holds your unlocked phone. It does not encrypt the saved messages or the sign-in, and someone who knows the phone's PIN can open it.
@@ -207,7 +207,7 @@ If an ad blocker blocks `centralized.zaloapp.com`, sign-in stops before the pass
 
 ## Tested on
 
-One phone, a Samsung SM-G998U with Android 15, and one real account. On it, sign-in with the friend check, the inbox, live one-to-one messages, sending to a one-to-one chat and a group, photos, stickers and an older group page have worked. That was with the earlier Slint interface on the same Rust core. With the Kotlin interface, the one that is released, these have worked on that phone: opening with a saved session, signing in again, text, notifications with a quick reply, a muted group staying silent, sending a small file to My Cloud, and noticing that Zalo ended the session.
+One phone, a Samsung SM-G998U with Android 15, and one real account. On it, sign-in with the friend check, the inbox, live one-to-one messages, sending to a one-to-one chat and a group, photos, stickers and an older group page have worked. That was with the earlier Slint interface on the same Rust core. With the Kotlin interface, the one that is released, these have worked on that phone: opening with a saved session, signing in again, text, notifications with a quick reply, a muted group staying silent, sending a small file to My Cloud, noticing that Zalo ended the session, recalling a message, replying, reactions, downloading a received file, a chat read on another device losing its dot, and the app lock.
 
 Not yet seen on a real account: the security question, the captcha, and a group message arriving live.
 
