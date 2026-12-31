@@ -528,6 +528,11 @@ pub fn is_message_command(cmd: u16) -> bool {
     )
 }
 
+/// Commands that tell what the user read on another device.
+pub fn is_read_command(cmd: u16) -> bool {
+    matches!(cmd, 109 | 135)
+}
+
 /// Our own recalls, and so the answers to them.
 pub fn is_recall_command(cmd: u16) -> bool {
     matches!(cmd, 114 | 204)

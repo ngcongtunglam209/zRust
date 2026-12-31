@@ -5,7 +5,7 @@ use std::{collections::{HashMap, HashSet}, fs, io, path::Path};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    mobile::{AttachedFile, ChatMessage, RECALLED, Recall},
+    mobile::{AttachedFile, ChatMessage, RECALLED, ReadUpTo, Recall},
     store::read_text,
 };
 
@@ -37,6 +37,9 @@ pub struct History {
     /// Kept because Zalo may still send the original, and a backup can have it.
     #[serde(default)]
     pub recalled: Vec<Recall>,
+    /// Read on another device up to a message that is not held yet, at most one per conversation.
+    #[serde(default)]
+    pub reads: Vec<ReadUpTo>,
 }
 
 /// Zalo's app pages back only in groups and My Cloud.
@@ -220,6 +223,34 @@ impl History {
             return false;
         };
         self.opened.insert(thread_id, newest) != Some(newest)
+    }
+
+    /// Marks conversations as opened up to the message that was read on another device.
+    pub fn read_elsewhere(&mut self, reads: Vec<ReadUpTo>) {
+        for read in reads {
+            let mut known = self.reads.iter_mut();
+            match known.find(|known| (known.thread_id, known.is_group) == (read.thread_id, read.is_group)) {
+                Some(known) if read.id.is_some() => known.id = known.id.max(read.id),
+                _ => self.reads.push(read),
+            }
+        }
+        self.settle_reads();
+    }
+
+    /// Call after adding messages: Zalo can say that one was read before the reload brings it.
+    pub fn settle_reads(&mut self) {
+        self.reads.retain(|read| {
+            let held = self.messages.iter().filter(|held| {
+                (held.thread_id, held.is_group) == (read.thread_id, read.is_group)
+                    && read.id.is_none_or(|id| held.id == id)
+            });
+            let newest = held.map(|message| message.ts_ms).max();
+            if let Some(newest) = newest {
+                let opened = self.opened.entry(read.thread_id).or_default();
+                *opened = newest.max(*opened);
+            }
+            newest.is_none() && read.id.is_some()
+        });
     }
 
     pub fn shows(&self, message: &ChatMessage) -> bool {
@@ -480,6 +511,43 @@ mod tests {
         assert!(!unread(&history, 9));
 
         assert!(!History::default().mark_opened(9)); // after "Log out and delete saved messages"
+    }
+
+    #[test]
+    fn reading_on_another_device_clears_only_up_to_a_held_message() {
+        let mut history = History { uid: 1, unread_since: 1, ..History::default() };
+        let unread = |history: &History, thread_id| {
+            history.is_unread(history.thread(thread_id).last().unwrap())
+        };
+        let read = |thread_id, is_group, id| vec![ReadUpTo { thread_id, is_group, id }];
+        load_latest(&mut history, messages(9, 2..=4));
+        load_latest(&mut history, messages(GROUP, 5..=5));
+
+        history.read_elsewhere(read(9, false, Some(3)));
+        assert!(unread(&history, 9));
+        history.read_elsewhere(read(9, true, Some(4))); // a group with the same ID
+        assert!(unread(&history, 9));
+        history.read_elsewhere(read(9, false, Some(4)));
+        assert!(!unread(&history, 9) && unread(&history, GROUP));
+        history.read_elsewhere(read(9, false, Some(2))); // late, and older
+        assert!(!unread(&history, 9));
+
+        // The notice comes first, and an older one after it.
+        history.read_elsewhere(read(GROUP, true, Some(7)));
+        history.read_elsewhere(read(GROUP, true, Some(6)));
+        assert!(unread(&history, GROUP));
+        load_latest(&mut history, messages(GROUP, 6..=7));
+        history.settle_reads();
+        assert!(!unread(&history, GROUP));
+        assert!(!history.reads.iter().any(|read| read.thread_id == GROUP));
+
+        // Without a message, everything held was read, and nothing that comes later.
+        load_latest(&mut history, messages(GROUP, 8..=8));
+        history.read_elsewhere(read(GROUP, true, None));
+        assert!(!unread(&history, GROUP));
+        load_latest(&mut history, messages(GROUP, 10..=10));
+        history.settle_reads();
+        assert!(unread(&history, GROUP));
     }
 
     #[test]

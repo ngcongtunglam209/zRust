@@ -185,6 +185,15 @@ pub struct AttachedFile {
     pub is_video: bool,
 }
 
+/// How far the user read a conversation on another device.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReadUpTo {
+    pub thread_id: i64,
+    pub is_group: bool,
+    /// The last message read. `None`: everything.
+    pub id: Option<i64>,
+}
+
 /// A message that its author recalled, or that was deleted in Zalo.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Recall {
@@ -2132,6 +2141,33 @@ pub fn parse_mutes(answer: &Frame) -> Result<HashMap<(bool, i64), i64>, String> 
     Ok(mutes)
 }
 
+/// Reads what the user read on another device. `None` if the shape is not the APK's.
+pub fn parse_reads(frame: &Frame) -> Option<Vec<ReadUpTo>> {
+    let body = &frame.body;
+    if frame.cmd == 109 {
+        let lists = [(false, body["userIds"].as_array()), (true, body["groupIds"].as_array())];
+        if lists.iter().all(|(_, list)| list.is_none()) {
+            return None;
+        }
+        let ids = lists.into_iter().flat_map(|(is_group, list)| {
+            list.into_iter().flatten().filter_map(value_to_i64).map(move |id| (is_group, id))
+        });
+        return Some(ids.map(|(is_group, thread_id)| ReadUpTo { thread_id, is_group, id: None }).collect());
+    }
+    let seens = body["seens"].as_array()?;
+    let is_group = match value_to_i64(&body["type"])? {
+        1 => false,
+        2 => true,
+        3 => return Some(Vec::new()), // tabs of the official app's list, which zrust does not have
+        _ => return None,
+    };
+    let read = |seen| {
+        let id = |key| i64_field(seen, &[key]).filter(|id| *id > 0);
+        Some(ReadUpTo { thread_id: id("id")?, is_group, id: Some(id("msgId")?) })
+    };
+    Some(seens.iter().filter_map(read).collect())
+}
+
 /// Reads the messages in a pushed frame. A lone message can leave its sender, recipient and ID to the
 /// frame header.
 pub fn parse_pushed(frame: &Frame, is_group: bool, self_uid: i64, crypt_key: &[u8]) -> Pushed {
@@ -2708,6 +2744,41 @@ fn i64_field(value: &Value, keys: &[&str]) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_on_another_device_are_read() {
+        let read = |cmd, body| {
+            parse_reads(&Frame {
+                cmd,
+                seq: 0,
+                code: 0,
+                is_answer: false,
+                is_receipt: false,
+                from: 0,
+                to: 0,
+                id: 0,
+                body,
+            })
+        };
+        let up_to = |thread_id, is_group, id| ReadUpTo { thread_id, is_group, id };
+        let seens = json!([{"id": 7, "msgId": 70}, {"id": "8", "msgId": "80"}, {"id": 9}, {"msgId": 90}, "x"]);
+        for (kind, is_group) in [(1, false), (2, true)] {
+            assert_eq!(
+                read(135, json!({"type": kind, "seens": seens, "evict": 0})),
+                Some(vec![up_to(7, is_group, Some(70)), up_to(8, is_group, Some(80))])
+            );
+        }
+        assert_eq!(read(135, json!({"type": 3, "seens": [{"sct": 1, "id": 7, "msgId": 70}]})), Some(vec![]));
+        assert_eq!(
+            read(109, json!({"userIds": ["7"], "groupIds": [8]})),
+            Some(vec![up_to(7, false, None), up_to(8, true, None)])
+        );
+        assert_eq!(read(109, json!({"groupIds": []})), Some(vec![]));
+        for unknown in [json!({"type": 4, "seens": seens}), json!({"seens": seens}), json!({"type": 1}), Value::Null] {
+            assert_eq!(read(135, unknown.clone()), None);
+            assert_eq!(read(109, unknown), None);
+        }
+    }
 
     #[test]
     fn outgoing_text_can_be_read_back() {

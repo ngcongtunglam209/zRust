@@ -34,7 +34,7 @@ Also true, but secondary: it sends no "received" or "seen" receipts, it contains
 Works today:
 - Sign-in with Zalo's challenges, and a saved session restored at launch.
 - Recent conversations, message threads with message times, photos and stickers, and group member lists.
-- Unread markers in the inbox, tracked only on the phone and never reported to Zalo.
+- Unread markers in the inbox, kept on the phone and never reported to Zalo.
 - Live updates while the app is on screen. Only when they are down or loading fails, the inbox shows a Refresh button and an open chat says so.
 - Opening a photo full screen, without zoom.
 - Copying a message, and opening a link after its full address is shown.
