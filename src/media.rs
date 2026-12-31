@@ -23,6 +23,8 @@ use crate::{
 const UPLOAD_CONFIG: &str = "https://photo.talk.zing.vn/api/v1/video/upload-config";
 /// Takes uploads only. Pictures must not load from it, so it is not in `is_zalo_url`.
 const UPLOAD_HOST: &str = "photo.talk.zing.vn";
+/// Zalo's upload servers, seen live in its upload config; the domain uses Zalo's name servers.
+const UPLOAD_DOMAIN: &str = ".dlmd.me";
 const MAX_FILE_BYTES: u64 = 100 << 20;
 // shortcut: the whole photo is decoded in memory, so 200-megapixel ones are refused; Android scales them first from version 9, do it for older ones if they turn up.
 const MAX_DECODED_BYTES: u64 = 400 << 20;
@@ -323,7 +325,7 @@ fn upload_addresses(config: &Value) -> Vec<reqwest::Url> {
             };
             let url = reqwest::Url::parse(&link.trim().replacen("http://", "https://", 1)).ok()?;
             let host = url.host_str().unwrap_or_default();
-            if is_zalo_url(&url) || (url.scheme() == "https" && host == UPLOAD_HOST) {
+            if is_zalo_url(&url) || (url.scheme() == "https" && (host == UPLOAD_HOST || host.ends_with(UPLOAD_DOMAIN))) {
                 return Some(url);
             }
             log::warn!("Refused the upload address on {host}");
@@ -539,6 +541,8 @@ mod tests {
             "https://up1.zaloapp.com/upload?x=1",
             {"url": "https://photo.talk.zing.vn/upload"},
             "http://up2.zalo.me/upload",
+            "https://video-1.dlmd.me/upload",
+            "https://dlmd.me.example.com/upload",
             "https://zaloapp.com.example.com/upload",
             "https://other.talk.zing.vn/upload",
             "https://photo.talk.zing.vn@example.com/upload",
@@ -553,11 +557,13 @@ mod tests {
                 "https://up1.zaloapp.com/upload?x=1",
                 "https://photo.talk.zing.vn/upload",
                 "https://up2.zalo.me/upload",
+                "https://video-1.dlmd.me/upload",
             ]
         );
         assert!(upload_addresses(&json!({})).is_empty());
         // Uploads may go there, but received pictures may not load from there.
         assert!(!is_zalo_url(&reqwest::Url::parse("https://photo.talk.zing.vn/a.jpg").unwrap()));
+        assert!(!is_zalo_url(&reqwest::Url::parse("https://video-1.dlmd.me/a.jpg").unwrap()));
     }
 
     #[test]

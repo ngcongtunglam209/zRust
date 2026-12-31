@@ -118,7 +118,7 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 
 `send_media` takes a path, a `SendAs` value, and a chat, reports the uploaded bytes as `UiEvent::UploadProgress`, and returns whether it was accepted; `UiEvent::SendDone` has no error only when Zalo confirmed the message. Text, stickers and media share `start_sending`: one message at a time. Only the Kotlin interface has a screen for it (`Attach.kt`, which copies the picked item to the app's cache and deletes it afterwards), and it has not been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
 
-- The upload carries the session key, so `upload_addresses` accepts only https on Zalo hosts and `photo.talk.zing.vn`. Do not add that host to `is_zalo_url`: received pictures must not load from it.
+- The upload carries the session key, so `upload_addresses` accepts only https on Zalo hosts, `photo.talk.zing.vn` and `*.dlmd.me`. Do not add those two to `is_zalo_url`: received pictures must not load from it.
 - Send a photo as the JPEG made by `prepare_photo`, never as the user's file, which can hold the place and the date. A file goes unchanged, so the screen must show its name and `media::FILE_NOTE` before it is sent; for a video, `media::VIDEO_NOTE`. The name of a video stays on the phone.
 - A failed upload sends no message. The only automatic retry is the next address in Zalo's own list. An unconfirmed message is reported and neither the upload nor the message is repeated.
 - Log no file name, address or chat.
