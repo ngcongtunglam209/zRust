@@ -141,7 +141,8 @@ private fun FriendRow(friend: Friend, pictures: PictureState, onClick: () -> Uni
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(friend.name, picture = loaded(pictures, friend.avatar))
+            // Not for the rows that only pass by.
+            Avatar(friend.name, picture = loaded(pictures, friend.avatar, afterMs = 300))
             Text(friend.name, Modifier.weight(1f), fontSize = 17.sp)
         }
         HorizontalDivider()

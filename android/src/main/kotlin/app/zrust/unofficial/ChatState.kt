@@ -46,8 +46,8 @@ class ChatState(private val core: Core) {
     /** Unsent text by conversation, in memory only. */
     private val drafts = HashMap<Long, TextFieldState>()
 
-    /** By conversation, because one that starts with the message being sent is not in the inbox yet. */
-    private val titles = HashMap<Long, String>()
+    /** The chats begun from the friends list. The inbox has one only after its first message is confirmed. */
+    val started = HashMap<Long, Conversation>()
 
     /** The ID of the message that the draft replies to, by conversation. */
     private val replies = mutableStateMapOf<Long, Long>()
@@ -59,7 +59,6 @@ class ChatState(private val core: Core) {
 
     fun open(conversation: Conversation) {
         open = conversation
-        titles[conversation.id] = conversation.title
         olderFailed = false
         olderDone = false
         if (failure?.threadId != conversation.id) failure = null
@@ -141,6 +140,7 @@ class ChatState(private val core: Core) {
     /** `conversations` already has what the event changed in them. */
     fun onEvent(event: Event, conversations: List<Conversation>) {
         open = conversations.find { it.id == open?.id } ?: open?.after(event)
+        started.replaceAll { _, chat -> chat.after(event) }
         when (event) {
             is Event.Sending -> sending = true
             is Event.UploadProgress ->
@@ -151,7 +151,7 @@ class ChatState(private val core: Core) {
                 // Unless the user chose another message meanwhile.
                 if (event.error != null) replying?.let { replies.putIfAbsent(event.threadId, it) }
                 replying = null
-                notSent(event, (conversations.find { it.id == event.threadId }?.title ?: titles[event.threadId]).orEmpty())
+                notSent(event, (conversations.find { it.id == event.threadId } ?: started[event.threadId])?.title.orEmpty())
             }
             is Event.ChangeDone -> {
                 recalling = null
@@ -179,7 +179,7 @@ class ChatState(private val core: Core) {
                 uploaded = null
                 failure = null
                 drafts.clear()
-                titles.clear()
+                started.clear()
                 replies.clear()
                 replying = null
             }

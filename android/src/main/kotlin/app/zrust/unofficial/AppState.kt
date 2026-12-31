@@ -122,14 +122,14 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
 
     /** Opens the conversation with this friend, or an empty one. Zalo learns of it with the first message. */
     fun openFriend(friend: Friend) {
-        // The open one can hold a first message that is still being sent.
-        val there = (inbox.conversations + listOfNotNull(chat.open)).find { it.id == friend.id && !it.isGroup }
+        // One begun before can hold a first message that is still being sent.
+        val there = inbox.conversations.find { it.id == friend.id && !it.isGroup } ?: chat.started[friend.id]
         if (there == null && !core.startChat(friend.id)) return
         openThread(
             there ?: Conversation(
                 friend.id, isGroup = false, friend.name, preview = "", lastTsMs = 0, unread = false,
                 loadsOlder = false, muted = false, messages = emptyList(),
-            ),
+            ).also { chat.started[friend.id] = it },
         )
     }
 

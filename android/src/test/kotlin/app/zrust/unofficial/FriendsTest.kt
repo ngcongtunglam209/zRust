@@ -83,6 +83,9 @@ class FriendsTest {
         assertEquals(listOf(sending), chat.open?.messages)
 
         state.openFriend(binh)
+        state.openFriend(an) // also after another chat
+        assertEquals(listOf(sending), chat.open?.messages)
+        state.openFriend(binh)
         state.onEvent(Event.SendDone(7, "Chào", "No"))
         assertEquals(SendFailure(7, "An Thử", "No"), chat.failure)
         assertEquals("Chào", chat.draft(7).text.toString())
