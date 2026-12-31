@@ -194,6 +194,13 @@ Zalo's server gives no older one-to-one messages, so they come from the official
 - Hidden chats are left out. If their list cannot be read, stop; do not restore without it.
 - Groups and My Cloud are left out because paging already loads them.
 
+### App lock (`Lock.kt`)
+
+Not tried on a phone. It hides the interface and encrypts nothing.
+
+- Only a passed check may unlock or change the switch; a check that cannot run leaves it as it was.
+- Everything the activity shows goes inside `Locked`. While it is locked nothing counts as seen, so messages still notify.
+
 ## Constraints
 
 - Never add trackers: no ads, analytics, crash-reporting or telemetry SDKs, and no calls to Zalo's logging hosts (such as `log.api.zaloapp.com` and `qos-talk.zaloapp.com`). Device fields sent to Zalo stay random or fixed, never read from the phone.
