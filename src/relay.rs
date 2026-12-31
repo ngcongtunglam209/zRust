@@ -18,7 +18,7 @@ use aws_lc_rs::{
 use tokio::{
     net::UdpSocket,
     sync::oneshot,
-    time::{interval, sleep},
+    time::{Instant, interval, sleep},
 };
 
 use crate::{app_core::lock, sound::Media};
@@ -37,6 +37,8 @@ const HEADER_LEN: usize = 21;
 const SIGN_IN_EXTRA: [u8; 5] = [2, 0, 0, 0, 0];
 
 const SIGN_IN_GAP: Duration = Duration::from_secs(1);
+/// `autoHangupTime` in Zalo's app, unless `zrtc_config` has another. A muted phone sends silence, so it is not lost.
+const QUIET_LIMIT: Duration = Duration::from_secs(30);
 
 const RTP_HEADER_LEN: usize = 12;
 const OPUS_PAYLOAD: u8 = 112;
@@ -128,8 +130,8 @@ pub fn parse_packet(packet: &[u8]) -> Option<FromRelay<'_>> {
 }
 
 /// Signs in to the first of `relays` that accepts, reports its address, and carries the sound of the
-/// `Media` that `start` brings. It leaves when that ends, or when `start` is dropped without one. It
-/// drops `joined` if none of them lets this phone in.
+/// `Media` that `start` brings. It leaves when that ends, when nothing comes from the other phone for
+/// `QUIET_LIMIT`, or when `start` is dropped without one. It drops `joined` if none of them lets this phone in.
 pub async fn join(
     party: Party,
     session: String,
@@ -199,6 +201,8 @@ async fn carry(socket: &UdpSocket, relay: SocketAddr, token: u32, mut media: Med
     log::info!("Sound started");
     let mut buffer = [0; 1500];
     let (mut sent, mut received) = (0, Received::default());
+    let quiet = sleep(QUIET_LIMIT);
+    tokio::pin!(quiet);
     loop {
         tokio::select! {
             packet = media.outgoing.recv() => {
@@ -209,10 +213,18 @@ async fn carry(socket: &UdpSocket, relay: SocketAddr, token: u32, mut media: Med
                 }
             }
             packet = socket.recv_from(&mut buffer) => match packet {
-                Ok((len, from)) if from == relay => hear(&buffer[..len], &mut media, &mut received),
+                Ok((len, from)) if from == relay => {
+                    if hear(&buffer[..len], &mut media, &mut received) {
+                        quiet.as_mut().reset(Instant::now() + QUIET_LIMIT);
+                    }
+                }
                 Ok(_) => {}
                 // As in `join`.
                 Err(_) => sleep(Duration::from_millis(10)).await,
+            },
+            () = &mut quiet => {
+                log::warn!("Nothing came from the other phone for {} s", QUIET_LIMIT.as_secs());
+                break;
             }
         }
     }
@@ -220,26 +232,28 @@ async fn carry(socket: &UdpSocket, relay: SocketAddr, token: u32, mut media: Med
     log::info!("Sound ended: sent={sent}, {received:?}, concealed={concealed}");
 }
 
-fn hear(packet: &[u8], media: &mut Media, received: &mut Received) {
-    let Some(FromRelay::Audio(srtp)) = parse_packet(packet) else { return };
+/// Whether it came from the other phone.
+fn hear(packet: &[u8], media: &mut Media, received: &mut Received) -> bool {
+    let Some(FromRelay::Audio(srtp)) = parse_packet(packet) else { return false };
     let Some(header) = rtp_header_len(srtp).filter(|_| srtp[1] & 0x7f == OPUS_PAYLOAD) else {
         received.other += 1;
-        return;
+        return true;
     };
     let (sequence, ssrc) = (u16::from_be_bytes([srtp[2], srtp[3]]), ssrc_of(srtp));
     if ssrc == media.own_ssrc {
         received.own += 1;
-        return;
+        return false;
     }
     let Some(rtp) = media.open.unprotect(srtp.to_vec()) else {
         received.refused += 1;
-        return;
+        return true;
     };
     if lock(&media.speaker).push(ssrc, sequence, &rtp[header..]) {
         received.sound += 1;
     } else {
         received.other += 1;
     }
+    true
 }
 
 fn ssrc_of(rtp: &[u8]) -> u32 {
@@ -589,6 +603,32 @@ mod tests {
             let (_, _) = relay.recv_from(&mut buffer).await.unwrap();
             assert_eq!((buffer[0], buffer[18]), (REQUEST, 3));
         }
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_goes_silent_is_given_up() {
+        let relay = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let (sound, phone, task) = phone(&relay, 71).await;
+        let mut buffer = [0; 1500];
+        sound.speak(&tone(0));
+        let (len, _) = relay.recv_from(&mut buffer).await.unwrap();
+        let echo = [&[AUDIO_IN], &buffer[5..len]].concat();
+        let other = [&[AUDIO_IN], &opus_packet(1, 0, 5, b"not even readable")[..]].concat();
+        // Only what the other phone sent counts, not this one's own sound.
+        for (packet, is_over) in [(other, false), (echo, true)] {
+            tokio::time::pause();
+            tokio::time::advance(QUIET_LIMIT * 2 / 3).await;
+            tokio::time::resume();
+            relay.send_to(&packet, phone).await.unwrap();
+            sleep(Duration::from_millis(100)).await;
+            tokio::time::pause();
+            tokio::time::advance(QUIET_LIMIT / 2).await;
+            tokio::time::resume();
+            assert_eq!(tokio::time::timeout(Duration::from_millis(100), sound.closed()).await.is_ok(), is_over);
+        }
+        task.await.unwrap();
+        relay.recv_from(&mut buffer).await.unwrap();
+        assert_eq!((buffer[14], buffer[18]), (71, 3)); // told that the phone leaves
     }
 
     #[test]

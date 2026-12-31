@@ -216,6 +216,12 @@ impl Sound {
     pub fn listen(&self, frame: &mut [i16; FRAME]) {
         lock(&self.speaker).pull(frame);
     }
+
+    /// Ends when the relay task has let go of its `Media`.
+    pub fn closed(&self) -> impl Future<Output = ()> + use<> {
+        let outgoing = lock(&self.microphone).outgoing.clone();
+        async move { outgoing.closed().await }
+    }
 }
 
 #[cfg(test)]

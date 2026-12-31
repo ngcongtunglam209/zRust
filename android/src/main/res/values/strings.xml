@@ -127,6 +127,7 @@
     <string name="call_declined">Call declined</string>
     <string name="call_busy">Busy with another call</string>
     <string name="call_no_answer">No answer</string>
+    <string name="call_lost">The connection to the other person was lost</string>
     <string name="call_failed">The call did not work</string>
     <string name="call_disconnected">Not connected to Zalo</string>
     <string name="call_accept">Accept</string>

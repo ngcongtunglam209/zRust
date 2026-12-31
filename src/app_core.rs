@@ -90,7 +90,7 @@ struct Live {
     visible: bool,
     /// Also while the app is not on screen, for notifications.
     stay_connected: bool,
-    /// The same for a call, whose socket is not renewed either. Set only by Android's service.
+    /// The same for a call. Set only by Android's service.
     in_call: bool,
     signed_in: bool,
 }
@@ -1570,7 +1570,7 @@ async fn keep_live(core: Arc<Core>) {
                 failures = 0;
                 continue;
             }
-            _ = back_after_long(LIVE.subscribe(), LONG_AWAY) => {
+            _ = back_after_long(LIVE.subscribe(), LONG_AWAY, || lock(&core.flags).call.is_some()) => {
                 log::info!("Live updates start again with the screen");
                 failures = 0;
                 continue;
@@ -1603,7 +1603,7 @@ async fn keep_live(core: Arc<Core>) {
         tokio::select! {
             _ = sleep(Duration::from_secs(delay)) => {}
             _ = wait_live(&mut live, false) => failures = 0,
-            _ = back_after_long(LIVE.subscribe(), Duration::ZERO) => failures = 0,
+            _ = back_after_long(LIVE.subscribe(), Duration::ZERO, || false) => failures = 0,
         }
     }
 }
@@ -1627,14 +1627,14 @@ async fn wait_live(live: &mut watch::Receiver<Live>, wanted: bool) {
     let _ = live.wait_for(|live| live.wanted() == wanted).await;
 }
 
-/// Ends when the app comes back on screen after being away for at least `away`, unless it is in a call.
-async fn back_after_long(mut live: watch::Receiver<Live>, away: Duration) {
+/// Ends when the app comes back on screen after being away for at least `away`, unless a call then rings or goes on.
+async fn back_after_long(mut live: watch::Receiver<Live>, away: Duration, has_call: impl Fn() -> bool) {
     loop {
         let _ = live.wait_for(|live| !live.visible).await;
         // Not `Instant`, which stands still while the phone sleeps.
         let left = SystemTime::now();
-        let in_call = live.wait_for(|live| live.visible).await.is_ok_and(|live| live.in_call);
-        if !in_call && !left.elapsed().is_ok_and(|gone| gone < away) {
+        let _ = live.wait_for(|live| live.visible).await;
+        if !has_call() && !left.elapsed().is_ok_and(|gone| gone < away) {
             return;
         }
     }
@@ -1720,11 +1720,11 @@ impl<'a> Line<'a> {
         self.step(|_, _| None)
     }
 
-    /// The step that neither the user nor a frame brings: the relay's answer, or the end of a limit.
+    /// The step that neither the user nor a frame brings: the relay's answer, the end of a limit, or
+    /// the silence of the other phone.
     async fn next(&mut self) -> Option<OutgoingBody> {
-        let Some(deadline) = self.call.as_ref().and_then(|call| call.deadline) else {
-            return std::future::pending().await;
-        };
+        let deadline = self.call.as_ref().and_then(|call| call.deadline);
+        let closed = lock(&self.core.sound).as_ref().map(|sound| sound.closed());
         let joined = async {
             match &mut self.joined {
                 Some(joined) => joined.await.ok(),
@@ -1739,7 +1739,8 @@ impl<'a> Line<'a> {
                     None => call.relay_failed(),
                 })
             }
-            _ = sleep_until(deadline.into()) => self.step(Call::check_time),
+            Some(()) = async { Some(sleep_until(deadline?.into()).await) } => self.step(Call::check_time),
+            Some(()) = async { Some(closed?.await) } => self.step(|call, _| call.lost()),
         }
     }
 
@@ -3761,6 +3762,19 @@ mod tests {
             assert!(!core.speak(&frame) && !core.listen(&mut frame));
             relay.recv_from(&mut buffer).await.unwrap();
             assert_eq!((buffer[14], buffer[18]), (77, 3)); // told that the phone leaves
+
+            // The relay task gives up when the other phone goes silent.
+            let mut line = Line::new(&core, 1);
+            line.on_frame(&push(ALICE, 8, 0));
+            let_in(&relay, 8).await;
+            line.next().await;
+            line.on_command(CallCommand::Accept);
+            line.on_frame(&Frame { cmd: 408, ..push(ALICE, 8, 0) });
+            let keys = (crate::relay::Srtp::new(&[0; 30], 10), crate::relay::Srtp::new(&[0; 30], 10));
+            *lock(&core.sound) = Some(Arc::new(sound::start(keys).ok().unwrap().0));
+            assert_eq!(line.next().await.unwrap().cmd, 409);
+            assert_eq!(call_state(events.try_iter().last().unwrap()), Some(call::State::Ended(call::End::Lost)));
+            assert!(line.call.is_none() && !core.speak(&frame));
         });
         assert!(lock(&core.flags).call.is_none());
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
@@ -3835,17 +3849,21 @@ mod tests {
         state.send_modify(|live| live.visible = true);
         assert!(timeout(soon, reload_due(live.clone(), now, Some(now))).await.is_ok());
 
-        let back = tokio::spawn(back_after_long(live.clone(), Duration::ZERO));
-        let soon_back = tokio::spawn(back_after_long(live.clone(), LONG_AWAY));
+        let has_call = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let calls = has_call.clone();
+        let calling = move || calls.load(std::sync::atomic::Ordering::Relaxed);
+        let back = tokio::spawn(back_after_long(live.clone(), Duration::ZERO, calling));
+        let soon_back = tokio::spawn(back_after_long(live.clone(), LONG_AWAY, || false));
         sleep(soon).await;
         assert!(!back.is_finished());
-        for in_call in [true, false] {
-            state.send_modify(|live| (live.visible, live.in_call) = (false, in_call));
+        for calls in [true, false] {
+            has_call.store(calls, std::sync::atomic::Ordering::Relaxed);
+            state.send_modify(|live| live.visible = false);
             sleep(soon).await;
             assert!(!back.is_finished());
             state.send_modify(|live| live.visible = true);
             sleep(soon).await;
-            assert_eq!(back.is_finished(), !in_call);
+            assert_eq!(back.is_finished(), !calls);
         }
         assert!(timeout(soon, back).await.is_ok());
         assert!(!soon_back.is_finished());

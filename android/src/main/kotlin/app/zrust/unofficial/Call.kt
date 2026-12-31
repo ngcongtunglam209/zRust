@@ -57,6 +57,7 @@ enum class CallStep(@StringRes val outgoing: Int, @StringRes val incoming: Int =
     DECLINED(R.string.call_declined),
     BUSY(R.string.call_busy),
     NO_ANSWER(R.string.call_no_answer),
+    LOST(R.string.call_lost),
     FAILED(R.string.call_failed),
     DISCONNECTED(R.string.call_disconnected);
 

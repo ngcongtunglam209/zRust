@@ -2,7 +2,7 @@
 //!
 //! Read from the APK. Only outgoing calls were tried against Zalo; APK_ANALYSIS.md says what is proven. Nothing here
 //! opens a connection. `Line` in `app_core.rs` drives a `Call`: it sends the bodies the call returns and
-//! signs in to the relay while it is `SigningIn`. Sound for an `Active` call is still missing.
+//! signs in to the relay while it is `SigningIn`.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -68,6 +68,8 @@ pub enum End {
     Declined,
     Busy,
     NoAnswer,
+    /// Nothing came from the other phone any more.
+    Lost,
     /// A relay, key or codec zrust cannot use, or no agreement on encryption.
     Unusable(&'static str),
     /// Zalo's own code.
@@ -401,6 +403,11 @@ impl Call {
         self.leave(End::HungUp, [5, 4])
     }
 
+    /// The other phone went silent without hanging up. It may only have lost its way back, so it is told.
+    pub fn lost(&mut self) -> Option<OutgoingBody> {
+        self.leave(End::Lost, [5, 4])
+    }
+
     /// Ends a call that waited too long for its next step.
     pub fn check_time(&mut self, now: Instant) -> Option<OutgoingBody> {
         if self.deadline.is_none_or(|deadline| now < deadline) {
@@ -649,10 +656,10 @@ mod tests {
         assert!(b_in.unprotect(sealed).unwrap() == packet);
         assert!(a_in.unprotect(b_out.protect(packet.clone()).unwrap()).unwrap() == packet);
 
-        assert_eq!(alice.hang_up().unwrap().cmd, 409);
+        assert_eq!(alice.lost().unwrap().cmd, 409);
         assert!(alice.hang_up().is_none());
         bob.on_frame(&frame(409, ALICE, json!({"id": ID})), now);
-        assert_eq!((alice.state, bob.state), (State::Ended(End::HungUp), State::Ended(End::TheyHungUp)));
+        assert_eq!((alice.state, bob.state), (State::Ended(End::Lost), State::Ended(End::TheyHungUp)));
     }
 
     #[test]

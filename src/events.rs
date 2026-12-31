@@ -118,6 +118,7 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
                 State::Ended(End::Declined) => "DECLINED",
                 State::Ended(End::Busy) => "BUSY",
                 State::Ended(End::NoAnswer) => "NO_ANSWER",
+                State::Ended(End::Lost) => "LOST",
                 State::Ended(End::Unusable(_) | End::Refused(_)) => "FAILED",
                 State::Ended(End::Disconnected) => "DISCONNECTED",
             };

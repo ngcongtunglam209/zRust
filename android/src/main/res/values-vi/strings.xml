@@ -123,6 +123,7 @@
     <string name="call_declined">Cuộc gọi bị từ chối</string>
     <string name="call_busy">Đang bận một cuộc gọi khác</string>
     <string name="call_no_answer">Không trả lời</string>
+    <string name="call_lost">Mất kết nối với người kia</string>
     <string name="call_failed">Cuộc gọi không thực hiện được</string>
     <string name="call_disconnected">Chưa kết nối với Zalo</string>
     <string name="call_accept">Nghe</string>
