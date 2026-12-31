@@ -18,6 +18,25 @@ zrust is an early build. It can replace the official app for reading and sending
 
 Zalo's servers still see your account, your IP address and your messages. zrust does not hide you from Zalo.
 
+### What Zalo's own app contains
+
+This comes from reading the decompiled Zalo for Android 26.12.02 (build 261202911) in December 2026. It shows what the app has code for. No network traffic was captured, so it does not show what is sent for a given account, how often, or what Zalo does with it. Much of it is switched by settings from Zalo's servers, and some of it needs a permission you can refuse.
+
+| | Zalo's app contains | zrust |
+|---|---|---|
+| Ads | Google Mobile Ads and Adtima (VNG's ad SDK), with requests for ads in the message tab and in groups | None |
+| Analytics | Google Analytics for Firebase, Firebase Performance, Remote Config and A/B Testing | None |
+| Crash reports | Firebase Crashlytics, turned on in code | None |
+| Zalo's own logs | Two logs of what you do in the app, sent to `qos-talk.zaloapp.com` and `log.api.zaloapp.com`: about 1,300 numbered events and more than 300 named ones, such as opening a group's member list or a photo | Never contacts these hosts |
+| Device IDs at sign-in | 32 fields, among them the advertising ID, Android ID, IMEI and MAC address (new Android versions hide the last two) | A random device ID; the other details are random or fixed |
+| Installed apps | Code that answers a command from the server with the name, package and version of the apps it can see; the manifest names about 180 apps, among them banks, wallets and other chat apps | Does not look at other apps |
+| Location | Code that sends the position, cell tower and Wi-Fi access point without asking, every 6 hours by default, if the location permission is granted | No location permission |
+| Wi-Fi | Code that records the network's name and the names of nearby networks when the network changes | Not read |
+| Contacts | Uploads names and phone numbers | No contacts permission |
+| Permissions | 76 | Internet only. The Kotlin interface adds three for notifications |
+
+Not found in Zalo's app: the Facebook SDK, AppsFlyer, Adjust and Sentry. Whether message text enters any of these logs was not checked.
+
 ## What works
 
 Signing in:
