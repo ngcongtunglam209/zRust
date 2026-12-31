@@ -12,7 +12,7 @@ zrust is an early build. It can replace the official app for reading and sending
 ## No trackers
 
 - No ads, analytics, crash reporting or telemetry, and no calls to Zalo's logging hosts.
-- zrust connects only to the Zalo servers used for sign-in and chat. The one exception is GitHub, and only when you tap "Check for updates" in the [Settings screen](#updates): GitHub then sees your IP address and that you use zrust.
+- zrust connects only to the Zalo servers used for sign-in and chat. The one exception is GitHub, and only when you tap "Check for updates" under [Updates](#updates) in the settings: GitHub then sees your IP address and that you use zrust.
 - Zalo requires a device ID at sign-in. zrust sends a random one, not your phone's advertising ID or IMEI. The other device details it sends are random or fixed.
 - No "received" or "seen" receipts are sent.
 
@@ -94,7 +94,7 @@ Known limits:
 
 ## App lock
 
-"Lock zrust" in the Settings screen is off until you turn it on.
+"Lock zrust", under App lock in the settings, is off until you turn it on.
 
 - zrust then shows nothing until you pass the phone's own check: fingerprint, face, or its PIN, pattern or password. It asks each time it starts, and again after 30 seconds or more away. zrust has no PIN of its own and learns only whether the check was passed.
 - It keeps out someone who holds your unlocked phone. It does not encrypt the saved messages or the sign-in, and someone who knows the phone's PIN can open it.
@@ -104,7 +104,7 @@ Known limits:
 
 ## Notifications
 
-zrust can notify you of new messages. This is off until you turn it on in the Settings screen, because zrust then stays connected to Zalo all the time:
+zrust can notify you of new messages. This is off until you turn it on under Notifications in the settings, because zrust then stays connected to Zalo all the time:
 
 - It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
 - A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
@@ -116,7 +116,7 @@ zrust can notify you of new messages. This is off until you turn it on in the Se
 
 ## Updates
 
-The Settings screen shows the installed version and has a "Check for updates" button. zrust contacts GitHub only when you tap it, and again when you tap the download button. It sends no account or device details, but GitHub sees your IP address.
+"Updates" in the settings shows the installed version and has a "Check for updates" button. zrust contacts GitHub only when you tap it, and again when you tap the download button. It sends no account or device details, but GitHub sees your IP address.
 
 - The newest [release](../../releases) of this repository is offered if its version is higher. The download is checked against the SHA-256 that GitHub gives for it, and Android asks you before it installs anything. The first time, Android also wants you to allow zrust to install apps.
 - Android accepts an update only if it is signed with the same key as the installed app. The releases are signed with the key whose certificate has this SHA-256; `apksigner verify --print-certs zrust.apk` shows it:

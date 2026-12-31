@@ -81,7 +81,6 @@
     <string name="nothing_shared">Giới tính và ngày sinh không được chia sẻ ở đây.</string>
 
     <!-- Settings -->
-    <string name="account">Tài khoản</string>
     <string name="notifications">Thông báo</string>
     <string name="backup">Sao lưu</string>
     <string name="updates">Cập nhật</string>

@@ -2,35 +2,43 @@ package app.zrust.unofficial
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -67,77 +75,90 @@ class SettingsState {
     }
 }
 
+/** The rows of the settings, in their order. Each opens a page. A switch for "seen" receipts is not decided. */
+enum class SettingsPage(@StringRes val title: Int, val icon: ImageVector) {
+    NOTIFICATIONS(R.string.notifications, Symbols.bell),
+    LOCK(R.string.app_lock, Symbols.lock),
+    BACKUP(R.string.backup, Symbols.backup),
+    UPDATES(R.string.updates, Symbols.download),
+    ABOUT(R.string.about, Symbols.about),
+    LOG_OUT(R.string.log_out, Symbols.logOut),
+}
+
 @Composable
 fun SettingsScreen(state: AppState) {
     val settings = state.settings
-    var confirmLogOut by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val back = {
         when {
-            confirmLogOut -> confirmLogOut = false
             settings.restoreOpen -> settings.openRestore(false)
+            page != null -> page = null
             else -> state.back()
         }
     }
     BackHandler(onBack = back)
     Column(Modifier.screenPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
-        TitleBar(stringResource(R.string.settings), back)
-        // Above the list, because it answers buttons in more than one part of it.
-        if (state.status.isNotEmpty() && !confirmLogOut) {
+        TitleBar(stringResource(page?.title ?: R.string.settings), back)
+        // On every page but the question, because an answer can come after the user left the page of its button.
+        if (state.status.isNotEmpty() && page != SettingsPage.LOG_OUT) {
             StatusText(state, Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
-        Column(
-            Modifier
-                .verticalScroll(rememberScrollState())
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (confirmLogOut) {
-                Text(stringResource(R.string.log_out_question), fontSize = 17.sp)
-                fun logOut(deleteMessages: Boolean) {
-                    confirmLogOut = false
-                    state.core.logOut(deleteMessages)
+        // A page starts at its top.
+        key(page) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                    .padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (page == null) 0.dp else 12.dp),
+            ) {
+                when (page) {
+                    null -> for (row in SettingsPage.entries) {
+                        val loggingOut = row == SettingsPage.LOG_OUT && settings.loggingOut
+                        if (row.ordinal > 0) HorizontalDivider(Modifier.padding(start = 40.dp)) // from where the names start
+                        PageRow(row.icon, stringResource(if (loggingOut) R.string.logging_out else row.title), !loggingOut) { page = row }
+                    }
+                    SettingsPage.NOTIFICATIONS -> NotifySettings(state)
+                    SettingsPage.LOCK -> LockSettings(state.lock)
+                    SettingsPage.BACKUP -> {
+                        if (settings.restoreOpen) Restore(state)
+                        WideButton(
+                            stringResource(if (settings.restoreOpen) R.string.cancel_restore else R.string.restore_backup),
+                            { settings.openRestore(!settings.restoreOpen) },
+                            enabled = !state.busy && !settings.loggingOut,
+                        )
+                    }
+                    SettingsPage.UPDATES -> UpdateSettings(state.update)
+                    SettingsPage.ABOUT ->
+                        for (text in listOf(R.string.no_trackers, R.string.contacts, R.string.account_warning)) Text(stringResource(text))
+                    SettingsPage.LOG_OUT -> {
+                        Text(stringResource(R.string.log_out_question), fontSize = 17.sp)
+                        fun logOut(deleteMessages: Boolean) {
+                            page = null
+                            state.core.logOut(deleteMessages)
+                        }
+                        WideButton(stringResource(R.string.log_out), { logOut(false) }, primary = true)
+                        WideButton(stringResource(R.string.log_out_and_delete), { logOut(true) })
+                        WideButton(stringResource(R.string.stay_signed_in), { page = null })
+                    }
                 }
-                WideButton(stringResource(R.string.log_out), { logOut(false) }, primary = true)
-                WideButton(stringResource(R.string.log_out_and_delete), { logOut(true) })
-                WideButton(stringResource(R.string.stay_signed_in), { confirmLogOut = false })
-                return@Column
             }
-            Section(R.string.notifications)
-            NotifySettings(state)
-            // A switch for "seen" receipts would be a section here; it is not decided.
-            Section(R.string.app_lock)
-            LockSettings(state.lock)
-            Section(R.string.backup)
-            if (settings.restoreOpen) Restore(state)
-            WideButton(
-                stringResource(if (settings.restoreOpen) R.string.cancel_restore else R.string.restore_backup),
-                { settings.openRestore(!settings.restoreOpen) },
-                enabled = !state.busy && !settings.loggingOut,
-            )
-            Section(R.string.updates)
-            UpdateSettings(state.update)
-            Section(R.string.about)
-            for (text in listOf(R.string.no_trackers, R.string.contacts, R.string.account_warning)) Text(stringResource(text))
-            Section(R.string.account)
-            WideButton(
-                stringResource(if (settings.loggingOut) R.string.logging_out else R.string.log_out),
-                { confirmLogOut = true },
-                enabled = !settings.loggingOut,
-            )
         }
     }
 }
 
-/** Starts a part of the settings. TalkBack can jump from one to the next. */
 @Composable
-private fun Section(@StringRes name: Int) {
-    Text(
-        stringResource(name),
-        Modifier.padding(top = 12.dp).semantics { heading() },
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.SemiBold,
-    )
+private fun PageRow(icon: ImageVector, name: String, enabled: Boolean, onClick: () -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 60.dp).padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text(name, Modifier.weight(1f), fontSize = 17.sp)
+        Icon(Symbols.forward, contentDescription = null, Modifier.size(20.dp), tint = quiet)
+    }
 }
 
 @Composable

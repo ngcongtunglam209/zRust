@@ -85,7 +85,6 @@
     <string name="nothing_shared">No gender or birthday is shared here.</string>
 
     <!-- Settings -->
-    <string name="account">Account</string>
     <string name="notifications">Notifications</string>
     <string name="backup">Backup</string>
     <string name="updates">Updates</string>
