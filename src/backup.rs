@@ -219,6 +219,7 @@ fn read_conversation(
             picture: picture_url(kind, &Value::from(text.as_str())),
             text,
             kind: kind.to_string(),
+            file: None,
         });
     }
     Ok(())

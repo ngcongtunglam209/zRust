@@ -209,6 +209,10 @@ class FakeCore : Core {
         return true
     }
 
+    override fun download(threadId: Long, id: Long, tsMs: Long) = false
+
+    override fun cancelDownload() {}
+
     override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean {
         val sent = text.trim()
         if (sent.isEmpty()) return false

@@ -8,15 +8,15 @@
 {"on":true,"type":"LoggingOut"}
 {"type":"SignedOut"}
 {"type":"SessionOver"}
-{"conversations":[{"id":9007199254740993,"is_group":true,"last_ts_ms":1900000000123,"loads_older":true,"messages":[{"from_me":false,"id":5,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":false,"text":"Xin chào","ts_ms":1900000000123},{"from_me":false,"id":0,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":true,"text":"Đang gửi","ts_ms":1900000000123}],"muted":true,"preview":"Dòng 1\nDòng 2","title":"Nhóm thử 👋🏽","unread":true}],"type":"Inbox"}
+{"conversations":[{"id":9007199254740993,"is_group":true,"last_ts_ms":1900000000123,"loads_older":true,"messages":[{"file":null,"from_me":false,"id":5,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":false,"text":"Xin chào","ts_ms":1900000000123},{"file":null,"from_me":false,"id":0,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":true,"text":"Đang gửi","ts_ms":1900000000123},{"file":{"name":"Bản thảo.pdf","size":5000000000,"video":false},"from_me":false,"id":6,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":false,"text":"[File]","ts_ms":1900000000123}],"muted":true,"preview":"Dòng 1\nDòng 2","title":"Nhóm thử 👋🏽","unread":true}],"type":"Inbox"}
 {"on":true,"type":"LoadFailed"}
 {"type":"Connected"}
 {"on":true,"type":"LiveDown"}
-{"message":{"from_me":false,"id":0,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":true,"text":"Đang gửi","ts_ms":1900000000123},"thread_id":7,"type":"Sending"}
+{"message":{"file":null,"from_me":false,"id":0,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":true,"text":"Đang gửi","ts_ms":1900000000123},"thread_id":7,"type":"Sending"}
 {"sent":2097152,"total":5000000000,"type":"UploadProgress"}
 {"error":null,"text":"Đã gửi","thread_id":7,"type":"SendDone"}
 {"error":"No","text":"Chưa gửi","thread_id":7,"type":"SendDone"}
-{"error":null,"messages":[{"from_me":false,"id":4,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":false,"text":"Cũ","ts_ms":1900000000123}],"more":true,"thread_id":7,"type":"Older"}
+{"error":null,"messages":[{"file":null,"from_me":false,"id":4,"link":"https://example.com/a?b=1","picture":"","sender":"Trần Ví Dụ","sending":false,"text":"Cũ","ts_ms":1900000000123}],"more":true,"thread_id":7,"type":"Older"}
 {"error":"No","messages":[],"more":false,"thread_id":7,"type":"Older"}
 {"hidden":true,"members":[{"id":3,"name":"Lê Giả Định","role":"Owner"}],"received":1,"total":30,"type":"Members"}
 {"error":"No","type":"MembersFailed"}
@@ -29,3 +29,6 @@
 {"error":null,"id":9007199254740993,"profile":{"avatar":"https://example.com/a.jpg","bio":"Dòng 1\nDòng 2","birthday":"12/08","business":false,"cover":"https://example.com/c.jpg","gender":"Female","name":"Bạn Thử","official":true,"phone":"0000","username":"banthu"},"type":"Profile"}
 {"error":"No","id":0,"profile":null,"type":"Profile"}
 {"message":"No","type":"Failed"}
+{"id":6,"received":262144,"thread_id":7,"total":5000000000,"ts_ms":8,"type":"DownloadProgress"}
+{"error":null,"id":6,"name":"Bản thảo.pdf","path":"/cache/downloads/1","thread_id":7,"ts_ms":8,"type":"DownloadDone"}
+{"error":"No","id":6,"name":null,"path":null,"thread_id":7,"ts_ms":8,"type":"DownloadDone"}

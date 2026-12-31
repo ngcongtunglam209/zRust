@@ -163,6 +163,21 @@ pub struct ChatMessage {
     /// Address of the photo or sticker, empty if there is none.
     #[serde(default)]
     pub picture: String,
+    #[serde(default)]
+    pub file: Option<AttachedFile>,
+}
+
+/// A file or video in a message. The sender chose all of it, so check the address before using it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AttachedFile {
+    pub url: String,
+    /// Safe to use as a file name.
+    pub name: String,
+    /// In bytes, 0 if unknown.
+    pub size: u64,
+    /// Empty for videos.
+    pub md5: String,
+    pub is_video: bool,
 }
 
 #[derive(Debug)]
@@ -201,27 +216,33 @@ pub struct MobileClient {
     pub client: reqwest::Client,
 }
 
-impl MobileClient {
-    pub fn new() -> Result<Self, String> {
-        install_rustls_provider();
-        let mut builder = reqwest::Client::builder()
-            .https_only(true)
-            .redirect(zalo_redirects())
-            .connect_timeout(std::time::Duration::from_secs(15))
-            .timeout(std::time::Duration::from_secs(35));
+/// HTTPS only, and redirects only to the addresses that `allowed` accepts.
+pub fn client_builder(allowed: fn(&reqwest::Url) -> bool) -> reqwest::ClientBuilder {
+    install_rustls_provider();
+    reqwest::Client::builder()
+        .https_only(true)
+        .redirect(redirects_to(allowed))
+        .connect_timeout(std::time::Duration::from_secs(15))
         // Shortcut: use bundled Mozilla roots on Android instead of the JVM verifier.
         // Upgrade to system roots if enterprise or user-installed CAs must be trusted.
-        builder = builder.tls_certs_only(
+        .tls_certs_only(
             webpki_root_certs::TLS_SERVER_ROOT_CERTS
                 .iter()
                 .filter_map(|cert| reqwest::Certificate::from_der(cert.as_ref()).ok()),
-        );
-        Ok(Self {
-            client: builder.build().map_err(|error| {
-                log::error!("Could not start the HTTP client: {error:?}");
-                "zrust could not start its connection. Close the app and open it again.".to_string()
-            })?,
-        })
+        )
+}
+
+pub fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
+    builder.build().map_err(|error| {
+        log::error!("Could not start the HTTP client: {error:?}");
+        "zrust could not start its connection. Close the app and open it again.".to_string()
+    })
+}
+
+impl MobileClient {
+    pub fn new() -> Result<Self, String> {
+        let builder = client_builder(is_zalo_url).timeout(std::time::Duration::from_secs(35));
+        Ok(Self { client: build_client(builder)? })
     }
 
     /// Registers a real ZAID device identity with Zalo's device service.
@@ -966,7 +987,7 @@ impl MobileClient {
 }
 
 /// Logs why Zalo could not be reached and says what to do. The address is left out: it carries the request.
-fn no_answer(name: &str, error: reqwest::Error) -> String {
+pub fn no_answer(name: &str, error: reqwest::Error) -> String {
     log::warn!("{name}: {:?}", error.without_url());
     "Could not reach Zalo. Check your internet connection, then try again.".to_string()
 }
@@ -2138,13 +2159,18 @@ fn parse_chat_item(
     let iv = map_text(inner, &["iv"]).or_else(|| map_text(item_object, &["iv"]));
     let text = decrypt_chat_text(&raw_text, iv.as_deref(), mcrypt, crypt_key);
     // Photos keep their addresses in `attach`; stickers can be in the message content instead.
-    let picture = ["attach", "content", "msg"]
-        .into_iter()
-        .filter_map(|key| inner.get(key).or_else(|| item_object.get(key)))
+    let content = Value::from(text.as_str());
+    let attachments = || {
+        ["attach", "content", "msg"]
+            .into_iter()
+            .filter_map(|key| inner.get(key).or_else(|| item_object.get(key)))
+            .chain([&content])
+    };
+    let picture = attachments()
         .map(|attachment| picture_url(&kind, attachment))
-        .chain([picture_url(&kind, &Value::from(text.as_str()))])
         .find(|url| !url.is_empty())
         .unwrap_or_default();
+    let file = attachments().find_map(|attachment| attached_file(&kind, attachment));
     let sender_name = map_text(inner, &["fromD", "dName"])
         .or_else(|| map_text(item_object, &["fromD", "dName"]))
         .unwrap_or_default();
@@ -2178,24 +2204,76 @@ fn parse_chat_item(
         text,
         kind,
         picture,
+        file,
     })
+}
+
+/// `value`, or the object in its JSON text.
+fn json_object(value: &Value) -> Option<Map<String, Value>> {
+    match value {
+        Value::Object(object) => Some(object.clone()),
+        Value::String(text) => serde_json::from_str(text).ok(),
+        _ => None,
+    }
+}
+
+/// The file or video described by `attachment`, an object or its JSON text.
+fn attached_file(kind: &str, attachment: &Value) -> Option<AttachedFile> {
+    const FOLDER: i64 = 2;
+    let is_video = match kind.to_ascii_lowercase().as_str() {
+        "chat.video" | "chat.video.msg" | "video" => true,
+        "chat.file" | "share.file" | "file" => false,
+        _ => return None,
+    };
+    let attachment = json_object(attachment)?;
+    let params = attachment.get("params").and_then(json_object).unwrap_or_default();
+    if map_i64(&params, &["fType"]) == Some(FOLDER) {
+        return None;
+    }
+    let link = map_text(&attachment, &["href"])?;
+    let link = link.trim();
+    Some(AttachedFile {
+        url: link.strip_prefix("http://").map_or(link.to_string(), |rest| format!("https://{rest}")),
+        // The title of a video is not a file name.
+        name: if is_video {
+            "video.mp4".to_string()
+        } else {
+            clean_file_name(&map_text(&attachment, &["title"]).unwrap_or_default())
+        },
+        size: map_i64(&params, &["fileSize"]).and_then(|size| size.try_into().ok()).unwrap_or(0),
+        md5: map_text(&params, &["checksum"])
+            .filter(|md5| md5.len() == 32 && !is_video)
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        is_video,
+    })
+}
+
+/// A name from another person, without folders and without characters that hide or reorder part of it.
+fn clean_file_name(name: &str) -> String {
+    const MAX_BYTES: usize = 200; // Android allows 255
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ").replace(is_invisible, "");
+    let name = name.trim_matches(['.', ' ']);
+    if name.is_empty() {
+        return "file".to_string();
+    }
+    let dot = name.rfind('.').filter(|dot| name.len() - dot <= 20).unwrap_or(name.len());
+    let (stem, extension) = name.split_at(dot);
+    let end = stem.floor_char_boundary(MAX_BYTES - extension.len());
+    format!("{}{extension}", &stem[..end])
 }
 
 /// Address of the photo or sticker described by `attachment`, an object or its JSON text.
 pub fn picture_url(kind: &str, attachment: &Value) -> String {
-    let object = |value: &Value| match value {
-        Value::Object(object) => Some(object.clone()),
-        Value::String(text) => serde_json::from_str(text).ok(),
-        _ => None,
-    };
     let is_sticker = matches!(kind, "chat.sticker" | "sticker");
     if !is_sticker && !matches!(kind, "chat.photo" | "photo") {
         return String::new();
     }
-    let Some(attachment) = object(attachment) else {
+    let Some(attachment) = json_object(attachment) else {
         return String::new();
     };
-    let params = attachment.get("params").and_then(object).unwrap_or_default();
+    let params = attachment.get("params").and_then(json_object).unwrap_or_default();
     let links = || {
         [&attachment, &params].into_iter().flat_map(|object| {
             ["href", "normalUrl", "url", "thumb", "thumbUrl"]
@@ -2243,12 +2321,13 @@ pub fn is_zalo_url(url: &reqwest::Url) -> bool {
         })
 }
 
-/// A redirect on a Zalo server must not lead a picture request, or a session key, elsewhere.
-fn zalo_redirects() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() <= 10 && is_zalo_url(attempt.url()) {
+/// A redirect on a Zalo server must not lead a request, or a session key, elsewhere.
+pub fn redirects_to(allowed: fn(&reqwest::Url) -> bool) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() <= 10 && allowed(attempt.url()) {
             attempt.follow()
         } else {
+            log::warn!("Did not follow a redirect to {}", attempt.url().host_str().unwrap_or("?"));
             attempt.stop()
         }
     })
@@ -2374,6 +2453,8 @@ pub fn chat_message_text(message: &ChatMessage) -> String {
         return text.to_string();
     }
     match kind.as_str() {
+        _ if message.file.as_ref().is_some_and(|file| file.is_video) => "[Video]",
+        _ if message.file.is_some() => "[File]",
         "webchat" => "[Message]",
         "chat.photo" | "photo" => "[Photo]",
         "chat.sticker" | "sticker" => "[Sticker]",
@@ -2406,18 +2487,20 @@ pub fn first_link(text: &str) -> &str {
         return "";
     };
     let link = &text[start..];
-    // Invisible and direction-changing characters could make the shown address differ from the copied one.
+    // An invisible character could make the shown address differ from the copied one.
     let end = link
-        .find(|c: char| {
-            c.is_whitespace()
-                || c.is_control()
-                || matches!(c, '<' | '>' | '"' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}')
-                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
-        })
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"') || is_invisible(c))
         .unwrap_or(link.len());
     let link = link[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', '\'']);
     let link = if link.contains('(') { link } else { link.trim_end_matches(')') };
     if link.ends_with("//") { "" } else { link }
+}
+
+/// Control, invisible and direction-changing characters.
+fn is_invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}')
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
 }
 
 fn map_i64(object: &Map<String, Value>, keys: &[&str]) -> Option<i64> {
@@ -2835,6 +2918,7 @@ mod tests {
             text: text.to_string(),
             kind: kind.to_string(),
             picture: String::new(),
+            file: None,
         };
         assert_eq!(chat_message_text(&message("webchat", "a\nb")), "a\nb");
         assert_eq!(chat_preview_text(&message("webchat", "a\nb")), "a b");
@@ -2871,7 +2955,7 @@ mod tests {
             );
             stream.write_all(answer.as_bytes()).await.unwrap();
         });
-        let client = reqwest::Client::builder().no_proxy().redirect(zalo_redirects()).build().unwrap();
+        let client = reqwest::Client::builder().no_proxy().redirect(redirects_to(is_zalo_url)).build().unwrap();
         let response = client.get(format!("http://{address}/")).send().await.unwrap();
         assert_eq!((response.status().as_u16(), response.url().path()), (302, "/"));
         server.await.unwrap();
@@ -2906,6 +2990,68 @@ mod tests {
             &[],
         );
         assert_eq!(messages[0].picture, sticker(23456));
+    }
+
+    #[test]
+    fn files_and_videos_of_a_message_are_found() {
+        let file = |kind: &str, attach: Value| {
+            let item = json!({"msg": [{"text": {"type": kind, "data": {
+                "id": 1, "fromU": 5, "to": 42, "ts": 1, "attach": attach, "msg": ""
+            }}}]});
+            parse_chat_messages(&item, 42, &HashSet::new(), &[]).remove(0)
+        };
+        let md5 = "0123456789ABCDEF0123456789ABCDEF";
+        let params = |kind: i64| {
+            json!({"fileSize": "2048", "checksum": md5, "fileExt": "pdf", "fType": kind}).to_string()
+        };
+        let link = "http://f1.zdn.vn/a?next=http://b";
+        let sent = json!({"href": link, "title": "../Bản thảo.pdf", "params": params(1)});
+        let expected = AttachedFile {
+            url: "https://f1.zdn.vn/a?next=http://b".to_string(),
+            name: "Bản thảo.pdf".to_string(),
+            size: 2048,
+            md5: md5.to_lowercase(),
+            is_video: false,
+        };
+        for attach in [sent.clone(), sent.to_string().into()] {
+            let message = file("share.file", attach);
+            assert_eq!(message.file.as_ref(), Some(&expected));
+            assert_eq!((chat_message_text(&message).as_str(), message.picture.as_str()), ("[File]", ""));
+        }
+        let video = json!({"href": link, "title": "Hi", "params": {"fileSize": 4096, "duration": 1000}});
+        let message = file("chat.video.msg", video);
+        assert_eq!(chat_message_text(&message), "[Video]");
+        let video = AttachedFile { name: "video.mp4".into(), size: 4096, md5: String::new(), is_video: true, ..expected };
+        assert_eq!(message.file, Some(video));
+
+        // A folder, a photo, and no address.
+        assert_eq!(file("share.file", json!({"href": link, "params": params(2)})).file, None);
+        assert_eq!(file("chat.photo", sent).file, None);
+        let message = file("share.file", json!({"title": "a.pdf"}));
+        assert_eq!(message.file, None);
+        assert_eq!(chat_message_text(&message), "[File] Can't be opened here yet");
+        let odd = file("share.file", json!({"href": link, "params": {"fileSize": -1, "checksum": "x"}})).file.unwrap();
+        assert_eq!((odd.name.as_str(), odd.size, odd.md5.as_str()), ("file", 0, ""));
+    }
+
+    #[test]
+    fn a_received_file_name_is_only_a_name() {
+        for (sent, clean) in [
+            ("Báo cáo 1.pdf", "Báo cáo 1.pdf"),
+            ("/data/x/../a.apk", "a.apk"),
+            ("..\\..\\b.txt", "b.txt"),
+            (" ...hidden.txt. ", "hidden.txt"),
+            ("a\u{202e}fdp.apk", "afdp.apk"),
+            ("a.pdf\n    \t   \0.apk", "a.pdf .apk"),
+            ("..", "file"),
+            ("dir/", "file"),
+            ("\u{200b}", "file"),
+        ] {
+            assert_eq!(clean_file_name(sent), clean, "{sent:?}");
+        }
+        let long = clean_file_name(&format!("{}.docx", "ế".repeat(300)));
+        assert!(long.len() <= 200 && long.starts_with("ếế") && long.ends_with("ế.docx"), "{long}");
+        assert_eq!(clean_file_name(&format!("a.{}", "b".repeat(300))).len(), 200);
     }
 
     #[test]

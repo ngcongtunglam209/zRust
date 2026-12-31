@@ -187,6 +187,10 @@ commands! {
     Java_app_zrust_unofficial_RustCore_loadOlder(thread_id: long, is_group: flag) -> jboolean {
         core => core.load_older(thread_id, is_group)
     }
+    Java_app_zrust_unofficial_RustCore_download(thread_id: long, id: long, ts_ms: long) -> jboolean {
+        core => core.download(thread_id, id, ts_ms)
+    }
+    Java_app_zrust_unofficial_RustCore_cancelDownload() { core => core.cancel_download() }
     Java_app_zrust_unofficial_RustCore_sendText(thread_id: long, is_group: flag, text: text) -> jboolean {
         core => core.send_text(thread_id, is_group, &text)
     }
