@@ -340,6 +340,67 @@ for the Kotlin interface only.
 - ZolaKit reads mutes over HTTP instead (`api/social/profile/getmute`), with the web
   session. The APK does not have that address.
 
+### Read state and receipts (read from the APK, 2026-12-31)
+
+Research only: zrust sends none of this and reads none of it, and nothing here has been tried
+against Zalo. The requests and field names are from the APK. What Zalo's server does with them is
+a guess wherever it says so. All of it goes over the chat socket, as JSON unless noted.
+
+**No separate "I read this" request for the user's own devices was found** in the APK's Java code.
+All it sends when a conversation is read is the "seen" receipt, and "Mark as read" in the conversation
+list (`c2g`) sends that same receipt. So the badge on a computer is most likely cleared by Zalo's
+server because of the receipt, and clearing it without sending "seen" was not found to be possible.
+
+What the APK sends (`zmw.e`; message type 1, need-ack 1, no recipient in the header):
+
+| Meaning | One-to-one | Group | `seen` |
+|---|---|---|---|
+| Delivered | 102, sub 3 | 202, sub 3 | 0, or 1 when that chat is open on the screen |
+| Seen | 107, sub 3 | 203, sub 4 | 1 |
+
+- The body is `{"seen":…,"data":[…]}`. Each entry has `cmi` and `gmi` (client and global message
+  ID), `si` (sender), `di` (the user, or the group), `mt` (message type number), `st`, `cmd`, `at`
+  and `ts`, and sometimes `rGmi`, `fromDI`, `retry`, `err` and end-to-end encryption fields.
+- So a delivered receipt can also say "seen". ZolaKit sends "seen" only that way (102 or 202 with
+  `seen` 1). Anything that must not reveal reading has to send 0.
+- One-to-one, the APK confirms only the newest received message, when the end of the chat is
+  visible. In a group it confirms each message that was shown. It waits 2 seconds and sends at most
+  50 entries at a time (`g1o`, "SendSeenManager"), and repeats a failed request after 5 seconds.
+- Receipts from other people arrive as 102, 104, 107 and 1996, or 202, 203, 208, 209, 212 and 213 for
+  groups: `data[]` with `di`, `seen` and `msg[]` (`sid` is who read it, `cmi`, `gmi`). The APK
+  answers them with 103, 108, 210 or 211.
+- My Cloud: no special case was found. Its messages are the user's own, and "seen" is only sent for
+  received ones, so probably nothing is sent. How its badge is synced was not found.
+
+A read on another device arrives as a push with message type 1:
+
+- Command 135 (`rh4.k`, called "SeenOfflineFromPC"; its branch in `h30` was read from the bytecode):
+  `type` (1 one-to-one, 2 group, 3 tabs and boxes of the list), `seens[]` with `id` (user or bare
+  group ID) and `msgId` (global ID of the last message read), and `evict`. The APK clears the unread
+  count when the newest message it holds is not newer than `msgId`, lowers it otherwise, drops the
+  notification, and marks the conversation so that it sends no "seen" for it later.
+- The APK then answers with command 136, sub 1: `type` (u16), the count (i32), then `id` (i32) and
+  `msgId` (i64) of each, little-endian. It names no other person, so it should reveal nothing to
+  them. Without it Zalo may repeat the push.
+- Command 109 (`rh4.j`): `userIds[]` and `groupIds[]`, cleared completely. It gets no answer.
+- Command 2130 (`zmw.d`) asks for the read position of given conversations; its answer has the 135
+  objects in `data[]`. It is behind a server switch that is off by default
+  (`unread_msg@enable_pull_last_seen`). The `lastSeenMsgs` that `/api/preload` returns for groups
+  may hold the same position; that is only a guess from the name.
+- "Mark as unread" is a different, manual flag: 131 sets (byte 1) or clears (byte 0) it, 132 is the
+  push, 133 asks for the list and 134 is the answer to 132. Clearing it does not touch the count.
+
+The setting "Show 'Seen' status":
+
+- It belongs to the account: command 271, sub 0, with ID 11 and value 0 or 1 (both u16). It comes back
+  among the settings as `display_seen_status` with `id` and `value`. The APK takes it as on when
+  it has no value.
+- The APK's own text says that when it is off, friends do not see when the user reads, and the user
+  does not see when friends read.
+- It changes none of the requests above. The APK checks it only to draw its own screens and sends
+  107 and 203 either way, so hiding must be done by Zalo's server. Its text speaks of friends and
+  does not mention groups, strangers or "delivered".
+
 ### Sending photos, videos and files (read from the APK, 2026-12-31)
 
 Tried against Zalo on 2026-12-31, both times with a file under 1 MB to My Cloud. Zalo confirmed both
