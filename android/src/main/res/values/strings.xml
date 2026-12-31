@@ -111,6 +111,8 @@
     <string name="reply_not_sent_to">Reply to %s not sent</string>
     <string name="reply_refused">zrust could not send this now. Another message may still be on its way.</string>
     <string name="kept_as_draft">Kept as a draft: %s</string>
+    <string name="session_over">zrust was signed out</string>
+    <string name="session_over_note">You no longer get messages here. Zalo allows only one phone at a time, and signing in on another one ends this one. Open zrust to sign in again.</string>
     <string name="waiting_channel">Background connection</string>
     <string name="waiting">Waiting for new messages</string>
     <string name="waiting_offline">Not connected to Zalo. Trying again…</string>

@@ -69,6 +69,8 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
                 account = null
                 screen = Screen.INBOX
             }
+            // On screen the sign-in page says it.
+            Event.SessionOver -> if (!visible) notify.sessionOver()
             else -> {}
         }
         inbox.onEvent(event)

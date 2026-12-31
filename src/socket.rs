@@ -100,6 +100,8 @@ fn lost(context: &str) -> impl FnOnce(std::io::Error) -> SocketError + '_ {
 pub struct ChatSocket {
     stream: TcpStream,
     key: [u8; 32],
+    /// Shared with this server for signing in.
+    sign_in_key: [u8; 32],
     uid: u32,
     seq: u32,
     next_ping: Instant,
@@ -124,6 +126,7 @@ impl ChatSocket {
                     let mut socket = Self {
                         stream,
                         key: config.key,
+                        sign_in_key: [0; 32],
                         uid: uid as u32,
                         seq: 1,
                         next_ping: Instant::now() + PING_EVERY,
@@ -157,7 +160,10 @@ impl ChatSocket {
             server.host
         )
         .into_bytes();
-        wire.extend(seal_auth(&frame, config, &server.public_key).map_err(SocketError::Lost)?);
+        let (sealed, sign_in_key) =
+            seal_auth(&frame, config, &server.public_key).map_err(SocketError::Lost)?;
+        wire.extend(sealed);
+        self.sign_in_key = sign_in_key;
         self.stream.write_all(&wire).await.map_err(lost("sign-in"))?;
         loop {
             let frame = self.read_frame().await?;
@@ -273,7 +279,12 @@ impl ChatSocket {
         }
         let mut body = vec![0; len - header.len()];
         self.stream.read_exact(&mut body).await.map_err(lost("read"))?;
-        open_frame(header[4], body, &self.key).map_err(SocketError::Lost)
+        // Types 5 and 6 are 3 and 4 under the sign-in key: Zalo refuses a key set it cannot use that way.
+        let (wire_type, key) = match header[4] {
+            wire_type @ 5..=6 => (wire_type - 2, &self.sign_in_key),
+            wire_type => (wire_type, &self.key),
+        };
+        open_frame(wire_type, body, key).map_err(SocketError::Lost)
     }
 }
 
@@ -423,12 +434,13 @@ pub fn open(key: &[u8], mut data: Vec<u8>) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-/// Sign-in is sealed twice: with the session's key set, then with an X25519 key shared with the server.
+/// Sign-in is sealed twice: with the session's key set, then with an X25519 key shared with the server,
+/// which is returned too.
 fn seal_auth(
     frame: &[u8],
     config: &SocketConfig,
     server_key: &[u8; 32],
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, [u8; 32]), String> {
     let mut inner = seal(&config.key, &frame[5..])?;
     inner.extend(config.key_id.as_bytes());
     inner.push(config.key_id.len() as u8);
@@ -438,18 +450,21 @@ fn seal_auth(
     let public = private
         .compute_public_key()
         .map_err(|_| "could not create a socket key".to_string())?;
-    let sealed = agree_ephemeral(
+    let (sealed, shared) = agree_ephemeral(
         private,
         UnparsedPublicKey::new(&X25519, server_key),
         "invalid server key".to_string(),
-        |shared| seal(shared, &inner),
+        |shared| {
+            let key = shared.try_into().map_err(|_| "invalid shared key".to_string())?;
+            Ok((seal(shared, &inner)?, key))
+        },
     )?;
     let mut wire = ((5 + sealed.len() + 64) as u32).to_le_bytes().to_vec();
     wire.push(8);
     wire.extend(sealed);
     wire.extend(public.as_ref());
     wire.extend(server_key);
-    Ok(wire)
+    Ok((wire, shared))
 }
 
 fn open_frame(wire_type: u8, body: Vec<u8>, key: &[u8]) -> Result<Frame, String> {
@@ -589,7 +604,8 @@ mod tests {
         }
     }
 
-    async fn talk_to_server(auth_code: i32) -> Result<u16, SocketError> {
+    /// With `knows_keys` false the server answers the sign-in as if it could not use the key set.
+    async fn talk_to_server(auth_code: i32, knows_keys: bool) -> Result<u16, SocketError> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server_key = PrivateKey::generate(&X25519).unwrap();
         let public_key: [u8; 32] =
@@ -616,11 +632,11 @@ mod tests {
             assert_eq!(wire.remove(0), 8);
             assert_eq!(wire.split_off(wire.len() - 32), public_key);
             let client_key = wire.split_off(wire.len() - 32);
-            let mut inner = agree(
+            let (mut inner, shared) = agree(
                 &server_key,
                 UnparsedPublicKey::new(&X25519, client_key),
                 String::new(),
-                |shared| open(shared, wire),
+                |shared| Ok((open(shared, wire)?, shared.to_vec())),
             )
             .unwrap();
             assert_eq!(inner.pop(), Some(7));
@@ -631,7 +647,9 @@ mod tests {
             );
 
             let mut reply = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
-            reply.extend(server_frame(CMD_AUTH, 3, auth_code, &key));
+            let mut answer = server_frame(CMD_AUTH, 3, auth_code, if knows_keys { &key } else { &shared });
+            answer[4] = if knows_keys { 4 } else { 6 };
+            reply.extend(answer);
             reply.extend(server_frame(CMD_PING, 1, 0, &key));
             reply.extend(server_frame(201, 4, 0, &key));
             reply.extend(server_frame(501, 1, 0, &key));
@@ -658,7 +676,8 @@ mod tests {
     #[test]
     fn socket_signs_in_and_reports_pushes() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        assert_eq!(runtime.block_on(talk_to_server(0)), Ok(501));
-        assert_eq!(runtime.block_on(talk_to_server(102)), Err(SocketError::Rejected(102)));
+        assert_eq!(runtime.block_on(talk_to_server(0, true)), Ok(501));
+        assert_eq!(runtime.block_on(talk_to_server(102, true)), Err(SocketError::Rejected(102)));
+        assert_eq!(runtime.block_on(talk_to_server(-67, false)), Err(SocketError::Rejected(-67)));
     }
 }

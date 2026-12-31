@@ -61,6 +61,7 @@ class EventTest {
             listOf(Event.AskQuestion("Ai là bạn?", "Chọn 1", listOf(choice), 1, null)),
             all<Event.AskQuestion>(),
         )
+        assertEquals(1, all<Event.SessionOver>().size)
         assertEquals(listOf(Event.ChoicesSelected(listOf(true, false))), all<Event.ChoicesSelected>())
         assertEquals(
             listOf(Event.Members(listOf(Member(3, "Lê Giả Định", "Owner")), 1, 30, true)),

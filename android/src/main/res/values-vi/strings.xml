@@ -109,6 +109,8 @@
     <string name="reply_not_sent_to">Chưa gửi được trả lời cho %s</string>
     <string name="reply_refused">zrust chưa gửi được lúc này. Có thể một tin nhắn khác vẫn đang được gửi.</string>
     <string name="kept_as_draft">Đã giữ làm bản nháp: %s</string>
+    <string name="session_over">zrust đã bị đăng xuất</string>
+    <string name="session_over_note">Bạn không còn nhận tin nhắn ở đây nữa. Zalo chỉ cho dùng một điện thoại mỗi lúc, nên đăng nhập trên máy khác sẽ đăng xuất máy này. Mở zrust để đăng nhập lại.</string>
     <string name="waiting_channel">Kết nối nền</string>
     <string name="waiting">Đang chờ tin nhắn mới</string>
     <string name="waiting_offline">Chưa kết nối được với Zalo. Đang thử lại…</string>

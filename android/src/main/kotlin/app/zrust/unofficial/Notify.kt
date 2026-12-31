@@ -113,6 +113,11 @@ class NotifyState(private val notifier: Notifier?) {
         notifier?.cancel(id)
     }
 
+    /** Otherwise the user would keep waiting for notifications that do not come any more. */
+    fun sessionOver() {
+        notifier?.sessionOver()
+    }
+
     /** A reply can come in a new process. That has to stay, because the draft is only in memory. */
     fun stayForReply() {
         if (notifier?.isWaiting == false) refresh(true)
@@ -158,6 +163,7 @@ private const val WAITING = "waiting"
 private const val WAITING_ID = 1
 private const val MESSAGE_ID = 2 // with the conversation as its tag
 private const val NOT_SENT_ID = 3 // the same
+private const val SESSION_OVER_ID = 4
 private const val REPLY = "reply"
 private const val IS_GROUP = "is_group"
 private const val TITLE = "title"
@@ -278,6 +284,17 @@ class Notifier(private val context: Context) {
         manager.notify(id.toString(), NOT_SENT_ID, shown)
     }
 
+    fun sessionOver() {
+        val text = context.getString(R.string.session_over_note)
+        val notice = builder(MESSAGES, R.string.messages, NotificationManager.IMPORTANCE_HIGH)
+            .setContentTitle(context.getString(R.string.session_over))
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .build()
+        manager.notify(SESSION_OVER_ID, notice)
+    }
+
     fun cancel(id: Long) {
         manager.cancel(id.toString(), MESSAGE_ID)
         manager.cancel(id.toString(), NOT_SENT_ID)
@@ -292,6 +309,7 @@ class Notifier(private val context: Context) {
     }
 
     fun clear() {
+        manager.cancel(SESSION_OVER_ID)
         for (shown in manager.activeNotifications) shown.tag?.toLongOrNull()?.let(::cancel)
     }
 

@@ -976,9 +976,18 @@ pub fn bad_answer(name: &str, reason: impl std::fmt::Display) -> String {
     "Zalo sent an answer zrust could not use. Try again in a moment.".to_string()
 }
 
+/// Zalo's code for a session key it no longer accepts.
+const BAD_SESSION: i64 = 102;
+
+/// What `refused` returns for `BAD_SESSION`, so callers can compare with it.
+pub const SESSION_OVER: &str = "Zalo signed you out of zrust. This happens when you sign in to Zalo on another phone, because it allows only one at a time. If you sign in again here, that phone is signed out.";
+
 pub fn refused(name: &str, response: &MobileResponse) -> String {
     log::warn!("{name}: Zalo error {}", response.code);
-    response.error_text()
+    match response.code {
+        BAD_SESSION => SESSION_OVER.to_string(),
+        _ => response.error_text(),
+    }
 }
 
 /// Sends a request and returns the answer's text. `name` is only for the log.
@@ -3021,6 +3030,13 @@ mod tests {
             assert_eq!(parse_profile(&json!({ "dpn": "A", "ged": ged }), false).unwrap().gender, gender);
         }
         assert_eq!(parse_profile(&json!({ "error": 1 }), true), None);
+    }
+
+    #[test]
+    fn only_code_102_means_the_session_is_over() {
+        let text = |code| refused("test", &MobileResponse { code, message: "No".into(), data: None });
+        assert_eq!(text(102), SESSION_OVER);
+        assert!([-96, -67, -1, 1].into_iter().all(|code| text(code) == "No"));
     }
 
     #[test]

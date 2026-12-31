@@ -45,6 +45,7 @@ Signing in:
 - The checks Zalo may add: a security question, choosing your friends from pictures, or a captcha. A wrong answer lets you try again.
 - The session is saved on the phone and restored at the next launch.
 - Log out asks Zalo to end the session and removes it from the phone. You choose whether to keep the saved messages.
+- Zalo allows one phone app per account: signing in to Zalo's own app on a phone ends zrust's session, and signing in to zrust ends that one. zrust then says so and asks you to sign in again; the saved messages stay.
 
 Reading:
 

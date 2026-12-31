@@ -214,6 +214,8 @@ pub enum UiEvent {
     LoggingOut(bool),
     /// Everything of the account must leave the screen.
     SignedOut,
+    /// Follows `SignedOut` when Zalo ended the session, not the user.
+    SessionOver,
     /// Replaces the whole list, latest conversation first.
     Inbox(Vec<Conversation>),
     /// Whether the last load missed something, so the list can be out of date.
@@ -602,6 +604,29 @@ impl Core {
             note.push_str(" Saved messages could not be deleted. To remove them, clear zrust's storage in Android settings.");
             error = true;
         }
+        self.leave_account(note, error);
+    }
+
+    /// Signs out on this phone only, once `session_is_over`. The saved messages stay.
+    fn end_dead_session(self: &Arc<Self>) {
+        {
+            let mut flags = lock(&self.flags);
+            if flags.logging_out || !flags.signed_in {
+                return;
+            }
+            flags.logging_out = true;
+        }
+        log::warn!("Zalo ended this session");
+        LIVE.send_modify(|live| live.signed_in = false);
+        if let Err(error) = std::fs::remove_file(self.env.data_dir.join(SESSION_FILE)) {
+            // The next start asks Zalo again and comes back here.
+            log::error!("Could not remove the saved session: {error}");
+        }
+        self.leave_account(mobile::SESSION_OVER.to_string(), true);
+        self.emit(UiEvent::SessionOver);
+    }
+
+    fn leave_account(self: &Arc<Self>, note: String, error: bool) {
         let mut flags = lock(&self.flags);
         lock(&self.attempt).clear();
         flags.logging_out = false;
@@ -658,6 +683,12 @@ impl Core {
                     }
                 });
                 let result = task.await.unwrap_or_else(|error| Err(crashed("Inbox", &error)));
+                if matches!(&result, Err(error) if error == mobile::SESSION_OVER)
+                    && session_is_over(&core.env).await
+                {
+                    core.end_dead_session();
+                    return;
+                }
                 let mut flags = lock(&core.flags);
                 core.set_busy(&mut flags, false);
                 // A load that outlived the log-out must not replace its note.
@@ -1047,6 +1078,8 @@ async fn keep_live(core: Arc<Core>) {
             failures = 0;
         }
         failures += 1;
+        // The second failure in a row counts too, in case Zalo refuses in a way zrust cannot read.
+        let may_be_over = matches!(error, SocketError::Rejected(_)) || failures == 2;
         let (note, delay) = match error {
             SocketError::Rejected(_) => (
                 "Live updates are off for this session. Sign in again to turn them on, or use Refresh.",
@@ -1059,6 +1092,11 @@ async fn keep_live(core: Arc<Core>) {
         };
         core.emit(UiEvent::LiveDown(true));
         core.note(note);
+        if may_be_over && session_is_over(&core.env).await {
+            core.end_dead_session();
+            failures = 0;
+            continue;
+        }
         tokio::select! {
             _ = sleep(Duration::from_secs(delay)) => {}
             _ = wait_live(&mut live, false) => failures = 0,
@@ -1260,6 +1298,7 @@ async fn run_live(
                 }
                 None
             }
+            Err(error) if error == mobile::SESSION_OVER => return Err(SocketError::Rejected(102)),
             Ok((_, note, false)) | Err(note) => {
                 log::warn!("Live reload failed: {note}");
                 core.emit(UiEvent::LoadFailed(true));
@@ -1488,6 +1527,16 @@ async fn finish_restore(env: &Env, code: &str) -> Result<String, String> {
     Ok(format!("Restored {added} messages from the backup. "))
 }
 
+/// Whether Zalo refuses the saved session itself. One refusal elsewhere is only a reason to ask: the
+/// chat socket also refuses an old key set, and a failed connection says nothing.
+async fn session_is_over(env: &Env) -> bool {
+    let (Ok(chat), Ok(client)) = (read_chat_session(env), MobileClient::new()) else {
+        return false;
+    };
+    let refused = client.chat_groups(&chat).await.is_err_and(|error| error == mobile::SESSION_OVER);
+    refused && is_current_session(env, &chat)
+}
+
 fn is_current_session(env: &Env, chat: &mobile::ChatSession) -> bool {
     read_chat_session(env)
         .is_ok_and(|now| now.uid == chat.uid && now.session_key == chat.session_key)
@@ -1572,6 +1621,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
             log::info!("Loaded {} mobile groups", groups.len());
             groups
         }
+        Err(error) if error == mobile::SESSION_OVER => return Err(error),
         Err(error) => {
             errors.push(error);
             Vec::new()
@@ -2354,6 +2404,33 @@ mod tests {
             core.stop();
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_session_that_zalo_ended_leaves_only_the_messages() {
+        let (core, events, dir) = start("dead");
+        let session = r#"{"session_key":"k","data":{}}"#;
+        write_private(&dir.join(SESSION_FILE), session.as_bytes()).unwrap();
+        write_private(&dir.join(HISTORY_FILE), b"{}").unwrap();
+        lock(&core.flags).signed_in = true;
+        // Without a user ID the question stops before the network, which must not count as a refusal.
+        assert!(!tokio::runtime::Runtime::new().unwrap().block_on(session_is_over(&core.env)));
+
+        lock(&core.flags).logging_out = true;
+        core.end_dead_session(); // the user was faster
+        assert!(dir.join(SESSION_FILE).exists());
+
+        lock(&core.flags).logging_out = false;
+        core.end_dead_session();
+        wait(&events, |event| matches!(event, UiEvent::SignedOut).then_some(()));
+        assert_eq!(wait(&events, status), (mobile::SESSION_OVER.to_string(), true));
+        wait(&events, |event| matches!(event, UiEvent::SessionOver).then_some(()));
+        assert!(!dir.join(SESSION_FILE).exists() && dir.join(HISTORY_FILE).exists());
+        assert!(!lock(&core.flags).signed_in && !lock(&core.flags).logging_out);
+        core.end_dead_session(); // found out twice
+        assert!(events.try_recv().is_err());
+        core.stop();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

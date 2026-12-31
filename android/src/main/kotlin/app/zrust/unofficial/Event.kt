@@ -26,6 +26,8 @@ sealed interface Event {
     data object SignInCancelled : Event
     data class LoggingOut(val on: Boolean) : Event
     data object SignedOut : Event
+    /** Follows `SignedOut` when Zalo ended the session, not the user. */
+    data object SessionOver : Event
     data class Inbox(val conversations: List<Conversation>) : Event
     data class LoadFailed(val on: Boolean) : Event
     data object Connected : Event
@@ -154,6 +156,7 @@ fun readEvent(json: String, pixels: ByteArray): Event {
         "SignInCancelled" -> Event.SignInCancelled
         "LoggingOut" -> Event.LoggingOut(event.getBoolean("on"))
         "SignedOut" -> Event.SignedOut
+        "SessionOver" -> Event.SessionOver
         "Inbox" -> Event.Inbox(event.getJSONArray("conversations").objects(::conversation))
         "LoadFailed" -> Event.LoadFailed(event.getBoolean("on"))
         "Connected" -> Event.Connected
