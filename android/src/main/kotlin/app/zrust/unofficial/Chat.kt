@@ -37,6 +37,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -268,6 +270,8 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
     if (copied) {
         LaunchedEffect(Unit) {
             delay(2000)
@@ -278,18 +282,22 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
     val onlyPicture = message.text == "[Photo]" || message.text == "[Sticker]"
     val time = when {
         copied -> stringResource(R.string.copied)
+        message.id == state.chat.recalling -> stringResource(R.string.recalling)
         message.sending -> state.chat.uploaded?.let { stringResource(R.string.uploading, it) } ?: stringResource(R.string.sending)
         else -> clock(message.tsMs)
     }
-    val copyOrOpen = if (onlyPicture) {
+    val copyText = {
+        copy(context, message.text)
+        copied = true
+    }
+    // Without the menu there is only one thing to do.
+    val onHold: (() -> Unit)? = if (message.canRecall) ({ menu = true }) else copyText.takeUnless { onlyPicture }
+    val copyOrOpen = if (onHold == null) {
         Modifier
     } else {
         Modifier.combinedClickable(
-            onLongClickLabel = stringResource(R.string.copy),
-            onLongClick = {
-                copy(context, message.text)
-                copied = true
-            },
+            onLongClickLabel = stringResource(if (message.canRecall) R.string.message_options else R.string.copy),
+            onLongClick = onHold,
             onClickLabel = if (message.link.isEmpty()) null else stringResource(R.string.show_link),
             onClick = { if (message.link.isNotEmpty()) onLink(message.link) },
         )
@@ -297,44 +305,76 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
     // TalkBack users cannot see on which side a message is. A picture keeps its own description.
     val spoken = listOf(message.sender, spoken(message, message.text), time).filter { it.isNotEmpty() }.joinToString()
     val asOne = if (message.picture.isEmpty()) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
-    Column(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (message.fromMe) colors.secondaryContainer else colors.surfaceContainer)
-            .then(copyOrOpen)
-            .then(asOne)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        if (message.sender.isNotEmpty()) {
-            Text(
-                message.sender,
-                color = colors.primary,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    Box(modifier) {
+        Column(
+            Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (message.fromMe) colors.secondaryContainer else colors.surfaceContainer)
+                .then(copyOrOpen)
+                .then(asOne)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (message.sender.isNotEmpty()) {
+                Text(
+                    message.sender,
+                    color = colors.primary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures, onHold)
+            val textColor = if (message.fromMe) colors.onSecondaryContainer else colors.onSurface
+            if (message.picture.isEmpty() || !onlyPicture) {
+                Text(message.text, color = textColor, fontSize = 17.sp)
+            }
+            if (message.link.isNotEmpty()) {
+                Text(stringResource(R.string.show_link), color = colors.primary, fontWeight = FontWeight.SemiBold)
+            }
+            if (time.isNotEmpty()) {
+                Text(
+                    time,
+                    Modifier.align(Alignment.End),
+                    color = if (message.fromMe) textColor else colors.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+            }
         }
-        if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures)
-        val textColor = if (message.fromMe) colors.onSecondaryContainer else colors.onSurface
-        if (message.picture.isEmpty() || !onlyPicture) {
-            Text(message.text, color = textColor, fontSize = 17.sp)
-        }
-        if (message.link.isNotEmpty()) {
-            Text(stringResource(R.string.show_link), color = colors.primary, fontWeight = FontWeight.SemiBold)
-        }
-        if (time.isNotEmpty()) {
-            Text(
-                time,
-                Modifier.align(Alignment.End),
-                color = if (message.fromMe) textColor else colors.onSurfaceVariant,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-            )
+        // A notice from Zalo can recall the message while one of these is open.
+        DropdownMenu(menu && message.canRecall, { menu = false }) {
+            if (!onlyPicture) {
+                DropdownMenuItem({ Text(stringResource(R.string.copy)) }, {
+                    menu = false
+                    copyText()
+                })
+            }
+            DropdownMenuItem({ Text(stringResource(R.string.recall)) }, {
+                menu = false
+                asking = true
+            }, enabled = !state.chat.isBusy)
         }
     }
+    if (asking && message.canRecall) {
+        RecallDialog(enabled = !state.chat.isBusy, { asking = false }) {
+            asking = false
+            state.chat.recall(message)
+        }
+    }
+}
+
+@Composable
+private fun RecallDialog(enabled: Boolean, onClose: () -> Unit, onRecall: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.recall_question)) },
+        text = { Text(stringResource(R.string.recall_note)) },
+        confirmButton = { TextButton(onRecall, enabled = enabled) { Text(stringResource(R.string.recall)) } },
+        dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable
@@ -343,7 +383,7 @@ private fun spoken(message: Message, text: String) =
 
 /** The box has its size from the start, so loading a picture does not move the messages. */
 @Composable
-private fun ChatPicture(message: Message, pictures: PictureState) {
+private fun ChatPicture(message: Message, pictures: PictureState, onHold: (() -> Unit)?) {
     val focus = LocalFocusManager.current
     val picture = pictures[message.picture]
     val isSticker = message.text == "[Sticker]"
@@ -361,7 +401,7 @@ private fun ChatPicture(message: Message, pictures: PictureState) {
     Box(
         Modifier
             .size(if (isSticker) 130.dp else 240.dp)
-            .then(if (onClick != null) Modifier.clickable(onClickLabel = label, role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.combinedClickable(onClickLabel = label, role = Role.Button, onLongClick = onHold, onClick = onClick) else Modifier)
             .semantics { contentDescription = spoken },
         contentAlignment = Alignment.Center,
     ) {
@@ -385,7 +425,7 @@ private fun MessageBox(state: AppState, threadId: Long) {
     val draft = chat.draft(threadId)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
         // Text needs the width, and only one message is sent at a time.
-        if (draft.text.isBlank() && !chat.sending) {
+        if (draft.text.isBlank() && !chat.isBusy) {
             Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 AttachButton(state.attach) {
                     focus.clearFocus()
@@ -404,7 +444,7 @@ private fun MessageBox(state: AppState, threadId: Long) {
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         )
-        Button(chat::send, Modifier.heightIn(min = 56.dp), enabled = !chat.sending && draft.text.isNotBlank()) {
+        Button(chat::send, Modifier.heightIn(min = 56.dp), enabled = !chat.isBusy && draft.text.isNotBlank()) {
             Text(stringResource(if (chat.sending) R.string.sending else R.string.send))
         }
     }

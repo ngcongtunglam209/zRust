@@ -52,7 +52,7 @@ Reading:
 
 - Recent conversations: one-to-one chats, groups and My Cloud, with the time of the last message. You can search them by name.
 - Unread conversations have a bold title and a dot. zrust keeps track of this only on the phone: opening a chat here does not mark it as read in Zalo's own apps, and reading it there does not clear the dot here, but answering there does.
-- Messages with times and day separators. Photos and stickers are shown, and a tap opens a photo full screen; files, voice and video are only labelled. Hold a message to copy its text; tap a link to see its full address, then copy or open it.
+- Messages with times and day separators. Photos and stickers are shown, and a tap opens a photo full screen; files, voice and video are only labelled. Hold a message to copy its text, or one of your own for a menu; tap a link to see its full address, then copy or open it.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 - Older one-to-one messages, restored from a message backup made in Zalo's own app. Backups protected by your Zalo account need no code; a 6-digit PIN or 64-character code is asked for. Their photos are only labelled, and hidden chats are skipped.
 - Group members, with the owner and admins marked.
@@ -73,6 +73,7 @@ Display:
 - [Notifications](#notifications): the switch is there, but they have not been tried with Zalo. Without them, nothing happens while the app is in the background.
 - Sending voice.
 - Sending photos, videos, files and stickers: the buttons are there, but only a file under 1 MB to My Cloud has been tried with Zalo. It arrived.
+- Recalling a message: hold one of your own, but this has not been tried with Zalo. zrust asks first, says when Zalo refuses or does not confirm it, and sets no time limit of its own. A one-to-one message you just sent can be recalled only after Zalo has sent back its number. When someone else recalls a message, its text and picture are removed here too.
 - Profiles: the screens are there, but have not been tried with Zalo. Yours opens from the Account screen, another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here.
 - Opening files, voice and video.
 - Older one-to-one messages without a backup, because Zalo's servers do not hand these out. A backup protected by a Google account cannot be restored.

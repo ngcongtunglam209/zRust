@@ -4,7 +4,7 @@ use crate::{
     media::{self, Kind, SendAs},
     mobile::{
         self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Profile, Question,
-        Sticker,
+        Recall, Sticker,
     },
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
@@ -45,7 +45,7 @@ type BuildBody = Box<dyn FnOnce(&[u8]) -> Result<OutgoingBody, String> + Send>;
 
 enum ToSocket {
     Message(Outgoing),
-    Request(OutgoingBody, oneshot::Sender<Frame>),
+    Request(Option<Recipient>, OutgoingBody, oneshot::Sender<Frame>),
 }
 
 struct Outgoing {
@@ -256,6 +256,11 @@ pub enum UiEvent {
         ts_ms: i64,
         result: Result<(PathBuf, String), String>,
     },
+    /// The answer to `recall`. Without an error Zalo confirmed it, and `Inbox` follows with the change.
+    RecallDone {
+        thread_id: i64,
+        error: Option<String>,
+    },
     /// All messages of the conversation, and whether Zalo may have even older ones.
     Older {
         thread_id: i64,
@@ -321,6 +326,8 @@ pub struct Message {
     pub from_me: bool,
     /// Zalo has not confirmed it yet.
     pub sending: bool,
+    /// Whether `recall` takes it.
+    pub can_recall: bool,
 }
 
 /// The sender chose all of it.
@@ -351,6 +358,8 @@ struct Flags {
     logging_out: bool,
     /// With its thread ID, so a reload does not drop the message.
     sending: Option<(i64, Message)>,
+    /// Nothing is sent meanwhile.
+    recalling: bool,
     older_loading: bool,
     /// Dropping it cancels the download.
     download: Option<oneshot::Sender<()>>,
@@ -660,6 +669,7 @@ impl Core {
             note.push_str(" Downloaded files could not be deleted. To remove them, clear zrust's cache in Android settings.");
             error = true;
         }
+        flags.recalling = false;
         flags.sticker_packs.clear();
         flags.mutes.clear();
         self.emit(UiEvent::SignedOut);
@@ -984,7 +994,7 @@ impl Core {
         let thread_id = message.thread_id;
         {
             let mut flags = lock(&self.flags);
-            if flags.sending.is_some() || !flags.signed_in {
+            if flags.sending.is_some() || flags.recalling || !flags.signed_in {
                 return false;
             }
             let mut shown = message_rows(std::slice::from_ref(message)).remove(0);
@@ -1007,6 +1017,43 @@ impl Core {
                     return; // logged out meanwhile
                 }
                 core.emit(UiEvent::SendDone { thread_id, text: draft, error: result.err() });
+            });
+        true
+    }
+
+    /// Asks Zalo once to remove one of the user's own messages for everyone, and reports how it ended.
+    /// Returns `false`, without asking, if the message cannot be recalled or something is being sent.
+    pub fn recall(self: &Arc<Self>, thread_id: i64, id: i64) -> bool {
+        let (uid, message) = {
+            let history = lock(&HISTORY);
+            let mut held = history.messages.iter();
+            (history.uid, held.find(|held| held.thread_id == thread_id && held.id == id).cloned())
+        };
+        let body = message.as_ref().and_then(|message| mobile::outgoing_recall(message, uid));
+        let (Some(message), Some(body)) = (message, body) else {
+            return false;
+        };
+        {
+            let mut flags = lock(&self.flags);
+            if flags.sending.is_some() || flags.recalling || !flags.signed_in {
+                return false;
+            }
+            flags.recalling = true;
+        }
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let result = finish_recall(&core.env, message, body).await;
+                if let Err(error) = &result {
+                    log::warn!("Message not recalled: {error}");
+                }
+                let mut flags = lock(&core.flags);
+                if !std::mem::take(&mut flags.recalling) {
+                    return; // logged out meanwhile
+                }
+                core.emit(UiEvent::RecallDone { thread_id, error: result.err() });
             });
         true
     }
@@ -1111,6 +1158,7 @@ fn message_rows(messages: &[ChatMessage]) -> Vec<Message> {
             }),
             from_me: message.is_self,
             sending: false,
+            can_recall: mobile::can_recall(message),
         })
         .collect()
 }
@@ -1281,9 +1329,9 @@ async fn run_live(
     .await?;
     log::info!("Live updates connected");
     core.emit(UiEvent::Connected);
-    let newest_saved = keep_pushed(env, &chat, Vec::new()).map_err(SocketError::Lost)?;
+    let newest_saved = keep_pushed(env, &chat, Vec::new(), Vec::new()).map_err(SocketError::Lost)?;
     socket.request_missed(newest_saved, true).await?;
-    let mutes_seq = socket.request(&mobile::mutes_request()).await?;
+    let mutes_seq = socket.request(None, &mobile::mutes_request()).await?;
     // Zalo resends every message we never confirmed, even saved ones, so page by its answers.
     let mut missed_after = 0;
     // The first reload catches anything that arrived while disconnected.
@@ -1301,8 +1349,11 @@ async fn run_live(
             }
         };
         let event = socket.next(wake).await?;
-        if let Event::Woken(Some(ToSocket::Request(request, reply))) = event {
-            unanswered.insert(socket.request(&request).await?, reply);
+        if let Event::Woken(Some(ToSocket::Request(to, request, reply))) = event {
+            // After a long reload the user may already have been told that Zalo did not answer.
+            if !reply.is_closed() {
+                unanswered.insert(socket.request(to, &request).await?, reply);
+            }
             continue;
         }
         if let Event::Woken(Some(ToSocket::Message(outgoing))) = event {
@@ -1343,6 +1394,10 @@ async fn run_live(
                     frame.code,
                     describe_object(&frame.body)
                 );
+                if socket::is_recall_command(frame.cmd) {
+                    // By then `finish_recall` has changed the saved message.
+                    reload_at.get_or_insert(Instant::now() + Duration::from_millis(300));
+                }
                 let _ = reply.send(frame);
                 continue;
             }
@@ -1362,7 +1417,7 @@ async fn run_live(
                 {
                     if code == 0 {
                         let _ = reply.send(Ok(()));
-                        keep_pushed(env, &chat, vec![message]).map_err(SocketError::Lost)?;
+                        keep_pushed(env, &chat, vec![message], Vec::new()).map_err(SocketError::Lost)?;
                         reload_at = Some(Instant::now());
                     } else {
                         let _ = reply.send(Err("Zalo refused this message, so it was not sent. Try again later.".to_string()));
@@ -1375,22 +1430,27 @@ async fn run_live(
             }
             let mut is_message = socket::is_message_command(frame.cmd);
             log::info!("Pushed command {}, message={is_message}", frame.cmd);
-            if socket::is_one_to_one_command(frame.cmd) {
-                let messages = mobile::parse_pushed_messages(&frame, chat.uid, &chat.crypt_key);
+            let one_to_one = socket::is_one_to_one_command(frame.cmd);
+            if is_message || one_to_one {
+                let mut pushed = mobile::parse_pushed(&frame, !one_to_one, chat.uid, &chat.crypt_key);
                 log::info!(
-                    "Pushed messages: {}, code={}, body={}",
-                    messages.len(),
+                    "Pushed items: {}, messages={}, recalls={}, code={}, body={}",
+                    pushed.count,
+                    pushed.messages.len(),
+                    pushed.recalls.len(),
                     frame.code,
                     describe_object(&frame.body)
                 );
-                is_message |= !messages.is_empty();
-                let newest = messages.iter().map(|message| message.id).max().unwrap_or(0);
+                if !one_to_one {
+                    pushed.messages.clear(); // the reload brings them
+                }
+                is_message |= !pushed.messages.is_empty() || !pushed.recalls.is_empty();
                 let more = json_flag(&frame.body, "more")
                     || json_flag(&frame.body, "hasMore")
-                    || messages.len() >= socket::MISSED_PAGE;
-                keep_pushed(env, &chat, messages).map_err(SocketError::Lost)?;
-                if frame.cmd == socket::CMD_MISSED && more && newest > missed_after {
-                    missed_after = newest;
+                    || pushed.count >= socket::MISSED_PAGE;
+                keep_pushed(env, &chat, pushed.messages, pushed.recalls).map_err(SocketError::Lost)?;
+                if frame.cmd == socket::CMD_MISSED && more && pushed.newest_id > missed_after {
+                    missed_after = pushed.newest_id;
                     socket.request_missed(missed_after, false).await?;
                 }
             }
@@ -1467,15 +1527,47 @@ async fn deliver(message: ChatMessage, body: BuildBody) -> Result<(), String> {
 
 /// Asks Zalo something over the open chat socket.
 async fn ask(request: OutgoingBody) -> Result<Frame, String> {
+    let answer = ask_once(None, request).await?;
+    answer.ok_or_else(|| "Zalo did not answer. Try again in a moment.".to_string())
+}
+
+/// `None` if Zalo did not answer, and an error if it was not asked.
+async fn ask_once(to: Option<Recipient>, request: OutgoingBody) -> Result<Option<Frame>, String> {
     let (reply, answer) = oneshot::channel();
     let outbox = lock(&OUTBOX).clone();
-    if !outbox.is_some_and(|outbox| outbox.send(ToSocket::Request(request, reply)).is_ok()) {
+    if !outbox.is_some_and(|outbox| outbox.send(ToSocket::Request(to, request, reply)).is_ok()) {
         return Err("Not connected to Zalo. Try again in a moment.".to_string());
     }
-    match timeout(Duration::from_secs(20), answer).await {
-        Ok(Ok(frame)) => Ok(frame),
-        _ => Err("Zalo did not answer. Try again in a moment.".to_string()),
+    Ok(timeout(Duration::from_secs(20), answer).await.ok().and_then(Result::ok))
+}
+
+/// Recalls one of the user's messages. `Ok` only when Zalo confirmed it; otherwise the message stays
+/// as it is until Zalo's own notice comes.
+async fn finish_recall(env: &Env, message: ChatMessage, body: OutgoingBody) -> Result<(), String> {
+    let chat = read_chat_session(env)?;
+    let to = Recipient {
+        id: u32::try_from(message.thread_id).map_err(|_| "Unknown recipient.")?,
+        is_group: message.is_group,
+        message_id: message.cli_id,
+    };
+    let cmd = body.cmd;
+    let recall = Recall {
+        thread_id: message.thread_id,
+        id: message.id,
+        cli_id: message.cli_id,
+        is_self: true,
+        gone: false,
+    };
+    let confirmed = match ask_once(Some(to), body).await? {
+        Some(answer) => mobile::recall_confirmed(&answer, cmd)?,
+        None => false,
+    };
+    if confirmed {
+        keep_pushed(env, &chat, Vec::new(), vec![recall])?;
+    } else if !lock(&HISTORY).recalled.iter().any(|known| known.is_about(&message)) {
+        return Err("Zalo did not confirm the recall, so the others may still see this message.".to_string());
     }
+    Ok(())
 }
 
 /// The IDs of the user's sticker packs, in their order.
@@ -1563,6 +1655,7 @@ async fn finish_load_older(
         if history.uid != chat.uid || !is_current_session(&env, &chat) {
             return Err("the account changed".to_string());
         }
+        history.recall(older.recalls);
         let added = history.add_older(thread_id, id, older.messages, oldest_id, finished);
         save_history(&env, &history);
         if added || finished {
@@ -1572,20 +1665,22 @@ async fn finish_load_older(
     Ok((lock(&HISTORY).thread(thread_id), true))
 }
 
-/// Saves one-to-one messages from the socket and returns the newest saved ID.
+/// Saves one-to-one messages and any recalls from the socket and returns the newest saved ID.
 fn keep_pushed(
     env: &Env,
     chat: &mobile::ChatSession,
     messages: Vec<ChatMessage>,
+    recalls: Vec<Recall>,
 ) -> Result<i64, String> {
     let mut history = lock(&HISTORY);
     if !is_current_session(env, chat) {
         return Err("the account changed".to_string());
     }
     open_history(&mut history, env, chat.uid)?;
-    let held = history.messages.clone();
+    let held = history.clone();
+    history.recall(recalls);
     history.add_pushed(messages);
-    if history.messages != held {
+    if *history != held {
         save_history(env, &history);
     }
     Ok(history.newest_pushed())
@@ -1744,6 +1839,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
     };
     let group_ids: HashSet<i64> = groups.iter().map(|group| group.id).collect();
     let mut messages = Vec::new();
+    let mut recalls = Vec::new();
     let mut cursor_cli = 0i64;
     let mut cursor_glb = 0i64;
     for _ in 0..3 {
@@ -1751,6 +1847,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
             Ok(data) => {
                 let page =
                     mobile::parse_chat_messages(&data, chat.uid, &group_ids, &chat.crypt_key);
+                recalls.extend(mobile::parse_recalls(&data, chat.uid, &group_ids));
                 let has_more = json_flag(&data, "hasMore");
                 log::info!(
                     "FEMC page: {} messages, hasMore={}",
@@ -1797,7 +1894,8 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
             Ok(data) => {
                 let page =
                     mobile::parse_chat_messages(&data, chat.uid, &group_ids, &chat.crypt_key);
-                log::info!("Preload page: {} messages", page.len());
+                recalls.extend(mobile::parse_recalls(&data, chat.uid, &group_ids));
+                log::info!("Preload page: {} messages; recalls so far: {}", page.len(), recalls.len());
                 messages.extend(page);
                 if let Some(last) = data.get("lastMsgs") {
                     latest =
@@ -1821,11 +1919,13 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
         if let Err(error) = open_history(&mut history, &env, chat.uid) {
             errors.push(error);
         }
-        messages.extend(history.messages.iter().cloned());
+        let mut next = history.clone();
+        next.recall(recalls);
+        next.hide_recalled(&mut messages);
+        messages.extend(next.messages.iter().cloned());
         items = mobile::build_chat_previews(messages, &groups, usize::MAX);
         // Without the group list, group messages can be filed under their sender, so do not keep them.
         if errors.is_empty() && is_current_session(&env, &chat) {
-            let mut next = history.clone();
             next.note_latest(&latest);
             next.messages = items.iter().flat_map(|item| item.messages.clone()).collect();
             next.start_unread();
@@ -2469,6 +2569,9 @@ mod tests {
     use super::*;
     use std::sync::mpsc::Receiver;
 
+    /// Held by the tests that change the messages, which all cores share.
+    static HISTORY_IN_USE: Mutex<()> = Mutex::new(());
+
     /// A core with its own folder, and what it says. Nothing here may reach Zalo.
     fn start(name: &str) -> (Arc<Core>, Receiver<UiEvent>, PathBuf) {
         // As on Android, the cache folder is beside this one.
@@ -2500,6 +2603,7 @@ mod tests {
 
     #[test]
     fn a_saved_session_is_restored_and_removed_by_logging_out() {
+        let _alone = lock(&HISTORY_IN_USE);
         for delete_messages in [false, true] {
             let (core, events, dir) = start(&format!("session-{delete_messages}"));
             assert_eq!(core.restore_session(), None);
@@ -2608,6 +2712,37 @@ mod tests {
         });
         assert!(items[0].messages[0].sending && items[0].messages[0].text == "again");
         assert!(items[1].messages.is_empty());
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_a_message_of_the_user_is_recalled_and_nothing_is_sent_meanwhile() {
+        const CHAT: i64 = 7;
+        let _alone = lock(&HISTORY_IN_USE);
+        let (core, events, dir) = start("recall");
+        let mut own = outgoing(CHAT, false, "webchat", "secret".to_string(), String::new());
+        (own.id, own.cli_id) = (5, 6);
+        let other = ChatMessage { id: 7, is_self: false, ..own.clone() };
+        lock(&HISTORY).messages.extend([own, other]);
+
+        assert!(!core.recall(CHAT, 5)); // signed out
+        lock(&core.flags).signed_in = true;
+        assert!(!core.recall(CHAT, 7) && !core.recall(CHAT, 0) && !core.recall(1, 5));
+        lock(&core.flags).recalling = true;
+        assert!(!core.recall(CHAT, 5) && !core.send_text(CHAT, false, "hi"));
+        lock(&core.flags).recalling = false;
+
+        // Without a session it stops before the socket, and the message stays.
+        assert!(core.recall(CHAT, 5));
+        let error = wait(&events, |event| match event {
+            UiEvent::RecallDone { thread_id: CHAT, error } => error,
+            _ => None,
+        });
+        assert!(!error.is_empty() && !lock(&core.flags).recalling);
+        let mut history = lock(&HISTORY);
+        assert!(history.messages.iter().any(|held| held.thread_id == CHAT && held.id == 5 && held.text == "secret"));
+        history.messages.retain(|held| held.thread_id != CHAT);
+        drop(history);
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 

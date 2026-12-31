@@ -60,6 +60,8 @@ sealed interface Event {
         val name: String?,
         val error: String?,
     ) : Event
+    /** `error` is null when Zalo confirmed the recall. An `Inbox` with the change follows. */
+    data class RecallDone(val threadId: Long, val error: String?) : Event
     /** All messages of the conversation. With an `error` there are none, and nothing changed. */
     data class Older(
         val threadId: Long,
@@ -143,6 +145,8 @@ data class Message(
     val sending: Boolean,
     /** What `Core.download` can get. */
     val file: FileInfo? = null,
+    /** The user's own, and of a kind that Zalo can take back. */
+    val canRecall: Boolean = false,
 )
 
 /** The sender chose all of it. `size` is in bytes, 0 if unknown. */
@@ -204,6 +208,7 @@ fun readEvent(json: String, pixels: ByteArray): Event {
             name = event.text("name"),
             error = event.text("error"),
         )
+        "RecallDone" -> Event.RecallDone(event.getLong("thread_id"), event.text("error"))
         "Older" -> Event.Older(
             threadId = event.getLong("thread_id"),
             messages = event.getJSONArray("messages").objects(::message),
@@ -283,6 +288,7 @@ private fun message(json: JSONObject) = Message(
     fromMe = json.getBoolean("from_me"),
     sending = json.getBoolean("sending"),
     file = json.optJSONObject("file")?.run { FileInfo(getString("name"), getLong("size"), getBoolean("video")) },
+    canRecall = json.getBoolean("can_recall"),
 )
 
 private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)

@@ -4,7 +4,10 @@ use std::{collections::{HashMap, HashSet}, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{mobile::{AttachedFile, ChatMessage}, store::read_text};
+use crate::{
+    mobile::{AttachedFile, ChatMessage, RECALLED, Recall},
+    store::read_text,
+};
 
 /// Zalo's fixed account ID for the My Cloud conversation.
 pub const MY_CLOUD: i64 = 204_278_670;
@@ -31,6 +34,9 @@ pub struct History {
     /// Names looked up for people whose messages came without one, by account ID.
     #[serde(default)]
     pub names: HashMap<i64, String>,
+    /// Kept because Zalo may still send the original, and a backup can have it.
+    #[serde(default)]
+    pub recalled: Vec<Recall>,
 }
 
 /// Zalo's app pages back only in groups and My Cloud.
@@ -80,6 +86,32 @@ impl History {
         if found.next().is_some() { None } else { message.file.clone() }
     }
 
+    /// Takes the content out of recalled messages, for good.
+    pub fn recall(&mut self, recalls: Vec<Recall>) {
+        for recall in recalls {
+            if !self.recalled.contains(&recall) {
+                self.recalled.push(recall);
+            }
+        }
+        let mut messages = std::mem::take(&mut self.messages);
+        self.hide_recalled(&mut messages);
+        self.messages = messages;
+    }
+
+    /// Call for every message that is about to be added.
+    pub fn hide_recalled(&self, messages: &mut Vec<ChatMessage>) {
+        messages.retain_mut(|message| {
+            let about: Vec<_> = self.recalled.iter().filter(|recall| recall.is_about(message)).collect();
+            if !about.is_empty() {
+                message.kind = RECALLED.to_string();
+                message.text.clear();
+                message.picture.clear();
+                message.file = None;
+            }
+            !about.iter().any(|recall| recall.gone)
+        });
+    }
+
     /// Call before replacing `messages`: `latest` has to be compared with what was held until now.
     pub fn note_latest(&mut self, latest: &[ChatMessage]) {
         let mut oldest: HashMap<i64, i64> = HashMap::new();
@@ -104,7 +136,8 @@ impl History {
 
     /// Adds one-to-one messages that only the chat socket delivers. Groups and My Cloud come from
     /// the inbox reload, where `note_latest` can see whether something is missing.
-    pub fn add_pushed(&mut self, pushed: Vec<ChatMessage>) {
+    pub fn add_pushed(&mut self, mut pushed: Vec<ChatMessage>) {
+        self.hide_recalled(&mut pushed);
         for message in pushed {
             // A message sent from this phone is saved before its server ID is known.
             let mut known = self.messages.iter_mut().find(|held| {
@@ -133,7 +166,8 @@ impl History {
     }
 
     /// Adds one-to-one messages from a backup and returns how many were new. Held messages stay.
-    pub fn add_restored(&mut self, restored: Vec<ChatMessage>) -> usize {
+    pub fn add_restored(&mut self, mut restored: Vec<ChatMessage>) -> usize {
+        self.hide_recalled(&mut restored);
         // The official app already had these, so they are not unread here.
         for message in &restored {
             let opened = self.opened.entry(message.thread_id).or_default();
@@ -224,10 +258,11 @@ impl History {
         &mut self,
         thread_id: i64,
         cursor: i64,
-        page: Vec<ChatMessage>,
+        mut page: Vec<ChatMessage>,
         oldest_id: i64,
         finished: bool,
     ) -> bool {
+        self.hide_recalled(&mut page);
         // A live update can move the start while the page is loading; this page is then below a hole.
         let current = self.cursor(thread_id).is_some_and(|(_, id)| id == cursor);
         for message in page {
@@ -445,6 +480,52 @@ mod tests {
         assert!(!unread(&history, 9));
 
         assert!(!History::default().mark_opened(9)); // after "Log out and delete saved messages"
+    }
+
+    #[test]
+    fn a_recalled_message_never_comes_back() {
+        let with_text = |thread_id, ids| {
+            let mut messages = messages(thread_id, ids);
+            for message in &mut messages {
+                message.text = "secret".into();
+                message.picture = "secret".into();
+                message.file = Some(AttachedFile {
+                    url: "secret".into(), name: "secret".into(), size: 1, md5: String::new(), is_video: false,
+                });
+            }
+            messages
+        };
+        let recall = |thread_id, id, gone| Recall { thread_id, id, cli_id: 0, is_self: false, gone };
+        let mut history = History { uid: 1, ..History::default() };
+        history.add_pushed(with_text(9, 1..=3));
+        // 5 is not there yet, and 3 is not the user's own.
+        let not_mine = Recall { is_self: true, ..recall(9, 3, false) };
+        history.recall(vec![recall(9, 1, false), recall(9, 2, true), recall(9, 5, false), not_mine, recall(8, 3, false)]);
+        assert_eq!(shown(&history, 9), [1, 3]);
+
+        let saved = serde_json::to_vec(&history).unwrap();
+        let mut history: History = serde_json::from_slice(&saved).unwrap();
+        history.add_pushed(with_text(9, 1..=2));
+        assert_eq!(history.add_restored(with_text(9, 1..=6)), 3);
+        assert_eq!(shown(&history, 9), [1, 3, 4, 5, 6]);
+        history.recall(vec![recall(GROUP, 20, false), recall(GROUP, 21, true)]);
+        history.add_older(GROUP, 30, with_text(GROUP, 20..=22), 20, true);
+        assert_eq!(shown(&history, GROUP), [20, 22]);
+
+        let readable = |history: &History| -> Vec<i64> {
+            let mut ids: Vec<i64> = history.messages.iter().filter(|m| !m.text.is_empty()).map(|m| m.id).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(readable(&history), [3, 4, 6, 22]);
+        assert!(history.messages.iter().all(|m| m.text == m.picture && m.file.is_none() == m.text.is_empty() && m.text.is_empty() == (m.kind == RECALLED)));
+
+        // The user's own message, before Zalo has sent back its ID.
+        let mut own = with_text(9, 7..=7);
+        own[0] = ChatMessage { id: 0, is_self: true, ..own[0].clone() };
+        history.add_pushed(own);
+        history.recall(vec![Recall { thread_id: 9, id: 7, cli_id: 1007, is_self: true, gone: false }]);
+        assert_eq!(readable(&history), [3, 4, 6, 22]);
     }
 
     #[test]

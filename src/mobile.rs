@@ -53,6 +53,11 @@ const MAX_BACKUP_BYTES: usize = 64 << 20;
 const MAX_PICTURE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_PICTURE_SIDE: u32 = 8192;
 const MESSAGE_ID_KEYS: &[&str] = &["id", "msgId", "globalMsgId", "gmi"];
+const SENDER_KEYS: &[&str] = &["fromU", "uidFrom", "src", "si"];
+
+/// The kind of a recalled message. Zalo uses it for the notice that recalls one.
+pub const RECALLED: &str = "chat.undo";
+const DELETED: &str = "chat.delete";
 
 static RUSTLS_PROVIDER: OnceLock<()> = OnceLock::new();
 
@@ -180,9 +185,45 @@ pub struct AttachedFile {
     pub is_video: bool,
 }
 
+/// A message that its author recalled, or that was deleted in Zalo.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Recall {
+    pub thread_id: i64,
+    pub id: i64,
+    pub cli_id: i64,
+    /// Whether the message is the user's own.
+    pub is_self: bool,
+    /// Nothing is left of the message, not even a note.
+    pub gone: bool,
+}
+
+impl Recall {
+    // shortcut: saved messages do not say who sent them, so in a group this only tells the user's own
+    // from the others'; save the sender's ID if Zalo ever passes on a recall by someone else.
+    pub fn is_about(&self, message: &ChatMessage) -> bool {
+        message.thread_id == self.thread_id
+            && message.is_self == self.is_self
+            && if message.id > 0 && self.id > 0 {
+                message.id == self.id
+            } else {
+                message.is_self && message.cli_id > 0 && message.cli_id == self.cli_id
+            }
+    }
+}
+
+/// What a pushed frame brings.
+pub struct Pushed {
+    pub messages: Vec<ChatMessage>,
+    pub recalls: Vec<Recall>,
+    /// These also count items that are not shown.
+    pub newest_id: i64,
+    pub count: usize,
+}
+
 #[derive(Debug)]
 pub struct OlderPage {
     pub messages: Vec<ChatMessage>,
+    pub recalls: Vec<Recall>,
     /// Lowest message ID in the page, also counting items that are not shown; `None` if it is empty.
     pub oldest_id: Option<i64>,
     pub has_more: bool,
@@ -1816,6 +1857,119 @@ pub fn parse_chat_messages(
         .collect()
 }
 
+/// The recalls and deletions among the same items that `parse_chat_messages` reads.
+pub fn parse_recalls(value: &Value, self_uid: i64, group_ids: &HashSet<i64>) -> Vec<Recall> {
+    let mut items = Vec::new();
+    collect_chat_items(value, &mut items);
+    items.into_iter().flat_map(|item| parse_item_recalls(item, self_uid, group_ids)).collect()
+}
+
+fn parse_item_recalls(item: &Value, self_uid: i64, group_ids: &HashSet<i64>) -> Vec<Recall> {
+    let Some(notice) = read_chat_item(item, self_uid, group_ids, &[]).filter(is_recall_notice) else {
+        return Vec::new();
+    };
+    let inner = item.pointer("/text/data").unwrap_or(item);
+    let sender = i64_field(inner, SENDER_KEYS).or_else(|| i64_field(item, SENDER_KEYS)).unwrap_or(0);
+    let about = ["attach", "content", "msg"]
+        .into_iter()
+        .filter_map(|key| json_object(inner.get(key).or_else(|| item.get(key))?))
+        .find(|object| !object.is_empty())
+        .unwrap_or_default();
+    let number = |object: &Map<String, Value>, key| map_i64(object, &[key]).unwrap_or(0);
+    if notice.kind == RECALLED {
+        let recall = Recall {
+            thread_id: notice.thread_id,
+            id: number(&about, "globalMsgId"),
+            cli_id: number(&about, "cliMsgId"),
+            is_self: notice.is_self,
+            gone: number(&about, "deleteMsg") == 1,
+        };
+        // Only the author can recall a message.
+        let is_author = sender > 0 && number(&about, "srcId") == sender;
+        return Some(recall).filter(|recall| is_author && (recall.id > 0 || recall.cli_id > 0)).into_iter().collect();
+    }
+    let for_everyone = number(&about, "type") == 1; // 0 is "only me"
+    let contents = about.get("contents").and_then(Value::as_array);
+    contents
+        .into_iter()
+        .flatten()
+        .filter_map(|content| {
+            let content = content.as_object()?;
+            let is_group = match number(content, "type") {
+                1 => false,
+                3 => true,
+                _ => {
+                    // A whole conversation (2 and 4) stays: Zalo could not give it back.
+                    static LOGGED: std::sync::Once = std::sync::Once::new();
+                    let keys = |object: &Map<String, Value>| object.keys().cloned().collect::<Vec<_>>().join(",");
+                    LOGGED.call_once(|| {
+                        log::info!("Kept a conversation deleted in Zalo: attach{{{}}}, content{{{}}}", keys(&about), keys(content));
+                    });
+                    return None;
+                }
+            };
+            let (author, to) = (number(content, "uidFrom"), number(content, "uidTo"));
+            let recall = Recall {
+                thread_id: if is_group || author == self_uid { to } else { author },
+                id: number(content, "globalDelMsgId"),
+                cli_id: number(content, "clientDelMsgId"),
+                is_self: author == self_uid,
+                gone: true,
+            };
+            // Someone else can only delete for everyone and here: their own message, or any as a group's admin.
+            let allowed = notice.is_self
+                || for_everyone && recall.thread_id == notice.thread_id && (is_group || author == sender);
+            (allowed && (recall.id > 0 || recall.cli_id > 0)).then_some(recall)
+        })
+        .collect()
+}
+
+fn is_recall_notice(message: &ChatMessage) -> bool {
+    matches!(message.kind.as_str(), RECALLED | DELETED)
+}
+
+/// Zalo's number for the kind of a message that the user can recall.
+fn recall_type(message: &ChatMessage) -> Option<i32> {
+    if !message.is_self || message.id <= 0 || message.cli_id <= 0 {
+        return None;
+    }
+    match message.kind.as_str() {
+        "webchat" => Some(1),
+        "chat.voice" => Some(31),
+        "chat.photo" => Some(32),
+        "chat.sticker" => Some(36),
+        "chat.video" | "chat.video.msg" => Some(44),
+        "chat.file" | "share.file" => Some(46),
+        _ => None,
+    }
+}
+
+pub fn can_recall(message: &ChatMessage) -> bool {
+    recall_type(message).is_some()
+}
+
+/// The socket body that recalls one of the user's own messages; the answer is for `recall_confirmed`.
+pub fn outgoing_recall(message: &ChatMessage, self_uid: i64) -> Option<OutgoingBody> {
+    let mut body = u32::try_from(message.thread_id).ok()?.to_le_bytes().to_vec();
+    body.extend(message.cli_id.to_le_bytes());
+    body.extend(message.id.to_le_bytes());
+    body.extend(recall_type(message)?.to_le_bytes());
+    body.extend(u32::try_from(self_uid).ok()?.to_le_bytes());
+    Some(OutgoingBody { cmd: if message.is_group { 204 } else { 114 }, sub_cmd: 2, body })
+}
+
+/// `true` only if Zalo clearly says that it recalled the message, and an error if it refused.
+pub fn recall_confirmed(answer: &Frame, cmd: u16) -> Result<bool, String> {
+    if answer.cmd != cmd {
+        return Ok(false);
+    }
+    match answer_code(answer) {
+        0 => Ok(i64_field(&answer.body, &["error_code"]) == Some(0)),
+        -105 => Err("Not recalled: Zalo says that the other person's app does not support it.".to_string()),
+        code => Err(format!("Zalo refused to recall this message (error {code}), so the others can still see it. It may be too old.")),
+    }
+}
+
 /// The socket body for a text message. One-to-one text is encrypted with the session's `CrypKey`.
 pub fn outgoing_text(text: &str, is_group: bool, crypt_key: &[u8]) -> Result<OutgoingBody, String> {
     if is_group {
@@ -1978,22 +2132,25 @@ pub fn parse_mutes(answer: &Frame) -> Result<HashMap<(bool, i64), i64>, String> 
     Ok(mutes)
 }
 
-/// Reads the one-to-one messages in a pushed frame. A lone message can leave its sender,
-/// recipient and ID to the frame header.
-pub fn parse_pushed_messages(frame: &Frame, self_uid: i64, crypt_key: &[u8]) -> Vec<ChatMessage> {
+/// Reads the messages in a pushed frame. A lone message can leave its sender, recipient and ID to the
+/// frame header.
+pub fn parse_pushed(frame: &Frame, is_group: bool, self_uid: i64, crypt_key: &[u8]) -> Pushed {
     let mut items = Vec::new();
     collect_chat_items(&frame.body, &mut items);
     if items.is_empty() && ["msg", "content"].iter().any(|key| frame.body[*key].is_string()) {
         items.push(&frame.body);
     }
     let is_lone = items.len() == 1;
-    items
+    let items: Vec<Value> = items
         .into_iter()
-        .filter_map(|item| {
+        .map(|item| {
             let mut item = item.clone();
+            if is_group {
+                item["isGroup"] = 1.into();
+            }
             if is_lone {
                 let header: [(&[&str], i64); 4] = [
-                    (&["fromU", "uidFrom", "src", "si"], frame.from),
+                    (SENDER_KEYS, frame.from),
                     (&["to", "idTo", "des", "di"], frame.to),
                     (MESSAGE_ID_KEYS, frame.id),
                     (&["ts"], unix_ms() as i64),
@@ -2007,9 +2164,19 @@ pub fn parse_pushed_messages(frame: &Frame, self_uid: i64, crypt_key: &[u8]) -> 
                     }
                 }
             }
-            parse_chat_item(&item, self_uid, &HashSet::new(), crypt_key)
+            item
         })
-        .collect()
+        .collect();
+    let no_groups = HashSet::new();
+    Pushed {
+        messages: items
+            .iter()
+            .filter_map(|item| parse_chat_item(item, self_uid, &no_groups, crypt_key))
+            .collect(),
+        recalls: items.iter().flat_map(|item| parse_item_recalls(item, self_uid, &no_groups)).collect(),
+        newest_id: items.iter().filter_map(chat_item_id).max().unwrap_or(0),
+        count: items.len(),
+    }
 }
 
 /// Reads one page of older messages: `mfetch` for a group, `femc` for My Cloud.
@@ -2049,8 +2216,14 @@ pub fn parse_older_page(
         })
         .filter(|message| message.thread_id == thread_id)
         .collect();
+    let recalls = items
+        .iter()
+        .flat_map(|item| parse_item_recalls(item, self_uid, &group_ids))
+        .map(|recall| Recall { thread_id: if is_group { thread_id } else { recall.thread_id }, ..recall })
+        .collect();
     Ok(OlderPage {
         messages,
+        recalls,
         oldest_id: items.iter().filter_map(chat_item_id).filter(|id| *id > 0).min(),
         has_more: page
             .and_then(|page| page.get("hasMore"))
@@ -2096,7 +2269,17 @@ fn collect_chat_items<'a>(value: &'a Value, output: &mut Vec<&'a Value>) {
     }
 }
 
+/// `None` for what is not a message of its own, such as a recall.
 fn parse_chat_item(
+    item: &Value,
+    self_uid: i64,
+    group_ids: &HashSet<i64>,
+    crypt_key: &[u8],
+) -> Option<ChatMessage> {
+    read_chat_item(item, self_uid, group_ids, crypt_key).filter(|message| !is_recall_notice(message))
+}
+
+fn read_chat_item(
     item: &Value,
     self_uid: i64,
     group_ids: &HashSet<i64>,
@@ -2129,8 +2312,8 @@ fn parse_chat_item(
     {
         return None;
     }
-    let from_uid = map_i64(inner, &["fromU", "uidFrom", "src", "si"])
-        .or_else(|| map_i64(item_object, &["fromU", "uidFrom", "src", "si"]))
+    let from_uid = map_i64(inner, SENDER_KEYS)
+        .or_else(|| map_i64(item_object, SENDER_KEYS))
         .unwrap_or(0);
     let mut to_id = map_i64(inner, &["to", "idTo", "des", "gId", "groupId", "di"])
         .or_else(|| map_i64(item_object, &["to", "idTo", "des", "gId", "groupId", "di"]))
@@ -2453,6 +2636,7 @@ pub fn chat_message_text(message: &ChatMessage) -> String {
         return text.to_string();
     }
     match kind.as_str() {
+        RECALLED => "Message recalled",
         _ if message.file.as_ref().is_some_and(|file| file.is_video) => "[Video]",
         _ if message.file.is_some() => "[File]",
         "webchat" => "[Message]",
@@ -2905,6 +3089,103 @@ mod tests {
         assert!(parse_older_page(&json!({"other": []}), 7, true, 42, &[]).is_err());
     }
 
+    fn answer(cmd: u16, code: i32, body: Value) -> Frame {
+        Frame { cmd, seq: 1, code, is_answer: true, is_receipt: false, from: 0, to: 0, id: 0, body }
+    }
+
+    #[test]
+    fn a_recall_has_the_layout_of_the_apk_and_needs_a_clear_answer() {
+        let message = ChatMessage {
+            id: 0x1112131415161718,
+            cli_id: 0x0102030405060708,
+            thread_id: 100,
+            is_group: false,
+            is_self: true,
+            ts_ms: 1,
+            sender_name: String::new(),
+            text: "hi".to_string(),
+            kind: "webchat".to_string(),
+            picture: String::new(),
+            file: None,
+        };
+        let request = outgoing_recall(&message, 42).unwrap();
+        assert_eq!((request.cmd, request.sub_cmd), (114, 2));
+        // The vector of ZolaKit's own test.
+        assert_eq!(
+            request.body,
+            [100, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1, 24, 23, 22, 21, 20, 19, 18, 17, 1, 0, 0, 0, 42, 0, 0, 0]
+        );
+        assert_eq!(outgoing_recall(&ChatMessage { is_group: true, ..message.clone() }, 42).unwrap().cmd, 204);
+        for refused in [
+            ChatMessage { is_self: false, ..message.clone() },
+            ChatMessage { id: 0, ..message.clone() },
+            ChatMessage { cli_id: 0, ..message.clone() },
+            ChatMessage { kind: RECALLED.to_string(), ..message.clone() },
+        ] {
+            assert!(!can_recall(&refused) && outgoing_recall(&refused, 42).is_none());
+        }
+
+        let confirmed = |cmd, code, body| recall_confirmed(&answer(cmd, code, body), 114);
+        assert_eq!(confirmed(114, 0, json!({"error_code": 0})), Ok(true));
+        assert_eq!(confirmed(114, 0, Value::Null), Ok(false));
+        assert_eq!(confirmed(114, 0, json!({"data": {}})), Ok(false));
+        assert_eq!(confirmed(204, 0, json!({"error_code": 0})), Ok(false));
+        assert!(confirmed(114, 0, json!({"error_code": -105})).unwrap_err().contains("support"));
+        assert!(confirmed(114, 5, json!({"error_code": 0})).unwrap_err().contains("refused"));
+    }
+
+    #[test]
+    fn recalls_and_deletions_are_read_only_from_those_who_may() {
+        let undo = |from: i64, to: i64, attach: Value| {
+            json!({"text": {"type": "chat.undo", "data": {"id": 90, "fromU": from, "to": to, "ts": 1, "attach": attach}}})
+        };
+        let target = |author: i64| json!({"globalMsgId": "5", "cliMsgId": "6", "srcId": author, "deleteMsg": 0});
+        let groups = HashSet::from([900]);
+        let read = |item: Value| {
+            let data = json!({"msg": [item]});
+            assert!(parse_chat_messages(&data, 42, &groups, &[]).is_empty());
+            parse_recalls(&data, 42, &groups)
+        };
+        let recall = |thread_id, is_self, gone| vec![Recall { thread_id, id: 5, cli_id: 6, is_self, gone }];
+        assert_eq!(read(undo(7, 42, target(7))), recall(7, false, false));
+        assert_eq!(read(undo(42, 7, target(42))), recall(7, true, false));
+        assert_eq!(read(undo(7, 900, target(7).to_string().into())), recall(900, false, false));
+        let mut without_trace = target(7);
+        without_trace["deleteMsg"] = 1.into();
+        assert_eq!(read(undo(7, 42, without_trace)), recall(7, false, true));
+        for bad in [target(8), json!({"globalMsgId": 5}), json!({"srcId": 7}), Value::Null] {
+            assert_eq!(read(undo(7, 42, bad)), []);
+        }
+
+        let delete = |from: i64, to: i64, everyone: i64, kind: i64, author: i64, chat: i64| {
+            let content = json!({"type": kind, "uidFrom": author, "uidTo": chat, "clientDelMsgId": 6, "globalDelMsgId": "5"});
+            let mut item = undo(from, to, json!({"type": everyone, "contents": [content]}));
+            item["text"]["type"] = "chat.delete".into();
+            read(item)
+        };
+        assert_eq!(delete(42, 42, 0, 1, 7, 42), recall(7, false, true)); // on another device, only for me
+        assert_eq!(delete(42, 42, 0, 1, 42, 7), recall(7, true, true));
+        assert_eq!(delete(7, 42, 1, 1, 7, 42), recall(7, false, true));
+        assert_eq!(delete(7, 900, 1, 3, 8, 900), recall(900, false, true)); // by an admin
+        assert_eq!(delete(7, 42, 0, 1, 7, 42), []);
+        assert_eq!(delete(7, 42, 1, 1, 42, 7), []); // the user's message, by the other person
+        assert_eq!(delete(7, 900, 1, 3, 8, 901), []); // in another group
+        assert_eq!(delete(42, 42, 0, 2, 7, 42), []); // the whole conversation
+        assert_eq!(delete(42, 900, 1, 4, 42, 900), []);
+
+        let page = json!({"groupMessages": [{"gid": 900, "messages": [undo(7, 900, target(7))]}]});
+        let page = parse_older_page(&page, 900, true, 42, &[]).unwrap();
+        assert_eq!((page.messages.len(), page.recalls, page.oldest_id), (0, recall(900, false, false), Some(90)));
+
+        // A group push, whose item leaves its sender and group to the header.
+        let mut item = undo(7, 900, target(7));
+        item["text"]["data"].as_object_mut().unwrap().retain(|key, _| key == "attach");
+        let frame = Frame { is_answer: false, from: 7, to: 900, id: 91, ..answer(201, 0, json!({"msgs": [item]})) };
+        let pushed = parse_pushed(&frame, true, 42, &[]);
+        assert_eq!((pushed.messages.len(), pushed.recalls), (0, recall(900, false, false)));
+        assert_eq!((pushed.newest_id, pushed.count), (91, 1));
+    }
+
     #[test]
     fn message_text_keeps_lines_and_hides_attachment_json() {
         let message = |kind: &str, text: &str| ChatMessage {
@@ -2925,6 +3206,7 @@ mod tests {
         assert_eq!(chat_message_text(&message("webchat", "{x}")), "{x}");
         assert_eq!(chat_message_text(&message("chat.photo", "{\"href\":1}")), "[Photo]");
         assert_eq!(chat_message_text(&message("chat.sticker", "")), "[Sticker]");
+        assert_eq!(chat_message_text(&message(RECALLED, "")), "Message recalled");
         let data = "{\"href\":\"https:\\/\\/a.vn\"}";
         assert_eq!(message_link(&message("chat.link", data)), "https://a.vn");
         assert_eq!(message_link(&message("chat.photo", data)), "");

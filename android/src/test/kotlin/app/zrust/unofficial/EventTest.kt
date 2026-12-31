@@ -20,8 +20,8 @@ class EventTest {
         assertEquals(Event::class.java.classes.filter { it.interfaces.contains(Event::class.java) }.toSet(),
             events.map { it.javaClass }.toSet())
 
-        val hello = Message(5, 1_900_000_000_123, "Trần Ví Dụ", "Xin chào", "https://example.com/a?b=1", "", false, false)
-        val sending = hello.copy(id = 0, text = "Đang gửi", sending = true)
+        val hello = Message(5, 1_900_000_000_123, "Trần Ví Dụ", "Xin chào", "https://example.com/a?b=1", "", false, false, canRecall = true)
+        val sending = hello.copy(id = 0, text = "Đang gửi", sending = true, canRecall = false)
         val file = FileInfo("Bản thảo.pdf", 5_000_000_000, video = false)
         val conversation = Conversation(
             id = 9_007_199_254_740_993,
@@ -32,7 +32,7 @@ class EventTest {
             unread = true,
             loadsOlder = true,
             muted = true,
-            messages = listOf(hello, sending, hello.copy(id = 6, text = "[File]", file = file)),
+            messages = listOf(hello, sending, hello.copy(id = 6, text = "[File]", file = file, canRecall = false)),
         )
         assertEquals(listOf(Event.Inbox(listOf(conversation))), all<Event.Inbox>())
         assertEquals(listOf(Event.Sending(7, sending)), all<Event.Sending>())
@@ -40,9 +40,10 @@ class EventTest {
             listOf(Event.SendDone(7, "Đã gửi", null), Event.SendDone(7, "Chưa gửi", "No")),
             all<Event.SendDone>(),
         )
+        assertEquals(listOf(Event.RecallDone(7, null), Event.RecallDone(7, "No")), all<Event.RecallDone>())
         assertEquals(
             listOf(
-                Event.Older(7, listOf(hello.copy(id = 4, text = "Cũ")), true, null),
+                Event.Older(7, listOf(hello.copy(id = 4, text = "Cũ", canRecall = false)), true, null),
                 Event.Older(7, emptyList(), false, "No"),
             ),
             all<Event.Older>(),

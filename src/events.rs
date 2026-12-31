@@ -67,6 +67,9 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
                 "error": result.as_ref().err(),
             })
         }
+        UiEvent::RecallDone { thread_id, error } => {
+            json!({ "type": "RecallDone", "thread_id": thread_id, "error": error })
+        }
         UiEvent::Older { thread_id, result } => {
             let (messages, more, error) = match result {
                 Ok((messages, more)) => (messages, more, None),
@@ -150,6 +153,7 @@ mod tests {
             file: None,
             from_me: false,
             sending: id == 0,
+            can_recall: id == 5,
         }
     }
 
@@ -220,6 +224,8 @@ mod tests {
             UiEvent::UploadProgress { sent: 2_097_152, total: 5_000_000_000 },
             UiEvent::SendDone { thread_id: 7, text: "Đã gửi".to_string(), error: None },
             UiEvent::SendDone { thread_id: 7, text: "Chưa gửi".to_string(), error: Some("No".to_string()) },
+            UiEvent::RecallDone { thread_id: 7, error: None },
+            UiEvent::RecallDone { thread_id: 7, error: Some("No".to_string()) },
             UiEvent::Older { thread_id: 7, result: Ok((vec![message(4, "Cũ")], true)) },
             UiEvent::Older { thread_id: 7, result: Err("No".to_string()) },
             UiEvent::Members(Ok(members)),
@@ -253,7 +259,7 @@ mod tests {
             lines.push('\n');
             sizes.push(pixels.len());
         }
-        assert_eq!((sizes[4], sizes[26], sizes.iter().sum::<usize>()), (4, 8, 12));
+        assert_eq!((sizes[4], sizes[28], sizes.iter().sum::<usize>()), (4, 8, 12));
         if let Some(path) = std::env::var_os("ZRUST_WRITE_EVENTS") {
             std::fs::write(path, &lines).unwrap();
         }

@@ -88,7 +88,7 @@ class NotifyState(private val notifier: Notifier?) {
         when (event) {
             is Event.Inbox -> {
                 val new = news(event.conversations).filterNot { isOnScreen(it.id) }
-                notifier?.keepOnly(event.conversations.filter { it.unread }.map { it.id })
+                notifier?.keepUnread(event.conversations.filter { it.unread })
                 if (on) {
                     for (conversation in new) {
                         reply?.let { if (it.id == conversation.id) it.covered = true }
@@ -219,18 +219,19 @@ class Notifier(private val context: Context) {
         .setOngoing(true)
         .build()
 
-    fun show(conversation: Conversation) {
+    /** `quietly` changes a notification that is already there. */
+    fun show(conversation: Conversation, quietly: Boolean = false) {
         fun message() = builder(MESSAGES, R.string.messages, NotificationManager.IMPORTANCE_HIGH)
+            .setOnlyAlertOnce(quietly)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setWhen(conversation.lastTsMs)
             .setShowWhen(true)
             .setAutoCancel(true)
         val hidden = message().setContentTitle(context.getString(R.string.new_message)).build()
         val shown = if (hideText) hidden else {
-            val sender = conversation.messages.lastOrNull { !it.fromMe }?.sender.orEmpty()
             message()
                 .setContentTitle(conversation.title)
-                .setContentText(if (sender.isEmpty()) conversation.preview else "$sender: ${conversation.preview}")
+                .setContentText(text(conversation))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(hidden)
                 .addAction(replyTo(conversation)) // not to a hidden one: nobody could see who gets it
@@ -238,6 +239,11 @@ class Notifier(private val context: Context) {
         }
         leaving -= conversation.id
         manager.notify(conversation.id.toString(), MESSAGE_ID, shown)
+    }
+
+    private fun text(conversation: Conversation): String {
+        val sender = conversation.messages.lastOrNull { !it.fromMe }?.sender.orEmpty()
+        return if (sender.isEmpty()) conversation.preview else "$sender: ${conversation.preview}"
     }
 
     private fun replyTo(conversation: Conversation): Notification.Action {
@@ -300,11 +306,19 @@ class Notifier(private val context: Context) {
         manager.cancel(id.toString(), NOT_SENT_ID)
     }
 
-    /** Asks Android what is there, because notifications outlive the process. */
-    fun keepOnly(ids: List<Long>) {
+    /** Removes the notifications of other conversations, and takes the text of recalled messages out of these. */
+    fun keepUnread(unread: List<Conversation>) {
+        // Asks Android what is there, because notifications outlive the process.
         for (shown in manager.activeNotifications) {
             val id = shown.tag?.toLongOrNull()
-            if (shown.id == MESSAGE_ID && id !in ids && id !in leaving) manager.cancel(shown.tag, MESSAGE_ID)
+            if (shown.id != MESSAGE_ID || id in leaving) continue
+            val conversation = unread.find { it.id == id }
+            val text = shown.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            when {
+                conversation == null -> manager.cancel(shown.tag, MESSAGE_ID)
+                // A hidden one has no text.
+                text != null && text != text(conversation) -> show(conversation, quietly = true)
+            }
         }
     }
 

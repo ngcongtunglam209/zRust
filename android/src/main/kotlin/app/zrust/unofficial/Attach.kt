@@ -275,7 +275,7 @@ fun Attachment(state: AppState, thread: Conversation) {
             }
         },
         confirmButton = {
-            TextButton({ if (state.chat.send(picked)) attach.sent() }, enabled = !state.chat.sending) {
+            TextButton({ if (state.chat.send(picked)) attach.sent() }, enabled = !state.chat.isBusy) {
                 Text(stringResource(R.string.send))
             }
         },

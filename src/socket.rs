@@ -233,9 +233,14 @@ impl ChatSocket {
         Ok(self.seq)
     }
 
-    /// Asks Zalo something about the account; the answer carries the returned sequence number.
-    pub async fn request(&mut self, request: &OutgoingBody) -> Result<u32, SocketError> {
-        self.send(request.cmd, request.sub_cmd, 0, None, &request.body).await?;
+    /// Asks Zalo something about the account, or about a message in the chat `to`; the answer carries
+    /// the returned sequence number.
+    pub async fn request(
+        &mut self,
+        to: Option<Recipient>,
+        request: &OutgoingBody,
+    ) -> Result<u32, SocketError> {
+        self.send(request.cmd, request.sub_cmd, 0, to, &request.body).await?;
         Ok(self.seq)
     }
 
@@ -523,6 +528,11 @@ pub fn is_message_command(cmd: u16) -> bool {
     )
 }
 
+/// Our own recalls, and so the answers to them.
+pub fn is_recall_command(cmd: u16) -> bool {
+    matches!(cmd, 114 | 204)
+}
+
 /// Commands that carry one-to-one messages. Zalo leaves these messages out of the inbox reload.
 pub fn is_one_to_one_command(cmd: u16) -> bool {
     matches!(cmd, 101 | 113 | CMD_MISSED | 10109)
@@ -558,6 +568,9 @@ mod tests {
             hex::encode(build_frame(113, 41, 1, to(false), 7, UID, b"hi")),
             "2600000002cd238987010207000000fb8f891b037100294d000000037b68e5cf8b010000e5d7"
         );
+        // A recall names a chat too, but asks for no receipt.
+        let recall = build_frame(114, 2, 0, to(false), 7, UID, b"hi");
+        assert_eq!((recall[9], recall[10], recall[23]), (0, 2, 77));
     }
 
     #[test]
