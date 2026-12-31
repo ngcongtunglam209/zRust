@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 /** The person asked about last. While `profile` and `error` are both null, the answer is on its way. */
 class ProfileState(private val core: Core) {
@@ -161,12 +162,15 @@ private fun Pictures(state: AppState, profile: Profile?) {
     }
 }
 
-/** Null if it cannot be loaded, because a profile or a friend is complete without it. */
+/** Null if it cannot be loaded, because a profile or a friend is complete without it. Asked for once it has been on screen for `afterMs`. */
 @Composable
-fun loaded(pictures: PictureState, url: String): ImageBitmap? {
+fun loaded(pictures: PictureState, url: String, afterMs: Long = 0): ImageBitmap? {
     if (url.isEmpty()) return null
     val picture = pictures[url]
-    LaunchedEffect(url, picture == null) { pictures.show(url) }
+    LaunchedEffect(url, picture == null) {
+        delay(afterMs)
+        pictures.show(url)
+    }
     return (picture as? Picture.Loaded)?.image
 }
 
