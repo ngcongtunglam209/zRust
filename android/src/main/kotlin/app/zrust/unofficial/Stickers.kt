@@ -157,7 +157,7 @@ private fun StickerGrid(state: AppState, stickers: List<Sticker>) {
             Box(
                 Modifier
                     .size(72.dp)
-                    .clickable(!state.chat.sending, stringResource(R.string.send), Role.Button) {
+                    .clickable(!state.chat.isBusy, stringResource(R.string.send), Role.Button) {
                         if (state.chat.send(sticker)) state.stickers.close()
                     }
                     .semantics { contentDescription = label },

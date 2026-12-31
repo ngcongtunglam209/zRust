@@ -70,6 +70,7 @@ private fun madeUpMessages(count: Int, end: Int, last: Long, isGroup: Boolean) =
         },
         fromMe = fromMe,
         sending = false,
+        canRecall = fromMe,
     )
 }
 

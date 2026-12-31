@@ -18,6 +18,10 @@ class ChatTest {
         }
         override fun loadOlder(threadId: Long, isGroup: Boolean) = calls.add("older $threadId")
         override fun sendFile(threadId: Long, isGroup: Boolean, path: String, name: String) = calls.add("file $threadId $name")
+        override fun recall(threadId: Long, id: Long): Boolean {
+            calls.add("recall $threadId $id")
+            return !refuses
+        }
         override fun loadStickerPacks() {
             calls.add("packs")
         }
@@ -88,6 +92,27 @@ class ChatTest {
         reply("ba")
         assertEquals("", chat.draft(2).text.toString())
         assertEquals(listOf("send 2 một", "send 2 hai"), calls) // never again by itself
+    }
+
+    @Test
+    fun aRecallThatFailsIsReportedOnceAndChangesNothing() {
+        refuses = true
+        chat.recall(message(5))
+        assertFalse(chat.isBusy)
+        refuses = false
+        chat.draft(1).edit { append("nháp") }
+        chat.recall(message(5))
+        assertTrue(chat.isBusy && !chat.sending)
+        state.onEvent(Event.RecallDone(1, "No"))
+        assertFalse(chat.isBusy)
+        assertEquals(SendFailure(1, "Nhóm 1", "No"), chat.failure)
+        assertEquals(listOf(message(5)), chat.open!!.messages)
+        assertEquals("nháp", chat.draft(1).text.toString())
+        chat.recall(message(5)) // the user tries again
+        assertNull(chat.failure)
+        state.onEvent(Event.RecallDone(1, null))
+        assertNull(chat.failure)
+        assertEquals(List(3) { "recall 1 5" }, calls)
     }
 
     @Test

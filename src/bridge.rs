@@ -215,6 +215,9 @@ commands! {
             core.send_media(thread_id, is_group, path.into(), send_as)
         }
     }
+    Java_app_zrust_unofficial_RustCore_recall(thread_id: long, id: long) -> jboolean {
+        core => core.recall(thread_id, id)
+    }
     Java_app_zrust_unofficial_RustCore_loadStickerPacks() { core => core.load_sticker_packs() }
     Java_app_zrust_unofficial_RustCore_loadStickerPack(pack: int) -> jboolean {
         core => core.load_sticker_pack(pack)

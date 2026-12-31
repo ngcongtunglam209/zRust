@@ -52,6 +52,7 @@ const val FAKE_ACCOUNT = "a made-up account"
  * Refresh. The first sticker pack that is not built in fails once. With notifications on, a message
  * comes a few seconds after the app leaves the screen, each time in another conversation. Every fourth
  * one is for a muted group and must stay silent. One message is sent at a time, as by the real core.
+ * Recalling a message with "refuse" in it is refused, and one with "silent" is not confirmed.
  * The profile of chat 2 shares nothing, and that of chat 5 fails every other time.
  */
 class FakeCore : Core {
@@ -106,6 +107,8 @@ class FakeCore : Core {
             }
             conversations = conversations.sortedByDescending { it.lastTsMs }
             emit(Event.Inbox(conversations))
+            // The sender takes back every second one.
+            if (arrived % 2 == 0) thread.postDelayed({ takeBack(to.id, message.id) }, 4000)
         }, 4000)
     }
 
@@ -232,6 +235,33 @@ class FakeCore : Core {
     override fun sendSticker(threadId: Long, isGroup: Boolean, id: Int, pack: Int, kind: Int) =
         send(threadId, "[Sticker]", picture = "made-up:sticker/$pack/$id")
 
+    override fun recall(threadId: Long, id: Long): Boolean {
+        val message = conversations.first { it.id == threadId }.messages.find { it.id == id }
+        if (sending || message?.canRecall != true) return false
+        sending = true
+        later {
+            sending = false
+            val error = when {
+                "refuse" in message.text -> "Zalo refused to recall this message (error 1), so the others can still see it. It may be too old."
+                "silent" in message.text -> "Zalo did not confirm the recall, so the others may still see this message."
+                else -> null
+            }
+            emit(Event.RecallDone(threadId, error))
+            if (error == null) takeBack(threadId, id)
+        }
+        return true
+    }
+
+    private fun takeBack(threadId: Long, id: Long) {
+        change(threadId) { chat ->
+            val messages = chat.messages.map {
+                if (it.id == id) it.copy(text = "Message recalled", link = "", picture = "", file = null, canRecall = false) else it
+            }
+            chat.copy(messages = messages, preview = messages.last().text)
+        }
+        emit(Event.Inbox(conversations))
+    }
+
     /** Uploads 2 MB at a time, then the message. */
     private fun send(
         threadId: Long, text: String, draft: String = "", picture: String = "", megabytes: Long = 0, fails: Boolean = false,
@@ -253,7 +283,7 @@ class FakeCore : Core {
                 emit(Event.SendDone(threadId, draft, if (fails) "Zalo did not confirm the message." else null))
                 if (fails) return@later
                 change(threadId) {
-                    val sent = message.copy(id = System.nanoTime(), picture = picture, sending = false)
+                    val sent = message.copy(id = System.nanoTime(), picture = picture, sending = false, canRecall = true)
                     it.copy(messages = it.messages + sent, preview = text, lastTsMs = message.tsMs, unread = false)
                 }
                 conversations = conversations.sortedByDescending { it.lastTsMs }

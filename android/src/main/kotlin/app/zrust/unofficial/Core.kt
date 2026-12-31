@@ -56,6 +56,12 @@ interface Core {
     ): Boolean
     fun sendSticker(threadId: Long, isGroup: Boolean, id: Int, pack: Int, kind: Int): Boolean
 
+    /**
+     * Asks Zalo to remove a message with `canRecall` for everyone. Answered by `Event.RecallDone`. Ask
+     * the user first: it cannot be undone.
+     */
+    fun recall(threadId: Long, id: Long): Boolean
+
     /** Only for the packs in the last `Event.StickerPacks`. */
     fun loadStickerPack(pack: Int): Boolean
     fun loadStickerPacks()

@@ -276,7 +276,8 @@ a group was answered the same way.
 
 ### Recall, delete, reply and reactions (read from the APK, 2026-12-31)
 
-Nothing here has been tried against Zalo, and zrust uses none of it yet. Numbers are
+Nothing here has been tried against Zalo. zrust uses the recall and reads recalls and
+deletions; it does not send deletions, and has no replies or reactions. Numbers are
 little-endian. "Client ID" and "global ID" are those of the message acted on.
 
 **Recall** ("Thu hồi", `oxv.a3`; ZolaKit reads the same from the iOS app). Command 114 for
@@ -292,9 +293,14 @@ tracking field.
 - Success is an answer without an error and with `error_code` 0 or missing. ZolaKit
   insists on a JSON body with `error_code` 0. As no receipt is asked for, the answer is probably
   message type 3, which zrust's `deliver` does not count as sent.
+- **Unproven, chosen by zrust** (`recall_confirmed`): only an answer with the same sequence number
+  and command, code 0 and an explicit `error_code` 0 counts as recalled. An empty answer
+  is reported as unconfirmed, and the message then stays readable until Zalo's own notice comes. If
+  recalls work but are always reported so, this rule is too strict: the log has "Request answer".
 - Error -105: the recipient's app does not support it.
 - Only the author can recall, in groups too. The APK refuses after `chat_undo_time` seconds, a
-  setting from Zalo, or 300 without it. The server's own limit is unknown.
+  setting from Zalo, or 300 without it. The server's own limit is unknown; zrust has none and
+  shows Zalo's refusal.
 - My Cloud: `a3` would send it like one to a person. Whether the chat menu offers it there was not
   found; the media viewer does not.
 - It needs the global ID. zrust holds 0 for its own one-to-one message until Zalo sends it back.
@@ -330,9 +336,14 @@ length and JSON: `rType`, `rIcon`, `msgSender`, `rMsg: [{cMsgID, gMsgID, msgType
 ZolaKit sends reactions to a person as command 113, sub-command 55, instead. They arrive with the
 same JSON as text in `attach.params`: commands 1780 and 1785, and 1782 and 1787 for missed ones.
 
-**What zrust does with them today** (from its code): `chat.undo` and `chat.delete` become a new
-message, "[Attachment]" unless they carry a text, which also notifies, and the original stays
-readable. Reactions are ignored. A reply shows its own text without the quote.
+**What zrust does with them.** A recall counts only if `srcId` is its sender and the saved
+message is, like the recall, the user's own or not; saved messages do not say who sent them, so in a
+group another member's recall is trusted to be their own. The message loses its text and picture and
+stays as "Message recalled", or goes without a trace if `deleteMsg` is 1. A deletion of one
+message removes it: for "only me" the sender must be the user, for everyone it must be the author
+or, in a group, anyone. `messages.json` keeps the IDs (`recalled`), so the original cannot come back
+from a later load or a backup. The deletion of a whole conversation is ignored and its shape logged
+once. Reactions are ignored, and a reply shows its own text without the quote.
 
 ### Stickers (read from the APK, 2026-12-31)
 

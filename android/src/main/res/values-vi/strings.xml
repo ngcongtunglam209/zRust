@@ -128,6 +128,11 @@
     <string name="you">Bạn</string>
     <string name="copy">Sao chép</string>
     <string name="copied">Đã sao chép</string>
+    <string name="message_options">hiện lựa chọn</string>
+    <string name="recall">Thu hồi</string>
+    <string name="recalling">Đang thu hồi…</string>
+    <string name="recall_question">Thu hồi tin nhắn này?</string>
+    <string name="recall_note">zrust sẽ yêu cầu Zalo xóa tin nhắn này với mọi người trong cuộc trò chuyện. Không thể hoàn tác.</string>
     <string name="sending">Đang gửi…</string>
     <string name="send">Gửi</string>
     <string name="message">Tin nhắn</string>
