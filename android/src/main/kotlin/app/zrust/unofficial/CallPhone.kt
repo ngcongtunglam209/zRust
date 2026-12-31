@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Process
 import android.util.Log
@@ -21,6 +22,8 @@ import kotlin.concurrent.thread
 interface CallPhone {
     /** Only once the microphone is allowed, and while the app is on screen: Android demands both. */
     fun begin()
+    /** Lets the caller hear that the other phone rings, until `talk` or `end`. */
+    fun ring()
     fun talk()
     fun mute(on: Boolean)
     fun loudspeaker(on: Boolean)
@@ -31,6 +34,7 @@ interface CallPhone {
 class AndroidPhone(private val context: Context, private val core: Core) : CallPhone {
     private val service = Intent(context, CallService::class.java)
     private var sound: CallSound? = null
+    private var tone: ToneGenerator? = null
 
     override fun begin() {
         try {
@@ -40,7 +44,23 @@ class AndroidPhone(private val context: Context, private val core: Core) : CallP
         }
     }
 
+    override fun ring() {
+        if (tone != null) return
+        tone = try {
+            ToneGenerator(AudioManager.STREAM_VOICE_CALL, ToneGenerator.MAX_VOLUME).apply { startTone(ToneGenerator.TONE_SUP_RINGTONE) }
+        } catch (_: RuntimeException) {
+            Log.w(TAG, "The ringing tone did not start")
+            null
+        }
+    }
+
+    private fun stopRinging() {
+        tone?.release()
+        tone = null
+    }
+
     override fun talk() {
+        stopRinging()
         // The made-up core has no sound, and then nothing here is touched.
         if (sound == null && core.speak(ShortArray(FRAME))) sound = CallSound(context, core)
     }
@@ -54,6 +74,7 @@ class AndroidPhone(private val context: Context, private val core: Core) : CallP
     }
 
     override fun end() {
+        stopRinging()
         sound?.end()
         sound = null
         context.stopService(service)

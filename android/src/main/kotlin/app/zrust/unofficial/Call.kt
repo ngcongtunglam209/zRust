@@ -138,6 +138,8 @@ class CallState(private val core: Core, private val phone: CallPhone?) {
                 } else if (event.step == CallStep.ACTIVE && activeSince == null) {
                     activeSince = System.nanoTime()
                     phone?.talk()
+                } else if (event.step == CallStep.RINGING && event.outgoing) {
+                    phone?.ring()
                 }
             }
             Event.SignedOut -> {

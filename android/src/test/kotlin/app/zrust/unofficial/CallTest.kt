@@ -14,6 +14,9 @@ class CallTest {
         override fun begin() {
             asked.add("begin")
         }
+        override fun ring() {
+            asked.add("ring")
+        }
         override fun talk() {
             asked.add("talk")
         }
@@ -50,7 +53,7 @@ class CallTest {
             calls.close()
             assertEquals(step, calls.call?.step)
         }
-        assertEquals(listOf("start 7 false", "begin", "talk"), asked)
+        assertEquals(listOf("start 7 false", "begin", "ring", "talk"), asked)
         step(CallStep.THEY_HUNG_UP)
         assertEquals(CallStep.THEY_HUNG_UP, calls.call?.step)
         calls.close()
@@ -85,7 +88,7 @@ class CallTest {
         assertTrue(calls.needsMicrophone)
         calls.close()
 
-        step(CallStep.RINGING)
+        state.onEvent(Event.Call(7, outgoing = false, CallStep.RINGING)) // without the caller's tone
         assertFalse(calls.needsMicrophone)
         calls.accept(allowed = false)
         assertTrue(calls.needsMicrophone)
