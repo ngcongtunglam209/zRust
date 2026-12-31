@@ -435,6 +435,49 @@ Zalo's own app sends a standard photo at up to 1280 px and 1 MB, and an HD photo
 new JPEG from the pixels, so no EXIF goes along. Videos and files go unchanged, and at most 100 MB;
 Zalo's own app allows 1 GB for a file and 100 MB for a video, which it may compress first.
 
+### Receiving files and videos (read from the APK, 2026-12-31)
+
+Unproven: zrust has not downloaded a file or video yet. Seen live is only that the user's own file in
+My Cloud comes back with a reload as `share.file`, with its address in `attach.href` and a `checksum`
+of 32 characters in the params.
+
+What the message carries. The type is `share.file` (22) or `chat.video.msg` (19), and `attach` holds
+the same object in one-to-one chats, groups and My Cloud (`j84`, `vn4`); `params` is JSON text in it.
+
+| | File (`do4.m`) | Video (`tp4.o`) |
+|---|---|---|
+| Address | `href` | `href` |
+| Name | `title` | none |
+| Preview picture | `thumb`, often empty | `thumb` |
+| Size in bytes | `params.fileSize`, as text | `params.fileSize` |
+| Checksum | `params.checksum` | none |
+| Other params | `fileExt`, `fType` (2 is a folder), `fdata`, `tWidth`, `tHeight`, `duration` | `duration` (ms), `video_width`, `video_height`, `video_rotation`, `isHD` |
+
+- The sender writes all of these, so none can be trusted, the checksum included: it shows a broken
+  download, not a safe file.
+- There is no expiry in the message. The app works it out from the message's age: 14 days, or 7 for a
+  file over 100 MB, unless Zalo's settings say otherwise (`cg4.j`). It shows no such date in My Cloud. An
+  HTTP 404 is what it reports as expired (`i58`, `j84.w6`).
+- There is no key, and the app saves a file as it arrives (`k58`). End-to-end encrypted chats encrypt
+  the text of `attach`, which zrust cannot read.
+- `fileUrlToRenew` and `thumbUrlToRenew` are the app's own notes for forwarding a file (`bno`), not
+  something the sender's message needs.
+
+How the app downloads a file (`j84.y6`, `n58`, `k58`, `i58`):
+
+- A plain `GET` of `href`, following redirects. It adds no session key, cookie or signature. To an https
+  address it adds `viewerkey` (a value from Zalo's settings), `zcid`, `platform`, `clientVersion`,
+  `networktype` and `operator` (`h4d.b`), to any host. Whether the servers need one of them is not known;
+  zrust's pictures load without any.
+- It checks no host. Its settings can swap a host for another one (`b28`), and an automatic download can
+  put `a-` in front of the host. zrust needs neither.
+- If the message has a checksum, it compares the MD5 of the file with it and deletes a file that differs.
+- The app's video player fetches videos in native code (`k88`), which was not read.
+
+The hosts of other people's files are not known. The user's own files were on
+`f2001-zfcloud.zdn.vn` and, when uploaded as a video, on `f2000-zvc.dlmd.me`, so videos from other
+people are probably on `*.dlmd.me`. ZolaKit names `*.dlmd.me` for voice messages too.
+
 ### Backup of the official app (read from the APK, 2026-12-31)
 
 A restore of a real backup worked on the phone (`encrypted_version` 1, `encrypt_type` 4, no hidden
