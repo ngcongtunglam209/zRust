@@ -103,6 +103,7 @@ class AndroidPhone(private val context: Context, private val core: Core, private
     }
 
     /** As the phone's own calls do, in its ringer mode and with Do Not Disturb. */
+    @Suppress("DEPRECATION") // the setting and the vibration, for Android 12 and before
     private fun startRingtone() {
         val audio = context.getSystemService(AudioManager::class.java)
         val mode = audio.ringerMode

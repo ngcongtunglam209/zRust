@@ -181,18 +181,21 @@ The list and its pictures loaded on a real account (2027-01-01); starting a chat
 
 ### Voice calls (`src/call.rs` + `src/relay.rs` + `Line` in `src/app_core.rs`)
 
-Outgoing calls worked on a real account (2027-01-01): ringing, cancelling, being declined, being answered and ending, and the caller heard the other person clearly. Whether the other person hears zrust was not confirmed, and incoming calls, mute, the loudspeaker and leaving the app during a call are untried. `call.rs` builds and reads the commands and holds the state of one call. `Line` belongs to one run of `run_live`: it feeds the call with frames, the user's commands and its time limits, and starts `relay::join`, which signs in to the relay over UDP and carries the sound (`src/sound.rs`). Every change goes to the interface as `UiEvent::Call`; `Flags::call` is what it shows, and while it is set no other call starts. The screen is `Call.kt`, and `CallPhone.kt` has the microphone, the earpiece and the service. APK_ANALYSIS.md says what is proven.
+Outgoing calls worked on a real account (2027-01-01): ringing, cancelling, being declined, being answered and ending, and the caller heard the other person clearly. Whether the other person hears zrust was not confirmed, and incoming calls with their ringing and notification, mute, the loudspeaker and leaving the app during a call are untried. `call.rs` builds and reads the commands and holds the state of one call. `Line` belongs to one run of `run_live`: it feeds the call with frames, the user's commands and its time limits, and starts `relay::join`, which signs in to the relay over UDP and carries the sound (`src/sound.rs`). Every change goes to the interface as `UiEvent::Call`; `Flags::call` is what it shows, and while it is set no other call starts. The screen is `Call.kt`, and `CallPhone.kt` has the ringtone, the microphone, the earpiece, the service, and `CallActivity` for a call that is opened from its notification. APK_ANALYSIS.md says what is proven.
 
 - `HAS_CALLS` in `RustCore.kt` keeps calls out of the release build. Turn it on only when the user asks for it, after both people heard each other and incoming calls work.
-- Taking calls is off until `set_takes_calls`: the phone then answers a push by itself, and the caller hears it ring. While it is off, a pushed call does nothing.
+- Taking calls is off until `set_takes_calls`, which `AppState.start` calls again at each start; signing out turns it off. While it is on, the phone answers a push by itself, and the caller hears it ring. While it is off, a pushed call does nothing.
+- An incoming call rings with the phone's own ringtone, as the ringer mode and Do Not Disturb allow (`letsCallsRing`). Every way out of ringing must reach `CallPhone.begin` or `end`.
+- `CallActivity` is outside `Locked` and opens over a locked phone: it may show the call only. The caller is named there and in the notification as in a message notification.
+- `Line` ends the call when nothing but this phone's own sound has come for `QUIET_LIMIT`: `relay::carry` then drops its `Media`, and `Sound::closed` reports it.
 - A pushed call rings only with `ts` and `checkExpire`, not too old, and once per person and ID. zrust has no clock of Zalo's, so this and the ID of an outgoing call use the phone's.
-- Dropping `Line` ends the call and leaves the relay. That happens when the socket is lost or the user signs out, and the other phone is then told nothing. `CallService` holds the socket off screen through `set_in_call`, from the user's tap to the end of the call. A call that only rings has no service, so leaving the screen ends it unless `WaitService` runs.
+- Dropping `Line` ends the call and leaves the relay. That happens when the socket is lost or the user signs out, and the other phone is then told nothing. `CallService` holds the socket off screen through `set_in_call`, from the user's tap to the end of the call. A call that only rings has no service, so leaving the screen ends it unless `WaitService` runs. Coming back after `LONG_AWAY` renews the socket only when there is no call.
 - Only `CallService` may call `set_in_call`: from the core or a test it would open the socket of every `Core` in the process.
 - Never repeat a call command.
 - Sound: call `Call::srtp` once, which its second answer of `None` enforces. Both directions can have the same key, so the SSRC must be random, and a packet with this phone's own SSRC must be dropped.
 - Sound that is late or too much is dropped, never kept for later: every queue in `sound.rs` has a limit. Never write sound to a file or the log.
 - While muted, the microphone is stopped and silence is sent. Do not send nothing: Zalo's app ends a call in which nothing arrives.
-- `start` and `accept` of `CallState` need the answer about the microphone, and nothing asks for it earlier. Every end must reach `CallPhone.end`.
+- `start` and `accept` of `CallState` need the answer about the microphone, which the switch for taking calls asks for too: a locked phone wants its PIN before that question. Every end must reach `CallPhone.end`.
 - A test call rings a real phone. Never make one without the user choosing the person.
 - Relay only. Never send command 432 or `p2p`, and keep `sP2P` 0: a direct connection shows the user's IP address to the other person. The caller writes the relay address of an incoming call, so `Call::incoming` uses it only if it is in Zalo's own `servers`.
 - End the call when there is no agreement on encryption; Zalo's app goes on without it. Never accept `srtpNoSeq`.
@@ -224,7 +227,7 @@ Zalo's server gives no older one-to-one messages, so they come from the official
 Tried on one phone (2026-12-31). It hides the interface and encrypts nothing.
 
 - Only a passed check may unlock or change the switch; a check that cannot run leaves it as it was.
-- Everything the activity shows goes inside `Locked`. While it is locked nothing counts as seen, so messages still notify.
+- Everything `MainActivity` shows goes inside `Locked`. Only `CallActivity` is outside. While it is locked nothing counts as seen, so messages still notify.
 
 ## Constraints
 

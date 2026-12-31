@@ -852,7 +852,10 @@ Sound (read: `AudioRtpRtcp`, `AudioDevice`, `Peer`, `CallController` in `libzrtc
   and drops what comes.
 - When muted, the app encodes a buffer of zeros in place of the microphone's, so packets go on.
 - `_isShouldAutoHangup` counts how often in a row neither sound nor video came in, and ends the call at a
-  limit from `autoHangupTime`. That is why a muted phone must go on sending.
+  limit, `autoHangupTime`. That is why a muted phone must go on sending. The limit is 30 (`ZRtcConfig::init`),
+  unless `zrtc_config` has another. The unit seems to be a second: the Java side multiplies the count by
+  1000 (`uot`). After 5 (`badConnectionTime`) the app only shows a bad connection. zrust always
+  ends after 30 seconds and does not read Zalo's own value. Which value Zalo sends is not known.
 - The app limits the delay of its sound to 200 ms (`JITTER_AUDIO_DELAY_MAX_MS`), and so does zrust.
 - Packets can hold more than 20 ms, because the app can change that during a call. zrust reads up to 120.
 
