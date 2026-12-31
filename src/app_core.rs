@@ -2091,7 +2091,9 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
     items.truncate(50);
     let mut names = HashMap::new();
     let mut missed = 0;
-    for preview in items.iter_mut().filter(|item| is_unnamed(item)) {
+    // One that was looked up and is still unnamed has a phone number as its name, so do not ask again.
+    let looked_up = |item: &ChatPreview| lock(&HISTORY).names.contains_key(&item.thread_id);
+    for preview in items.iter_mut().filter(|item| is_unnamed(item) && !looked_up(item)) {
         if missed >= 10 {
             break;
         }

@@ -5,7 +5,7 @@ use std::{collections::{HashMap, HashSet}, fs, io, path::Path};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    mobile::{AttachedFile, ChatMessage, Friend, RECALLED, ReadUpTo, Recall, UNKNOWN_CONTACT},
+    mobile::{AttachedFile, ChatMessage, Friend, RECALLED, ReadUpTo, Recall, UNKNOWN_CONTACT, shown_name},
     store::read_text,
 };
 
@@ -69,7 +69,21 @@ impl History {
             .filter(|saved| saved.uid == uid)
             .unwrap_or_else(|| Self { uid, ..Self::default() });
         history.refetch_for_addresses();
+        history.hide_phone_numbers();
         Ok(history)
+    }
+
+    /// Older versions saved a phone number that someone uses as their name.
+    fn hide_phone_numbers(&mut self) {
+        for message in &mut self.messages {
+            message.sender_name = shown_name(&message.sender_name);
+            if let Some(quote) = &mut message.quote {
+                quote.sender_name = shown_name(&quote.sender_name);
+            }
+        }
+        for name in self.names.values_mut() {
+            *name = shown_name(name);
+        }
     }
 
     /// Messages saved by an older version have no picture or file addresses, or no quotes. Forgetting
@@ -384,6 +398,26 @@ mod tests {
                 history.messages.push(message);
             }
         }
+    }
+
+    #[test]
+    fn phone_numbers_saved_as_names_are_hidden() {
+        let path = std::env::temp_dir().join(format!("zrust-names-{}.json", std::process::id()));
+        let number = "+84 900 000 001".to_string();
+        let mut saved = History { uid: 1, messages: messages(5, 1..=2), ..History::default() };
+        saved.messages[0].sender_name = number.clone();
+        saved.messages[1].sender_name = "An".to_string();
+        saved.messages[1].quote =
+            Some(Quote { id: 1, cli_id: 1001, is_self: false, sender_name: number.clone(), text: "a".to_string() });
+        saved.names = HashMap::from([(5, number), (6, "Binh".to_string())]);
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let history = History::read(&path, 1).unwrap();
+        fs::remove_file(path).unwrap();
+
+        let [first, second] = &history.messages[..] else { panic!() };
+        let quote = second.quote.as_ref().unwrap();
+        let names = [&first.sender_name, &second.sender_name, &quote.sender_name, &history.names[&5], &history.names[&6]];
+        assert_eq!(names, [UNKNOWN_CONTACT, "An", UNKNOWN_CONTACT, UNKNOWN_CONTACT, "Binh"]);
     }
 
     #[test]

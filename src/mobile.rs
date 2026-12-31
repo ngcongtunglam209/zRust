@@ -826,8 +826,7 @@ impl MobileClient {
         chat: &ChatSession,
         uid: i64,
     ) -> Result<String, String> {
-        let name = profile_name(&self.chat_profile_data(chat, uid, "120").await?);
-        Ok(if is_phone_number(name.trim()) { String::new() } else { name })
+        Ok(shown_name(&profile_name(&self.chat_profile_data(chat, uid, "120").await?)))
     }
 
     /// All friends, by name. Zalo sends them in one answer.
@@ -1617,9 +1616,15 @@ fn profile_name(data: &Value) -> String {
     text_field(profile, &["dpn", "displayName", "zaloName", "name"]).unwrap_or_default()
 }
 
+/// Without letters, so whatever separates or decorates the digits does not matter.
 fn is_phone_number(text: &str) -> bool {
-    text.bytes().filter(u8::is_ascii_digit).count() >= 8
-        && text.bytes().all(|byte| byte.is_ascii_digit() || b"+-. ()".contains(&byte))
+    text.chars().filter(|char| char.is_numeric()).count() >= 8 && !text.chars().any(char::is_alphabetic)
+}
+
+/// Another person's name as it may be shown and saved: some use their phone number as their name.
+/// Every name that comes from Zalo or from the disk goes through this.
+pub fn shown_name(name: &str) -> String {
+    if is_phone_number(name) { UNKNOWN_CONTACT.to_string() } else { name.trim().to_string() }
 }
 
 /// The link, or empty if the picture is not on a Zalo server.
@@ -1641,10 +1646,10 @@ pub fn parse_friends(data: &Value, own_id: i64) -> Option<Vec<Friend>> {
         .filter_map(|entry| {
             let id = i64_field(entry, &["userId"]).filter(|id| *id > 0 && seen.insert(*id))?;
             let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default().trim();
-            let name = Some(text("displayName")).filter(|name| !name.is_empty() && !is_phone_number(name));
+            let name = Some(shown_name(text("displayName"))).filter(|name| !name.is_empty());
             Some(Friend {
                 id,
-                name: name.unwrap_or(UNKNOWN_CONTACT).to_string(),
+                name: name.unwrap_or_else(|| UNKNOWN_CONTACT.to_string()),
                 avatar: zalo_picture(text("avatar")),
             })
         })
@@ -1678,8 +1683,10 @@ fn parse_profile(data: &Value, is_self: bool) -> Option<Profile> {
     let first = |keys: [&str; 2]| keys.map(text).into_iter().find(|text| !text.is_empty());
     let picture = |key: &str| zalo_picture(&text(key));
     let number = |key: &str| i64_field(profile, &[key]);
+    let name = profile_name(data);
     Some(Profile {
-        name: Some(profile_name(data).trim().to_string()).filter(|name| !name.is_empty())?,
+        name: Some(if is_self { name.trim().to_string() } else { shown_name(&name) })
+            .filter(|name| !name.is_empty())?,
         // A phone number can be a username, and those of others must not show.
         username: first(["uname", "usr"])
             .filter(|name| is_self || !is_phone_number(name))
@@ -1902,6 +1909,7 @@ fn parse_group_members(data: &Value, self_uid: i64) -> Option<GroupMembers> {
             let name = ["dName", "displayName", "zaloName"]
                 .iter()
                 .find_map(|key| text_field(item, &[key]))
+                .map(|name| shown_name(&name))
                 .unwrap_or_else(|| UNKNOWN_CONTACT.to_string());
             let role = if id == owner {
                 "Owner"
@@ -2091,7 +2099,7 @@ fn parse_quote(quote: &Value, self_uid: i64) -> Option<Quote> {
         id: map_i64(&quote, &["globalMsgId"]).unwrap_or(0),
         cli_id: map_i64(&quote, &["cliMsgId"]).unwrap_or(0),
         is_self: map_i64(&quote, &["ownerId"]) == Some(self_uid),
-        sender_name: map_text(&quote, &["fromD"]).unwrap_or_default().trim().to_string(),
+        sender_name: shown_name(&map_text(&quote, &["fromD"]).unwrap_or_default()),
         text: quoted_text(
             map_i64(&quote, &["cliMsgType"]).unwrap_or(1),
             &map_text(&quote, &["msg"]).unwrap_or_default(),
@@ -2597,7 +2605,7 @@ fn read_chat_item(
         is_group,
         is_self,
         ts_ms,
-        sender_name,
+        sender_name: shown_name(&sender_name),
         text,
         kind,
         picture,
@@ -3705,6 +3713,41 @@ mod tests {
         let encrypted = encrypt_params(&params, &zcid).unwrap();
         let decoded = decode_chat_data(Value::String(encrypted), &zcid).unwrap();
         assert_eq!(decoded.pointer("/msg/0/hello").and_then(Value::as_str), Some("world"));
+    }
+
+    #[test]
+    fn a_phone_number_is_not_a_name() {
+        for number in [
+            "0900000001", "+84900000001", "84900000001", "0900 000 001", "0900.000.001", "0900-000-001",
+            "(+84) 90 000 00 01", "024 0000 0001", "900000001", "0900\u{a0}000\u{a0}001", "0900–000–001",
+            "\u{202a}+84 900 000 001\u{202c}", " 0900000001 ❤️",
+        ] {
+            assert_eq!(shown_name(number), UNKNOWN_CONTACT, "{number}");
+        }
+        for name in ["An 123", "Trần Ví Dụ 1995", "Shop 0900", "2000", "12/08", "7 ❤️", "Lớp 12A1 - 2010-2013", "李 88888888", ""] {
+            assert_eq!(shown_name(&format!(" {name} ")), name);
+        }
+
+        let number = "+84 900 000 001";
+        let messages = parse_chat_messages(
+            &json!({ "msgs": [
+                { "msgId": "1", "uidFrom": "5", "idTo": "1", "dName": number, "content": "hi", "ts": "1700000000001" },
+                { "msgId": "2", "uidFrom": "6", "idTo": "900", "dName": number, "content": "hi", "ts": "1700000000002",
+                  "quote": { "ownerId": 5, "fromD": number, "msg": "a", "cliMsgType": 1 } },
+            ] }),
+            1,
+            &HashSet::from([900]),
+            &[],
+        );
+        assert_eq!(messages.len(), 2);
+        let title = &build_chat_previews(messages.clone(), &[], 50)[1].title;
+        let members = parse_group_members(&json!({ "currentMems": [{ "id": 6, "dName": number }] }), 1).unwrap();
+        let profile = |is_self| parse_profile(&json!({ "dpn": number }), is_self).unwrap().name;
+        let quote = messages.iter().find_map(|message| message.quote.as_ref()).unwrap();
+        let names = [title, &quote.sender_name, &members.members[0].name, &profile(false)];
+        assert_eq!(names, [UNKNOWN_CONTACT; 4]);
+        assert!(messages.iter().all(|message| message.sender_name == UNKNOWN_CONTACT));
+        assert_eq!(profile(true), number);
     }
 
     #[test]
