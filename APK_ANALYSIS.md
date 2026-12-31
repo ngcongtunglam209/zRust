@@ -342,8 +342,11 @@ for the Kotlin interface only.
 
 ### Sending photos, videos and files (read from the APK, 2026-12-31)
 
-Nothing here has been tried against Zalo yet. `src/media.rs` and `send_media` in
-`src/app_core.rs` hold the code; only the Kotlin interface calls it.
+Tried against Zalo only once: a file to My Cloud, on 2026-12-31, uploaded as type 2. Zalo confirmed
+the message and zrust showed it again after a new sign-in, but Zalo's own app did not show it. That
+proves the address request, the multipart upload, the answer (`org`, `fileSize` as text and
+`expiredTime`, on `*.dlmd.me`) and that Zalo takes the message. Everything else is untried.
+`src/media.rs` and `send_media` in `src/app_core.rs` hold the code; only the Kotlin interface calls it.
 
 The APK uploads over a second chat-type socket or over HTTP; zrust uses only HTTP. A
 photo takes three steps: ask for upload addresses, upload, send the message.
@@ -357,6 +360,27 @@ Found in the APK (`libznetwork.so`, `oxv.B3`, `szg.g`, `uo4.j`, `ijs.b`):
   `x-md-hv: f=<version>; v=<checksum>` is in the APK's other upload form, `raw`, which
   zrust does not use.
 - The answer's `data`: `org`, `thumb`, `hd`.
+- `uploadFeature`, the upload type (`ZaloUploadManager::GetFeatureUpload` and `GetFunctionUpload` in
+  `libznetwork.so`, with the command numbers of `sm30.h` and the recipient type of `dz4`):
+
+  | | To a person | To My Cloud | To a group |
+  |---|---|---|---|
+  | Photo | 0 | 9 | 5 |
+  | HD photo | 4 | 10 | 6 |
+  | Original photo | 16 | 18 | 17 |
+  | Video | 2 | 2 | 2 |
+  | HD video | 14 | 14 | 14 |
+  | File | 11 | 11 | 12 |
+
+  zrust sent 2 for a file and 4 for a group photo, as ZolaKit does, until 2026-12-31. The wrong type
+  is the only difference found that can explain the hidden file, but that is not proven: the new
+  numbers have not been tried. Their upload servers may be on a domain zrust refuses; the log
+  names it ("Refused the upload address on ...").
+- `subCmd` is 0 in the address request (5 when the app uploads while it still writes the file),
+  `numOfFiles` is 0 and `httpVer` is 1 unless Zalo's settings say otherwise
+  (`GetUrlUploadRequest`). ZolaKit's `subCmd` 10 worked in the one try.
+- The app reads only `org` and `fileSize` from the answer for a file (`ijs.a`, `j84.I2`). It has no
+  use for `expiredTime`.
 - The one-to-one message: command 113, sub-command 32, the same prefix as text, then
   title, caption, photo address, thumbnail address, number of children (u16), action
   and params. Each text has its length (u16) in front. The APK leaves the action
@@ -365,7 +389,10 @@ Found in the APK (`libznetwork.so`, `oxv.B3`, `szg.g`, `uo4.j`, `ijs.b`):
 - The file message (`do4.k`): the same layout with sub-command 46, the file name as the
   title, no thumbnail and an empty action. Params hold `fileSize` (as text), `checksum`,
   `fileExt`, `tWidth`, `tHeight`, `duration`, `fType` (1) and `fdata`. The upload answer
-  has the address in `data.org`.
+  has the address in `data.org`. The bytes zrust sends match `oxv.B3`. A file to My Cloud is built
+  the same way, with 204278670 as the recipient. The code that reads a received file (`do4.m`, `j84`,
+  `ChatRowFile`) needs no field that zrust leaves out, and My Cloud's file tab takes every message of
+  the file type (`fm1`).
 - The video message (`tp4.k`): the photo layout with sub-command 44 and an empty title.
   Params hold `duration` (milliseconds, cut to whole seconds), `video_width`,
   `video_height`, the same two as `video_original_...`, `video_rotation`, `fileSize` and
@@ -376,8 +403,6 @@ From ZolaKit only, so unproven for an Android session:
 - The address `https://photo.talk.zing.vn/api/v1/video/upload-config` and its
   `session_key` header. The APK gets the address from its settings (`uploadConfig`)
   and names that host only for stories.
-- The values: `numOfFiles` 0, `subCmd` 10, `httpVer` 1, `uploadFeature` 0 for a photo
-  to a person and 4 to a group and 2 for a video or file, `destType` 3 and 6.
 - Pieces of 2 MB numbered from 1, the names inside `data`, `crc` as the CRC32 of the
   piece, and `x-md-hv` with version 1 and the CRC32 of the whole file on each piece.
 - The group message: command 201 without the prefix. My Cloud: the same as one-to-one.

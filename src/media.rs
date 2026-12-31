@@ -12,6 +12,7 @@ use md5::{Digest, Md5};
 use serde_json::{Map, Value, json};
 
 use crate::{
+    history::MY_CLOUD,
     mobile::{
         CLIENT_TYPE, ChatSession, MobileClient, ZALO_API_KEY, ZALO_APP_VERSION, bad_answer,
         decode_chat_data, encrypt_params, extract_field, extract_text, generate_sig, is_zalo_url,
@@ -231,6 +232,7 @@ impl MobileClient {
         media: &mut Media,
         progress: impl Fn(u64, u64),
     ) -> Result<Uploaded, String> {
+        log::info!("Upload to {}", address.host_str().unwrap_or("?"));
         media.source.rewind().map_err(unreadable)?;
         let total = media.size.div_ceil(PIECE_BYTES);
         let mut sent = 0;
@@ -254,6 +256,7 @@ impl MobileClient {
             sent += piece.len() as u64;
             progress(sent, media.size);
             if let Some(uploaded) = uploaded(&answer) {
+                log::info!("Upload answer: {}", answer_shape(&answer));
                 return Ok(uploaded);
             }
             last = answer;
@@ -292,10 +295,12 @@ async fn upload_answer(
 }
 
 fn config_params(file_id: i32, thread_id: i64, is_group: bool, media: &Media) -> Value {
+    // The APK's numbers. Zalo accepted a file uploaded as a video (2), but its own app did not show it.
     let (feature, width, height) = match media.kind {
-        Kind::Photo { width, height } => (if is_group { 4 } else { 0 }, width, height),
+        Kind::Photo { width, height } if is_group => (5, width, height),
+        Kind::Photo { width, height } => (if thread_id == MY_CLOUD { 9 } else { 0 }, width, height),
         Kind::Video { width, height, .. } => (2, width, height),
-        Kind::File { .. } => (2, 0, 0),
+        Kind::File { .. } => (if is_group { 12 } else { 11 }, 0, 0),
     };
     json!({
         "cliFileId": file_id,
@@ -303,7 +308,7 @@ fn config_params(file_id: i32, thread_id: i64, is_group: bool, media: &Media) ->
         "clientVersion": ZALO_APP_VERSION,
         "uploadFeature": feature,
         "numOfFiles": 0,
-        "subCmd": 10,
+        "subCmd": 0,
         "key": file_id,
         "httpVer": 1,
         "destId": thread_id as i32, // the APK sends 32 bits too
@@ -383,7 +388,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// Keys only, and for a link its host: the rest of a link names the file.
-fn answer_shape(answer: &Value) -> String {
+pub fn answer_shape(answer: &Value) -> String {
     let field = |(key, value): (&String, &Value)| match value {
         Value::String(text) => match reqwest::Url::parse(text) {
             Ok(url) => format!("{key}=link on {}", url.host_str().unwrap_or("?")),
@@ -553,15 +558,19 @@ mod tests {
 
     #[test]
     fn the_config_request_names_the_chat() {
-        let single = config_params(7, 204_278_670, false, &photo());
-        assert_eq!(single["destId"], 204_278_670);
+        let single = config_params(7, 42, false, &photo());
+        assert_eq!((&single["destId"], &single["subCmd"]), (&json!(42), &json!(0)));
         assert_eq!((&single["uploadFeature"], &single["destType"]), (&json!(0), &json!(3)));
         assert_eq!((&single["cliFileId"], &single["key"], &single["fileSize"]), (&json!(7), &json!(7), &json!(3)));
         let group = config_params(7, 9, true, &photo());
-        assert_eq!((&group["uploadFeature"], &group["destType"]), (&json!(4), &json!(6)));
+        assert_eq!((&group["uploadFeature"], &group["destType"]), (&json!(5), &json!(6)));
+        let cloud = config_params(7, MY_CLOUD, false, &photo());
+        assert_eq!((&cloud["uploadFeature"], &cloud["destId"]), (&json!(9), &json!(MY_CLOUD)));
         let file = Media { name: "a.pdf".to_string(), kind: Kind::File { md5: String::new() }, ..photo() };
-        let file = config_params(7, 9, true, &file);
-        assert_eq!((&file["uploadFeature"], &file["fileName"]), (&json!(2), &json!("a.pdf")));
+        for (chat, is_group, feature) in [(42, false, 11), (MY_CLOUD, false, 11), (9, true, 12)] {
+            let file = config_params(7, chat, is_group, &file);
+            assert_eq!((&file["uploadFeature"], &file["fileName"]), (&json!(feature), &json!("a.pdf")));
+        }
     }
 
     #[test]

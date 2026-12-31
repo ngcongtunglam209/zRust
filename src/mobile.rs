@@ -2149,6 +2149,9 @@ fn parse_chat_item(
         .or_else(|| map_text(item_object, &["fromD", "dName"]))
         .unwrap_or_default();
     let is_self = from_uid > 0 && from_uid == self_uid;
+    if is_self && kind == "share.file" {
+        log::info!("Stored file message: {}", file_message_shape(inner));
+    }
     let is_group = group_ids.contains(&to_id)
         || value_to_i64(inner.get("isGroup").unwrap_or(&Value::Null)).unwrap_or(0) == 1
         || item_object
@@ -2179,6 +2182,19 @@ fn parse_chat_item(
         kind,
         picture,
     })
+}
+
+/// Keys, lengths and hosts only, to compare a file sent by zrust with one sent by Zalo's own app.
+// shortcut: written at every reload, remove it when Zalo's own app shows zrust's files.
+fn file_message_shape(message: &Map<String, Value>) -> String {
+    let object = |value: &Value| match value {
+        Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
+        value => value.clone(),
+    };
+    let attachment = object(message.get("attach").unwrap_or(&Value::Null));
+    let params = object(&attachment["params"]);
+    let shape = crate::media::answer_shape;
+    format!("{}; attach: {}; params: {}", shape(&Value::Object(message.clone())), shape(&attachment), shape(&params))
 }
 
 /// Address of the photo or sticker described by `attachment`, an object or its JSON text.
@@ -2950,6 +2966,19 @@ mod tests {
             &[],
         );
         assert_eq!(messages[0].picture, sticker(23456));
+    }
+
+    #[test]
+    fn the_shape_of_a_file_message_hides_what_is_in_it() {
+        let message = json!({
+            "fromD": "Secret name",
+            "attach": r#"{"title":"secret.pdf","href":"https://f1.dlmd.me/secret","params":"{\"fileExt\":\"pdf\"}"}"#,
+        });
+        assert_eq!(
+            file_message_shape(message.as_object().unwrap()),
+            "attach=str(90), fromD=str(11); attach: href=link on f1.dlmd.me, params=str(17), title=str(10); params: fileExt=str(3)"
+        );
+        assert!(file_message_shape(&Map::new()).ends_with("attach: not an object; params: not an object"));
     }
 
     #[test]
