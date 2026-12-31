@@ -3050,7 +3050,7 @@ fn map_text(object: &Map<String, Value>, keys: &[&str]) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-fn i64_field(value: &Value, keys: &[&str]) -> Option<i64> {
+pub fn i64_field(value: &Value, keys: &[&str]) -> Option<i64> {
     let object = value.as_object()?;
     map_i64(object, keys)
 }

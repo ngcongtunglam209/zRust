@@ -1,6 +1,7 @@
 mod app_core;
 mod backup;
 mod bridge;
+mod call;
 mod events;
 mod history;
 mod media;
