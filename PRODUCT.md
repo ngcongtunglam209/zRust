@@ -37,26 +37,25 @@ Works today:
 - Unread markers in the inbox, tracked only on the phone and never reported to Zalo.
 - Live updates while the app is on screen. Only when they are down or loading fails, the inbox shows a Refresh button and an open chat says so.
 - Opening a photo full screen, without zoom.
-- Copying a message, and showing the full address of a link in it. Links are not opened.
+- Copying a message, and opening a link after its full address is shown.
 - Sending text. A message counts as sent only when Zalo confirms it; otherwise the draft stays and the app never resends by itself.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 
-Only in the Kotlin interface, and not tried with Zalo: read-only profiles. Another person's phone number is never shown.
+Written, but not tried with Zalo: read-only profiles. Another person's phone number is never shown.
 
-Not available today: background notifications (the Kotlin interface has them, off by default, but not tried with Zalo), sending anything other than text (the Kotlin interface has buttons for photos, videos, files and stickers, but none of it has been tried with Zalo), older one-to-one history from the server, QR or SMS sign-in, registration, password reset. Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
+Not available today: background notifications (written, off by default, but not tried with Zalo), sending anything other than text (there are buttons for photos, videos, files and stickers, but only a small file to My Cloud has been proven), older one-to-one history from the server, QR or SMS sign-in, registration, password reset. Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
 
 Constraints:
-- Android 8.0 or later, arm64 only. Rust with a Slint UI; no Java or Kotlin code. A Kotlin interface that may replace the Slint one is being written in `android/`.
+- Android 8.0 or later, arm64 only. A Rust core with a Kotlin (Jetpack Compose) interface.
 - Zalo's protocol is undocumented and can change. Zalo may restrict accounts that use third-party clients, and users must be told this.
 - Zalo allows one chat socket per session, and one phone app per account: the later sign-in ends the other one, in both directions.
 - Saved messages are unencrypted in the app's private storage. "Log out" asks Zalo to end the session and lets the user keep or delete them. Zalo has not yet accepted that request in a live try, so the app says when the session may still be active.
 - When a group hides its members, ordinary members see only the owner, the admins and themselves.
-- Interface language: Vietnamese and English. Only English exists today, so text must become translatable and layouts must fit both.
+- Distributed as releases on GitHub, signed with the project's release key. An APK from `build.ps1` or from the Actions of a commit has a debug key and is not for distribution.
+- Interface language: Vietnamese and English. The interface has both; the core's status and error texts and the previews such as "[Photo]" are English only.
 
 Undecided:
 - Which missing features come first on the way to a main chat app.
-- How the app will be distributed. The current APK is signed with a local debug key and is not for distribution.
-- How the interface language is chosen.
 
 ## Brand Commitments
 
@@ -68,7 +67,7 @@ Undecided:
 
 - `README.md`: a real-account sign-in and inbox load, tested on a Samsung SM-G998U (Android 15).
 - `APK_ANALYSIS.md`: protocol findings and live observations.
-- `ui/app.slint`: the current interface and its English text.
+- `android/src/main/`: the current interface; its texts are in `res/values` and `res/values-vi`.
 
 There are no testimonials, user numbers, user research, security audit or press. Do not invent them. Use made-up names and messages in mockups, never real friends or chats.
 
@@ -82,4 +81,4 @@ There are no testimonials, user numbers, user research, security audit or press.
 
 ## Accessibility & Inclusion
 
-Undecided: no required standard has been set. The code has screen-reader labels for conversations, messages, pictures and challenge choices; keep them. They probably do not reach TalkBack, because Slint 1.18.1's Android backend has no accessibility code. This has not been tested on a phone.
+Undecided: no required standard has been set. The code has screen-reader labels for conversations, messages, pictures and challenge choices; keep them. TalkBack has not been tested on a phone.

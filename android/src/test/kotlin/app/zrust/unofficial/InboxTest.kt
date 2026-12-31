@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InboxTest {
-    /** The same cases as `title_search` in src/mobile.rs. */
     @Test
     fun search() {
         assertTrue(titleMatches("Gia Đình", " "))

@@ -1,8 +1,8 @@
 # zrust
 
-An unofficial Zalo client for Android, written in Rust with a [Slint](https://slint.dev) UI. It has only chat, and no trackers.
+An unofficial Zalo client for Android, with a Rust core and a Kotlin interface. It has only chat, and no trackers.
 
-*Ứng dụng Zalo không chính thức cho Android, viết bằng Rust. Chỉ có trò chuyện, không có quảng cáo hay trình theo dõi. Giao diện hiện chỉ có tiếng Anh.*
+*Ứng dụng Zalo không chính thức cho Android, viết bằng Rust và Kotlin. Chỉ có trò chuyện, không có quảng cáo hay trình theo dõi. Giao diện có tiếng Việt và tiếng Anh, nhưng thông báo trạng thái và lỗi vẫn bằng tiếng Anh.*
 
 > [!WARNING]
 > zrust is not affiliated with or endorsed by Zalo or VNG. Zalo's protocol is undocumented and can change, and Zalo may restrict accounts that use third-party clients. Use an account you can afford to lose.
@@ -12,7 +12,7 @@ zrust is an early build. It can replace the official app for reading and sending
 ## No trackers
 
 - No ads, analytics, crash reporting or telemetry, and no calls to Zalo's logging hosts.
-- zrust connects only to the Zalo servers used for sign-in and chat. The one exception is GitHub, and only when you tap "Check for updates" in the [Kotlin interface](#updates): GitHub then sees your IP address and that you use zrust.
+- zrust connects only to the Zalo servers used for sign-in and chat. The one exception is GitHub, and only when you tap "Check for updates" in the [Account screen](#updates): GitHub then sees your IP address and that you use zrust.
 - Zalo requires a device ID at sign-in. zrust sends a random one, not your phone's advertising ID or IMEI. The other device details it sends are random or fixed.
 - No "received" or "seen" receipts are sent.
 
@@ -33,7 +33,7 @@ This comes from reading the decompiled Zalo for Android 26.12.02 (build 26120291
 | Location | Code that sends the position, cell tower and Wi-Fi access point without asking, every 6 hours by default, if the location permission is granted | No location permission |
 | Wi-Fi | Code that records the network's name and the names of nearby networks when the network changes | Not read |
 | Contacts | Uploads names and phone numbers | No contacts permission |
-| Permissions | 76 | Internet only. The Kotlin interface adds three for notifications and one to install its own updates |
+| Permissions | 76 | Internet access, three for notifications and one to install its own updates |
 
 Not found in Zalo's app: the Facebook SDK, AppsFlyer, Adjust and Sentry. Whether message text enters any of these logs was not checked.
 
@@ -52,7 +52,7 @@ Reading:
 
 - Recent conversations: one-to-one chats, groups and My Cloud, with the time of the last message. You can search them by name.
 - Unread conversations have a bold title and a dot. zrust keeps track of this only on the phone: opening a chat here does not mark it as read in Zalo's own apps, and reading it there does not clear the dot here, but answering there does.
-- Messages with times and day separators. Photos and stickers are shown, and a tap opens a photo full screen; files, voice and video are only labelled. Hold a message to copy its text; tap a link to see its full address and copy it.
+- Messages with times and day separators. Photos and stickers are shown, and a tap opens a photo full screen; files, voice and video are only labelled. Hold a message to copy its text; tap a link to see its full address, then copy or open it.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 - Older one-to-one messages, restored from a message backup made in Zalo's own app. Backups protected by your Zalo account need no code; a 6-digit PIN or 64-character code is asked for. Their photos are only labelled, and hidden chats are skipped.
 - Group members, with the owner and admins marked.
@@ -66,17 +66,19 @@ Sending:
 
 Display:
 
-- Light or dark theme, accent colour and text size follow the phone's settings.
+- Light or dark theme, accent colour (from Android 12), text size and language follow the phone's settings. The interface is in Vietnamese and English.
 
 ## What does not work
 
-- Notifications, or anything else while the app is in the background. The [Kotlin interface](#kotlin-interface-in-progress) can do this, but it has not been tried with Zalo.
+- [Notifications](#notifications): the switch is there, but they have not been tried with Zalo. Without them, nothing happens while the app is in the background.
 - Sending voice.
-- Sending photos, videos, files and stickers. Only the [Kotlin interface](#kotlin-interface-in-progress) has buttons for these, and none of it has been tried with Zalo.
-- Opening links, files, voice and video.
+- Sending photos, videos, files and stickers: the buttons are there, but only a file under 1 MB to My Cloud has been tried with Zalo. It arrived.
+- Profiles: the screens are there, but have not been tried with Zalo. Yours opens from the Account screen, another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here.
+- Opening files, voice and video.
 - Older one-to-one messages without a backup, because Zalo's servers do not hand these out. A backup protected by a Google account cannot be restored.
 - Sign-in by QR code or SMS code, registration and password reset.
-- Vietnamese interface text and TalkBack support.
+- Status and error texts, and previews such as "[Photo]", in Vietnamese. They are English in both languages.
+- TalkBack: the screens have labels for it, but it has not been tried on a phone.
 
 Known limits:
 
@@ -84,10 +86,32 @@ Known limits:
 - Zalo refused the first log-out request tried on a real account. The request has been corrected since and not tried again, so the app tells you when Zalo did not confirm a log-out.
 - Zalo may refuse a device it does not trust, or ask for a check zrust does not know. The app then shows Zalo's error and you start over.
 
+## Notifications
+
+zrust can notify you of new messages. This is off until you turn it on in the Account screen, because zrust then stays connected to Zalo all the time:
+
+- It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
+- A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
+- There is no Google push service. After a restart of the phone or an update of zrust, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
+- Conversations muted in Zalo stay silent, even when someone mentions you there. zrust reads the list each time it connects, so a change made elsewhere can take until the next connection. If the list cannot be read, muted conversations notify too.
+- Signing in to zrust signs Zalo's own phone app out, so zrust is then the only app that can notify you on the phone.
+- You can reply in the notification, unless the sender is hidden. If the reply is not sent, a notification says so and the text is in the draft of that conversation; zrust never sends it again by itself. A draft is lost when zrust ends.
+- No receipts are sent, and a tap opens zrust, not the conversation.
+
+## Updates
+
+The Account screen shows the installed version and has a "Check for updates" button. zrust contacts GitHub only when you tap it, and again when you tap the download button. It sends no account or device details, but GitHub sees your IP address.
+
+- The newest [release](../../releases) of this repository is offered if its version is higher. The download is checked against the SHA-256 that GitHub gives for it, and Android asks you before it installs anything. The first time, Android also wants you to allow zrust to install apps.
+- Android accepts an update only if it is signed with the same key as the installed app. The releases are signed with the key whose certificate has this SHA-256; `apksigner verify --print-certs zrust.apk` shows it:
+
+  `39:D5:92:85:09:D2:D8:74:90:80:EB:E7:50:9A:84:4C:69:B7:B7:D0:A1:5C:C9:B1:F8:3B:B2:FB:E3:1C:55:ED`
+- An APK that you built yourself, or took from Actions, has another key. To change to a release, you have to remove zrust first, which deletes its sign-in and saved messages.
+
 ## Requirements
 
 - Android 8.0 or later on an arm64 phone.
-- There is no released APK yet. When there is one, it is under [Releases](../../releases). Until then, build it yourself, or take the test build of a commit on `main` from its run under [Actions](../../actions/workflows/build.yml) (GitHub sign-in needed); the one named `zrust-kotlin` has the new interface. Each of those is signed with a new debug key, so it cannot update an earlier install.
+- An APK from [Releases](../../releases). If there is none yet, or you want a newer commit, build it yourself or take the test build of a commit on `main` from its run under [Actions](../../actions/workflows/build.yml) (GitHub sign-in needed). Each of those test builds is signed with a new debug key, so it cannot update an earlier install.
 
 ## Build
 
@@ -96,7 +120,7 @@ The build script is for Windows and PowerShell. It expects these under `tools\`,
 | Folder | Contents |
 |---|---|
 | `tools\jdk` | A JDK (built with Eclipse Temurin 21) |
-| `tools\android-sdk` | Android SDK Platform 34 and Build-Tools 36.0.0 |
+| `tools\android-sdk` | Android SDK Platform 36 and Build-Tools 36.0.0 |
 | `tools\mingw64` | MinGW-w64 GCC (built with WinLibs 16.2.0) |
 | `tools\cmake`, `tools\ninja` | CMake and Ninja |
 | `tools\cargo-tools` | `cargo-apk2` |
@@ -108,7 +132,12 @@ It also needs Rust with the `aarch64-linux-android` target and Android NDK 27.2.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-The script builds the release APK, signs it and copies it to `dist\zrust.apk`. It creates a debug keystore in `signing\` if there is none, so that APK is signed with a debug key. Use your own keystore before giving the APK to anyone.
+The first build also downloads Gradle and the Android libraries and checks each file against the checksums in `android/gradle/`. The script runs the interface's tests and makes two APKs:
+
+- `dist\zrust.apk` is zrust.
+- `dist\zrust-test.apk` shows made-up conversations. It has no Rust core and no internet permission, and installs beside zrust.
+
+The script creates a debug keystore in `signing\` if there is none, so both APKs are signed with a debug key. Use your own keystore before giving an APK to anyone.
 
 Install it on a phone with USB debugging turned on:
 
@@ -116,48 +145,9 @@ Install it on a phone with USB debugging turned on:
 & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r .\dist\zrust.apk
 ```
 
-### Kotlin interface (in progress)
-
-`android/` holds a new interface for zrust, written in Kotlin with Jetpack Compose on top of the same Rust core. So far it has every screen of the Slint interface, and can also send photos, videos, files and stickers, but it has not been tried on a phone or with Zalo yet. The build above still makes the app with the Slint interface.
-
-It also shows profiles: your own from the Account screen, and another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here, and this has not been tried with Zalo yet.
-
-It can also notify you of new messages. This is off until you turn it on in the Account screen, because zrust then stays connected to Zalo all the time:
-
-- It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
-- A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
-- There is no Google push service. After a restart of the phone or an update of zrust, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
-- Conversations muted in Zalo stay silent, even when someone mentions you there. zrust reads the list each time it connects, so a change made elsewhere can take until the next connection. If the list cannot be read, muted conversations notify too.
-- Signing in to zrust signs Zalo's own phone app out, so zrust is then the only app that can notify you on the phone.
-- You can reply in the notification, unless the sender is hidden. If the reply is not sent, a notification says so and the text is in the draft of that conversation; zrust never sends it again by itself. A draft is lost when zrust ends.
-- No receipts are sent, and a tap opens zrust, not the conversation.
-
-#### Updates
-
-The Account screen shows the installed version and has a "Check for updates" button. zrust contacts GitHub only when you tap it, and again when you tap the download button. It sends no account or device details, but GitHub sees your IP address.
-
-- The newest [release](../../releases) of this repository is offered if its version is higher. The download is checked against the SHA-256 that GitHub gives for it, and Android asks you before it installs anything. The first time, Android also wants you to allow zrust to install apps.
-- Android accepts an update only if it is signed with the same key as the installed app. The releases are signed with the key whose certificate has this SHA-256; `apksigner verify --print-certs zrust.apk` shows it:
-
-  `39:D5:92:85:09:D2:D8:74:90:80:EB:E7:50:9A:84:4C:69:B7:B7:D0:A1:5C:C9:B1:F8:3B:B2:FB:E3:1C:55:ED`
-- An APK that you built yourself, or took from Actions, has another key. To change to a release, you have to remove zrust first, which deletes its sign-in and saved messages.
-
-#### Building it
-
-It needs the same tools and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\android\build.ps1
-```
-
-The script runs the interface's tests and makes two APKs:
-
-- `dist\zrust-kotlin.apk` is zrust with the new interface. It installs over the Slint app and keeps its data, because both have the same app ID, version and signing key.
-- `dist\zrust-kotlin-test.apk` shows made-up conversations. It has no Rust core and no internet permission, and installs beside zrust.
-
 ### Making a release
 
-The Kotlin app is released by pushing a tag. Set the new version, three numbers from 0 to 255, in `Cargo.toml`, build once so that `Cargo.lock` follows, and commit both. Then tag that commit; the text of the tag becomes the release notes, which the app shows as plain text:
+The app is released by pushing a tag. Set the new version, three numbers from 0 to 255, in `Cargo.toml`, build once so that `Cargo.lock` follows, and commit both. Then tag that commit; the text of the tag becomes the release notes, which the app shows as plain text:
 
 ```powershell
 git tag -a v0.2.0
@@ -177,11 +167,11 @@ cargo test
 
 They cover the password cipher, request signing and encryption, challenge and message parsing, saved messages and paging, message times, a chat-socket sign-in against a local fake server, and which actions the app refuses while it is busy or signed out.
 
-They do not cover `src/slint_ui.rs`, which is only compiled for Android, or anything that needs the real Zalo. That part is checked by building the APK and by hand on a phone.
+The interface's own tests run with `build.ps1`. Nothing here covers the app on a real phone or the real Zalo; that is checked by hand.
 
 ## How it works
 
-zrust is one native library with no Java or Kotlin code of its own. The Kotlin interface in `android/` is not part of it yet.
+zrust is a Rust library with a Kotlin interface, written with Jetpack Compose, on top of it.
 
 | File | Role |
 |---|---|
@@ -189,8 +179,8 @@ zrust is one native library with no Java or Kotlin code of its own. The Kotlin i
 | `src/socket.rs` | The chat socket used for live updates and sending |
 | `src/history.rs` | Messages kept on the phone |
 | `src/app_core.rs` | The state machine on top of the protocol code |
-| `src/slint_ui.rs` | The Slint side: the window, its callbacks and its lists |
-| `ui/app.slint` | The interface |
+| `src/bridge.rs`, `src/events.rs` | What the Kotlin interface calls, and the events it gets back |
+| `android/` | The interface; see [its README](android/README.md) |
 
 The protocol was read from Zalo's Android app, version 26.12.02 (version code `261202911`). zrust presents itself to Zalo as that app. The findings, request details and what was seen on a real account are in [APK_ANALYSIS.md](APK_ANALYSIS.md).
 
@@ -202,13 +192,13 @@ If an ad blocker blocks `centralized.zaloapp.com`, sign-in stops before the pass
 
 ## Tested on
 
-One phone, a Samsung SM-G998U with Android 15, and one real account. On it, sign-in with the friend check, the inbox, live one-to-one messages, sending to a one-to-one chat and a group, photos, stickers and an older group page have worked.
+One phone, a Samsung SM-G998U with Android 15, and one real account. On it, sign-in with the friend check, the inbox, live one-to-one messages, sending to a one-to-one chat and a group, photos, stickers and an older group page have worked. That was with the earlier Slint interface on the same Rust core; of the Kotlin interface, only opening it with a saved session and sending a small file to My Cloud have been tried on a phone.
 
 Not yet seen on a real account: the security question, the captcha, and a group message arriving live.
 
 ## Licence
 
-zrust is GPL-3.0-only, because it uses Slint under its GPL option. See [LICENSE](LICENSE).
+zrust is GPL-3.0-only. See [LICENSE](LICENSE).
 
 The two reference projects above and `vendor/zalo-proto` are MIT-licensed. Their notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

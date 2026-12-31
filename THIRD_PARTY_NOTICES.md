@@ -103,15 +103,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Slint
-
-The UI uses Slint 1.18.1 under its GPL-3.0-only option; the full GPL text is in
-[`LICENSE`](LICENSE). Slint is also offered by its authors under other licence
-terms; see <https://slint.dev/pricing> if a non-GPL build is needed.
-
 ## Kotlin interface
 
-The interface in `android/` is not part of the released app yet. Its APK contains AndroidX
+The APK contains AndroidX
 libraries with Jetpack Compose, the Kotlin standard library, Kotlin coroutines
 and serialization, Guava's `ListenableFuture` and JSpecify, all under
 Apache-2.0. Its tests use JUnit 4 (EPL-1.0)

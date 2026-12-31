@@ -5,7 +5,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
-/** The time today, `yesterday`, or the date, with the year only for another year. Same as `times::inbox`. */
+/** The time today, `yesterday`, or the date, with the year only for another year. */
 fun timeLabel(timeMs: Long, now: ZonedDateTime, yesterday: String): String {
     if (timeMs <= 0) return ""
     val time = Instant.ofEpochMilli(timeMs).atZone(now.zone)
@@ -18,11 +18,11 @@ fun timeLabel(timeMs: Long, now: ZonedDateTime, yesterday: String): String {
     return time.format(DateTimeFormatter.ofPattern(pattern))
 }
 
-/** Like `09:05`, or empty when the time is unknown. Same as `times::clock`. */
+/** Like `09:05`, or empty when the time is unknown. */
 fun clock(timeMs: Long): String =
     if (timeMs <= 0) "" else Instant.ofEpochMilli(timeMs).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
 
-/** `today`, `yesterday` or the date, or empty when the time is unknown. Same as `times::day`. */
+/** `today`, `yesterday` or the date, or empty when the time is unknown. */
 fun dayLabel(timeMs: Long, now: ZonedDateTime, today: String, yesterday: String): String {
     if (timeMs <= 0) return ""
     val day = Instant.ofEpochMilli(timeMs).atZone(now.zone).toLocalDate()

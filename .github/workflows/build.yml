@@ -23,14 +23,14 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # The same versions as build.ps1 and android/build.ps1 use on Windows.
+      # The same versions as build.ps1 uses on Windows.
       - name: Install the Android SDK parts
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH" # apksigner
 
       - name: Add the Android Rust target
         run: rustup target add aarch64-linux-android
@@ -43,34 +43,16 @@ jobs:
       # A new debug key on every run: the APK is for testing and cannot update an earlier build.
       - name: Make a debug keystore
         run: |
-          keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" \
+          mkdir signing # android/build.gradle.kts looks there
+          keytool -genkeypair -keystore signing/debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
             -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
-          mkdir signing && cp "$RUNNER_TEMP/debug.keystore" signing/ # android/build.gradle.kts looks there
-          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
-          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
 
-      - name: Build the release APK
-        env:
-          RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
-        run: cargo apk2 build --release --target aarch64-linux-android --lib
-
-      - name: Check the APK
-        run: |
-          apksigner verify --verbose target/release/apk/zrust.apk
-          sha256sum target/release/apk/zrust.apk
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: zrust-${{ github.sha }}
-          path: target/release/apk/zrust.apk
-          if-no-files-found: error
-
-      - name: Build the Rust core of the Kotlin app
+      - name: Build the Rust core
         env:
           RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
         run: |
-          cargo apk2 -- build --release --target aarch64-linux-android --lib --no-default-features --features kotlin-ui
+          cargo apk2 -- build --release --target aarch64-linux-android --lib
           mkdir -p android/build/rust/arm64-v8a
           cp target/aarch64-linux-android/release/libzrust.so android/build/rust/arm64-v8a/
 
@@ -82,10 +64,10 @@ jobs:
           echo "ANDROID_USER_HOME=$RUNNER_TEMP/android-home" >> "$GITHUB_ENV"
 
       # No Gradle cache: a full download on every run also proves that the list of checksums is complete.
-      - name: Test and build the Kotlin app
+      - name: Test and build the app
         run: ./android/gradlew -p android --no-daemon testDebugUnitTest assembleRelease
 
-      - name: Check the Kotlin APK
+      - name: Check the APK
         run: |
           grep -q '"hasOptedIn":false' "$ANDROID_USER_HOME/analytics.settings"
           apksigner verify --verbose android/build/outputs/apk/release/zrust-release.apk
@@ -93,7 +75,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: zrust-kotlin-${{ github.sha }}
+          name: zrust-${{ github.sha }}
           path: android/build/outputs/apk/release/zrust-release.apk
           if-no-files-found: error
 
@@ -110,9 +92,9 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: zrust-kotlin-${{ github.sha }}
+          name: zrust-${{ github.sha }}
 
-      - name: Sign and publish the Kotlin APK
+      - name: Sign and publish the APK
         env:
           GH_TOKEN: ${{ github.token }}
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
