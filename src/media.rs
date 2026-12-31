@@ -402,7 +402,18 @@ fn uploaded(answer: &Value) -> Option<Uploaded> {
     let address = |keys: &[&str]| {
         keys.iter()
             .filter_map(|key| extract_text(answer, &[key]))
-            .map(|link| picture_url("chat.photo", &json!({"href": link})))
+            .map(|link| {
+                let picture = picture_url("chat.photo", &json!({"href": link}));
+                if !picture.is_empty() {
+                    return picture;
+                }
+                // Files come back on the upload domain. zrust only passes the link on, it never loads it.
+                let link = link.trim().replacen("http://", "https://", 1);
+                let ours = reqwest::Url::parse(&link).is_ok_and(|url| {
+                    url.scheme() == "https" && url.host_str().is_some_and(|host| host.ends_with(UPLOAD_DOMAIN))
+                });
+                if ours { link } else { String::new() }
+            })
             .find(|link| !link.is_empty())
     };
     let url = address(&["hd", "org", "hdUrl", "normalUrl", "normal", "fileUrl", "url"])?;
@@ -613,6 +624,9 @@ mod tests {
         assert_eq!(no_thumb.thumb, no_thumb.url);
         assert_eq!(uploaded(&json!({"org": "https://example.com/a.jpg"})), None);
         assert_eq!(uploaded(&json!({"isFinish": 0})), None);
+        let file = uploaded(&json!({"org": "http://f1-zvc.dlmd.me/a"})).unwrap();
+        assert_eq!(file.url, "https://f1-zvc.dlmd.me/a");
+        assert_eq!(uploaded(&json!({"org": "https://dlmd.me.example.com/a"})), None);
         let shape = answer_shape(&json!({"fileUrl": "https://a.example.com/secret-name.pdf", "n": 1}));
         assert_eq!(shape, "fileUrl=link on a.example.com, n=value");
     }
