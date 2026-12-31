@@ -111,8 +111,8 @@ fun InboxScreen(state: AppState) {
                 lineHeight = 40.sp,
                 fontWeight = FontWeight.Bold,
             )
-            IconButton({ state.open(Screen.ACCOUNT) }, Modifier.size(48.dp)) {
-                Icon(Symbols.person, stringResource(R.string.account))
+            IconButton({ state.open(Screen.SETTINGS) }, Modifier.size(48.dp)) {
+                Icon(Symbols.settings, stringResource(R.string.settings))
             }
         }
         Text(

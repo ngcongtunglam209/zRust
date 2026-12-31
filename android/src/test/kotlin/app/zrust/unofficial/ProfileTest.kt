@@ -35,10 +35,10 @@ class ProfileTest {
         state.back()
         assertEquals(Screen.MEMBERS, state.screen)
 
-        state.open(Screen.ACCOUNT)
+        state.open(Screen.SETTINGS)
         state.openProfile(OWN_PROFILE, "made up")
         state.back()
-        assertEquals(Screen.ACCOUNT, state.screen)
+        assertEquals(Screen.SETTINGS, state.screen)
         assertEquals(listOf(7L, 7L, 8L, 0L), asked)
 
         state.onEvent(Event.SignedOut)

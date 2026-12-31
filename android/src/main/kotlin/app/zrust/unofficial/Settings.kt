@@ -1,6 +1,7 @@
 package app.zrust.unofficial
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,8 +27,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -37,7 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Restoring a backup and logging out. Notifications and updates have their own files. */
-class AccountState {
+class SettingsState {
     var loggingOut by mutableStateOf(false)
         private set
     var restoreOpen by mutableStateOf(false)
@@ -65,19 +68,23 @@ class AccountState {
 }
 
 @Composable
-fun AccountScreen(state: AppState) {
-    val account = state.accountPage
+fun SettingsScreen(state: AppState) {
+    val settings = state.settings
     var confirmLogOut by rememberSaveable { mutableStateOf(false) }
     val back = {
         when {
             confirmLogOut -> confirmLogOut = false
-            account.restoreOpen -> account.openRestore(false)
+            settings.restoreOpen -> settings.openRestore(false)
             else -> state.back()
         }
     }
     BackHandler(onBack = back)
     Column(Modifier.screenPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
-        TitleBar(stringResource(R.string.account), back)
+        TitleBar(stringResource(R.string.settings), back)
+        // Above the list, because it answers buttons in more than one part of it.
+        if (state.status.isNotEmpty() && !confirmLogOut) {
+            StatusText(state, Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        }
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
@@ -96,44 +103,59 @@ fun AccountScreen(state: AppState) {
                 WideButton(stringResource(R.string.stay_signed_in), { confirmLogOut = false })
                 return@Column
             }
+            Section(R.string.account)
             Text(
                 stringResource(R.string.signed_in_as, state.account.orEmpty()),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (state.status.isNotEmpty()) {
-                StatusText(state, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
             WideButton(stringResource(R.string.my_profile), { state.openProfile(OWN_PROFILE, state.account.orEmpty()) })
-            NotifySettings(state)
-            if (account.restoreOpen) Restore(state)
             WideButton(
-                stringResource(if (account.restoreOpen) R.string.cancel_restore else R.string.restore_backup),
-                { account.openRestore(!account.restoreOpen) },
-                enabled = !state.busy && !account.loggingOut,
-            )
-            WideButton(
-                stringResource(if (account.loggingOut) R.string.logging_out else R.string.log_out),
+                stringResource(if (settings.loggingOut) R.string.logging_out else R.string.log_out),
                 { confirmLogOut = true },
-                enabled = !account.loggingOut,
+                enabled = !settings.loggingOut,
             )
+            Section(R.string.notifications)
+            NotifySettings(state)
+            // A switch for "seen" receipts and an app lock would be a section here; neither is decided.
+            Section(R.string.backup)
+            if (settings.restoreOpen) Restore(state)
+            WideButton(
+                stringResource(if (settings.restoreOpen) R.string.cancel_restore else R.string.restore_backup),
+                { settings.openRestore(!settings.restoreOpen) },
+                enabled = !state.busy && !settings.loggingOut,
+            )
+            Section(R.string.updates)
             UpdateSettings(state.update)
+            Section(R.string.about)
+            for (text in listOf(R.string.no_trackers, R.string.contacts, R.string.account_warning)) Text(stringResource(text))
         }
     }
 }
 
+/** Starts a part of the settings. TalkBack can jump from one to the next. */
+@Composable
+private fun Section(@StringRes name: Int) {
+    Text(
+        stringResource(name),
+        Modifier.padding(top = 12.dp).semantics { heading() },
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
 @Composable
 private fun Restore(state: AppState) {
-    val account = state.accountPage
+    val settings = state.settings
     LaunchedEffect(Unit) {
-        account.needsCode = withContext(Dispatchers.IO) { state.core.backupNeedsCode() }
+        settings.needsCode = withContext(Dispatchers.IO) { state.core.backupNeedsCode() }
     }
-    val needsCode = account.needsCode ?: return
-    val ready = !state.busy && !account.loggingOut && (!needsCode || account.code.isNotBlank())
+    val needsCode = settings.needsCode ?: return
+    val ready = !state.busy && !settings.loggingOut && (!needsCode || settings.code.isNotBlank())
     // Zalo counts wrong codes, so a code is sent once and then forgotten.
     val restore = {
         if (ready) {
-            val code = account.code
-            account.openRestore(false)
+            val code = settings.code
+            settings.openRestore(false)
             state.core.restoreBackup(code)
         }
     }
@@ -141,8 +163,8 @@ private fun Restore(state: AppState) {
     Text(stringResource(R.string.restore_scope))
     if (needsCode) {
         OutlinedTextField(
-            value = account.code,
-            onValueChange = { account.code = it },
+            value = settings.code,
+            onValueChange = { settings.code = it },
             modifier = Modifier.fillMaxWidth(),
             enabled = !state.busy,
             label = { Text(stringResource(R.string.access_code)) },

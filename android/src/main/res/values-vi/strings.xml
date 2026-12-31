@@ -7,7 +7,7 @@
     <string name="loading">Đang tải cuộc trò chuyện</string>
     <string name="unread">chưa đọc</string>
     <string name="yesterday">Hôm qua</string>
-    <string name="account">Tài khoản</string>
+    <string name="settings">Cài đặt</string>
     <string name="refresh">Tải lại</string>
     <string name="refreshing">Đang tải…</string>
     <string name="back">Quay lại</string>
@@ -64,7 +64,13 @@
     <string name="birthday">Ngày sinh</string>
     <string name="nothing_shared">Giới tính và ngày sinh không được chia sẻ ở đây.</string>
 
-    <!-- Account -->
+    <!-- Settings -->
+    <string name="account">Tài khoản</string>
+    <string name="notifications">Thông báo</string>
+    <string name="backup">Sao lưu</string>
+    <string name="updates">Cập nhật</string>
+    <string name="about">Giới thiệu và quyền riêng tư</string>
+    <string name="contacts">zrust chỉ kết nối đến máy chủ của Zalo, và đến GitHub khi bạn kiểm tra hoặc tải về bản cập nhật.</string>
     <string name="restore_backup">Khôi phục bản sao lưu Zalo</string>
     <string name="cancel_restore">Hủy khôi phục</string>
     <string name="restore">Khôi phục</string>

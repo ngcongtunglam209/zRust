@@ -12,7 +12,7 @@ zrust is an early build. It can replace the official app for reading and sending
 ## No trackers
 
 - No ads, analytics, crash reporting or telemetry, and no calls to Zalo's logging hosts.
-- zrust connects only to the Zalo servers used for sign-in and chat. The one exception is GitHub, and only when you tap "Check for updates" in the [Account screen](#updates): GitHub then sees your IP address and that you use zrust.
+- zrust connects only to the Zalo servers used for sign-in and chat. The one exception is GitHub, and only when you tap "Check for updates" in the [Settings screen](#updates): GitHub then sees your IP address and that you use zrust.
 - Zalo requires a device ID at sign-in. zrust sends a random one, not your phone's advertising ID or IMEI. The other device details it sends are random or fixed.
 - No "received" or "seen" receipts are sent.
 
@@ -74,7 +74,7 @@ Display:
 - Sending voice.
 - Sending photos, videos, files and stickers: the buttons are there, but only a file under 1 MB to My Cloud has been tried with Zalo. It arrived.
 - Recalling a message: hold one of your own, but this has not been tried with Zalo. zrust asks first, says when Zalo refuses or does not confirm it, and sets no time limit of its own. A one-to-one message you just sent can be recalled only after Zalo has sent back its number. When someone else recalls a message, its text, picture and downloaded file are removed here too, but not what you saved.
-- Profiles: the screens are there, but have not been tried with Zalo. Yours opens from the Account screen, another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here.
+- Profiles: the screens are there, but have not been tried with Zalo. Yours opens from the Settings screen, another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here.
 - Downloading files and videos: the buttons are there, but this has not been tried with Zalo. Nothing is fetched before you tap "Download", and at most 100 MB. You can then save it where you like, or open it with another app. zrust only saves apps, scripts, web pages and certificates, because opening one can install or run something. What you do not save is deleted when zrust starts again or you log out.
 - Playing voice messages, and playing videos inside zrust.
 - Older one-to-one messages without a backup, because Zalo's servers do not hand these out. A backup protected by a Google account cannot be restored.
@@ -90,7 +90,7 @@ Known limits:
 
 ## Notifications
 
-zrust can notify you of new messages. This is off until you turn it on in the Account screen, because zrust then stays connected to Zalo all the time:
+zrust can notify you of new messages. This is off until you turn it on in the Settings screen, because zrust then stays connected to Zalo all the time:
 
 - It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
 - A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
@@ -102,7 +102,7 @@ zrust can notify you of new messages. This is off until you turn it on in the Ac
 
 ## Updates
 
-The Account screen shows the installed version and has a "Check for updates" button. zrust contacts GitHub only when you tap it, and again when you tap the download button. It sends no account or device details, but GitHub sees your IP address.
+The Settings screen shows the installed version and has a "Check for updates" button. zrust contacts GitHub only when you tap it, and again when you tap the download button. It sends no account or device details, but GitHub sees your IP address.
 
 - The newest [release](../../releases) of this repository is offered if its version is higher. The download is checked against the SHA-256 that GitHub gives for it, and Android asks you before it installs anything. The first time, Android also wants you to allow zrust to install apps.
 - Android accepts an update only if it is signed with the same key as the installed app. The releases are signed with the key whose certificate has this SHA-256; `apksigner verify --print-certs zrust.apk` shows it:
