@@ -222,6 +222,9 @@ commands! {
     Java_app_zrust_unofficial_RustCore_recall(thread_id: long, id: long) -> jboolean {
         core => core.recall(thread_id, id)
     }
+    Java_app_zrust_unofficial_RustCore_react(thread_id: long, id: long, emoji: text, on: flag) -> jboolean {
+        core => core.react(thread_id, id, &emoji, on)
+    }
     Java_app_zrust_unofficial_RustCore_loadStickerPacks() { core => core.load_sticker_packs() }
     Java_app_zrust_unofficial_RustCore_loadStickerPack(pack: int) -> jboolean {
         core => core.load_sticker_pack(pack)

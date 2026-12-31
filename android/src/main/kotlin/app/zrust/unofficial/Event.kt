@@ -60,8 +60,8 @@ sealed interface Event {
         val name: String?,
         val error: String?,
     ) : Event
-    /** `error` is null when Zalo confirmed the recall. An `Inbox` with the change follows. */
-    data class RecallDone(val threadId: Long, val error: String?) : Event
+    /** `error` is null when Zalo confirmed the recall or reaction. An `Inbox` with the change follows. */
+    data class ChangeDone(val threadId: Long, val error: String?) : Event
     /** All messages of the conversation. With an `error` there are none, and nothing changed. */
     data class Older(
         val threadId: Long,
@@ -155,7 +155,12 @@ data class Message(
     val canReply: Boolean = false,
     /** What this message replies to. */
     val quote: Quote? = null,
+    /** The most frequent first. */
+    val reactions: List<Reaction> = emptyList(),
 )
+
+/** `count` people, and the user is one of them if `mine`. */
+data class Reaction(val emoji: String, val count: Int, val mine: Boolean)
 
 /** `sender` can be empty. `text` is short, and for anything but text only its kind. */
 data class Quote(val sender: String, val text: String, val fromMe: Boolean)
@@ -219,7 +224,7 @@ fun readEvent(json: String, pixels: ByteArray): Event {
             name = event.text("name"),
             error = event.text("error"),
         )
-        "RecallDone" -> Event.RecallDone(event.getLong("thread_id"), event.text("error"))
+        "ChangeDone" -> Event.ChangeDone(event.getLong("thread_id"), event.text("error"))
         "Older" -> Event.Older(
             threadId = event.getLong("thread_id"),
             messages = event.getJSONArray("messages").objects(::message),
@@ -308,6 +313,7 @@ private fun message(json: JSONObject) = Message(
     canRecall = json.getBoolean("can_recall"),
     canReply = json.getBoolean("can_reply"),
     quote = json.optJSONObject("quote")?.run { Quote(getString("sender"), getString("text"), getBoolean("from_me")) },
+    reactions = json.getJSONArray("reactions").objects { Reaction(it.getString("emoji"), it.getInt("count"), it.getBoolean("mine")) },
 )
 
 private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)

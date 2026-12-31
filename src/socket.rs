@@ -31,7 +31,11 @@ const IDLE_LIMIT: Duration = Duration::from_secs(60);
 const CMD_AUTH: u16 = 1;
 const CMD_PING: u16 = 2;
 pub const CMD_MISSED: u16 = 121;
-/// Most messages Zalo puts in one `CMD_MISSED` answer.
+const CMD_REACTION: u16 = 1780;
+const CMD_MISSED_REACTIONS: u16 = 1782;
+const CMD_GROUP_REACTION: u16 = 1785;
+const CMD_MISSED_GROUP_REACTIONS: u16 = 1787;
+/// Most messages Zalo puts in one `CMD_MISSED` answer, and reactions in one frame.
 pub const MISSED_PAGE: usize = 50;
 
 #[derive(Clone)]
@@ -216,11 +220,12 @@ impl ChatSocket {
         Ok(())
     }
 
-    /// Asks for one-to-one messages newer than `after_id`; the answer is pushed as `CMD_MISSED`.
-    pub async fn request_missed(&mut self, after_id: i64, first: bool) -> Result<(), SocketError> {
+    /// Asks for what is newer than `after_id`; the answer is pushed with the same `cmd`. One-to-one
+    /// messages are `CMD_MISSED`, with the `sub_cmd` 1 for the first request and then 0.
+    pub async fn request_missed(&mut self, cmd: u16, sub_cmd: u8, after_id: i64) -> Result<(), SocketError> {
         let mut body = after_id.to_le_bytes().to_vec();
         body.push(MISSED_PAGE as u8);
-        self.send(CMD_MISSED, first as u8, 0, None, &body).await
+        self.send(cmd, sub_cmd, 0, None, &body).await
     }
 
     /// Sends a message; Zalo's receipt for it carries the returned sequence number.
@@ -315,6 +320,7 @@ pub struct OutgoingBody {
 /// No `Debug`: `body` can hold message text.
 pub struct Frame {
     pub cmd: u16,
+    pub sub_cmd: u8,
     pub seq: u32,
     pub code: i32,
     /// Answers one of our own frames, which has the same `seq`.
@@ -496,6 +502,7 @@ fn open_frame(wire_type: u8, body: Vec<u8>, key: &[u8]) -> Result<Frame, String>
     let id = plain.get(23..31).filter(|_| is_message).and_then(|id| id.try_into().ok());
     Ok(Frame {
         cmd: u16::from_le_bytes([cmd[0], cmd[1]]),
+        sub_cmd: plain.get(17).copied().unwrap_or(0),
         seq: u32_at(6).ok_or("short frame")?,
         code: u32_at(18).filter(|_| is_answer).unwrap_or(0) as i32,
         is_answer,
@@ -521,6 +528,10 @@ pub fn is_message_command(cmd: u16) -> bool {
             | 521
             | 600
             | 602..=605
+            | CMD_REACTION
+            | CMD_MISSED_REACTIONS
+            | CMD_GROUP_REACTION
+            | CMD_MISSED_GROUP_REACTIONS
             | 1991..=1993
             | 10109
             | 10207
@@ -540,7 +551,17 @@ pub fn is_recall_command(cmd: u16) -> bool {
 
 /// Commands that carry one-to-one messages. Zalo leaves these messages out of the inbox reload.
 pub fn is_one_to_one_command(cmd: u16) -> bool {
-    matches!(cmd, 101 | 113 | CMD_MISSED | 10109)
+    matches!(cmd, 101 | 113 | CMD_MISSED | CMD_REACTION | CMD_MISSED_REACTIONS | 10109)
+}
+
+/// Commands that bring what was missed, a page at a time.
+pub fn has_missed_pages(cmd: u16) -> bool {
+    matches!(cmd, CMD_MISSED | CMD_MISSED_REACTIONS | CMD_MISSED_GROUP_REACTIONS)
+}
+
+/// Commands that carry only reactions.
+pub fn is_reaction_command(cmd: u16) -> bool {
+    matches!(cmd, CMD_REACTION | CMD_MISSED_REACTIONS | CMD_GROUP_REACTION | CMD_MISSED_GROUP_REACTIONS)
 }
 
 #[cfg(test)]

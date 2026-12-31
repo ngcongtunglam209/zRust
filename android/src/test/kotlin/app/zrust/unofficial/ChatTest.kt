@@ -22,6 +22,10 @@ class ChatTest {
             calls.add("recall $threadId $id")
             return !refuses
         }
+        override fun react(threadId: Long, id: Long, emoji: String, on: Boolean): Boolean {
+            calls.add("react $threadId $id $emoji $on")
+            return !refuses
+        }
         override fun loadStickerPacks() {
             calls.add("packs")
         }
@@ -133,16 +137,30 @@ class ChatTest {
         chat.draft(1).edit { append("nháp") }
         chat.recall(message(5))
         assertTrue(chat.isBusy && !chat.sending)
-        state.onEvent(Event.RecallDone(1, "No"))
+        state.onEvent(Event.ChangeDone(1, "No"))
         assertFalse(chat.isBusy)
         assertEquals(SendFailure(1, "Nhóm 1", "No"), chat.failure)
         assertEquals(listOf(message(5)), chat.open!!.messages)
         assertEquals("nháp", chat.draft(1).text.toString())
         chat.recall(message(5)) // the user tries again
         assertNull(chat.failure)
-        state.onEvent(Event.RecallDone(1, null))
+        state.onEvent(Event.ChangeDone(1, null))
         assertNull(chat.failure)
         assertEquals(List(3) { "recall 1 5" }, calls)
+    }
+
+    @Test
+    fun aReactionIsAskedForOnceAndItsFailureIsShown() {
+        refuses = true
+        chat.react(message(5), "👍", true)
+        assertFalse(chat.isBusy)
+        refuses = false
+        chat.react(message(5), "👍", false)
+        assertTrue(chat.isBusy && chat.recalling == null)
+        state.onEvent(Event.ChangeDone(1, "No"))
+        assertFalse(chat.isBusy)
+        assertEquals(SendFailure(1, "Nhóm 1", "No"), chat.failure)
+        assertEquals(listOf("react 1 5 👍 true", "react 1 5 👍 false"), calls)
     }
 
     @Test

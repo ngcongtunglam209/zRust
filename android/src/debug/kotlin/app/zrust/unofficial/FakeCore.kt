@@ -53,7 +53,7 @@ const val FAKE_ACCOUNT = "a made-up account"
  * Refresh. The first sticker pack that is not built in fails once. With notifications on, a message
  * comes a few seconds after the app leaves the screen, each time in another conversation. Every fourth
  * one is for a muted group and must stay silent. One message is sent at a time, as by the real core.
- * Recalling a message with "refuse" in it is refused, and one with "silent" is not confirmed.
+ * Recalling a message with "refuse" in it is refused, and one with "silent" is not confirmed. A reaction to one with "refuse" fails too.
  * Chat 2 also has files and a video to download: by its name, one fails and one is refused, and the
  * big ones take a while.
  * The friends list fails the first time, works the second time, is empty the third time, and so on.
@@ -299,8 +299,26 @@ class FakeCore : Core {
                 "silent" in message.text -> "Zalo did not confirm the recall, so the others may still see this message."
                 else -> null
             }
-            emit(Event.RecallDone(threadId, error))
+            emit(Event.ChangeDone(threadId, error))
             if (error == null) takeBack(threadId, id)
+        }
+        return true
+    }
+
+    override fun react(threadId: Long, id: Long, emoji: String, on: Boolean): Boolean {
+        val message = conversations.first { it.id == threadId }.messages.find { it.id == id }
+        if (sending || message?.canReply != true) return false
+        sending = true
+        later {
+            sending = false
+            val refused = "refuse" in message.text
+            emit(Event.ChangeDone(threadId, if (refused) "Zalo refused or did not confirm this reaction." else null))
+            if (refused) return@later
+            val others = message.reactions.filter { it.emoji != emoji }
+            val count = (message.reactions.find { it.emoji == emoji }?.count ?: 0) + if (on) 1 else -1
+            val reactions = if (count > 0) others + Reaction(emoji, count, on) else others
+            change(threadId) { chat -> chat.copy(messages = chat.messages.map { if (it.id == id) it.copy(reactions = reactions) else it }) }
+            emit(Event.Inbox(conversations))
         }
         return true
     }

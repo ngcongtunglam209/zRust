@@ -5,7 +5,7 @@ use std::{collections::{HashMap, HashSet}, fs, io, path::Path};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    mobile::{AttachedFile, ChatMessage, Friend, RECALLED, ReadUpTo, Recall, UNKNOWN_CONTACT, shown_name},
+    mobile::{AttachedFile, ChatMessage, Friend, RECALLED, Reaction, ReadUpTo, Recall, UNKNOWN_CONTACT, shown_name},
     store::read_text,
 };
 
@@ -43,6 +43,9 @@ pub struct History {
     /// Read on another device up to a message that is not held yet, at most one per conversation.
     #[serde(default)]
     pub reads: Vec<ReadUpTo>,
+    /// By message ID. What was taken back stays, because Zalo can send the reaction again.
+    #[serde(default)]
+    pub reactions: HashMap<i64, Vec<Reaction>>,
 }
 
 /// Zalo's app pages back only in groups and My Cloud.
@@ -117,6 +120,46 @@ impl History {
         let mut messages = std::mem::take(&mut self.messages);
         self.hide_recalled(&mut messages);
         self.messages = messages;
+        self.forget_recalled_reactions();
+    }
+
+    /// Zalo repeats reactions that zrust never confirmed, so an older one never undoes a newer one.
+    // shortcut: a person who taps one emoji several times counts once, though Zalo counts every tap;
+    // keep the number if that is missed.
+    pub fn react(&mut self, reactions: Vec<Reaction>) {
+        for new in reactions {
+            let held = self.reactions.entry(new.message_id).or_default();
+            let same_person = |held: &Reaction| (held.thread_id, held.uid) == (new.thread_id, new.uid);
+            let is_old = held.iter().any(|held| {
+                same_person(held)
+                    && (held.emoji == new.emoji || held.emoji.is_empty())
+                    && held.ts_ms >= new.ts_ms
+            });
+            if is_old {
+                continue;
+            }
+            held.retain(|held| {
+                !same_person(held)
+                    || held.emoji != new.emoji && !new.emoji.is_empty()
+                    || held.ts_ms > new.ts_ms
+            });
+            held.push(new);
+        }
+        self.forget_recalled_reactions();
+    }
+
+    fn forget_recalled_reactions(&mut self) {
+        for recall in &self.recalled {
+            if let Some(reactions) = self.reactions.get_mut(&recall.id) {
+                reactions.retain(|reaction| reaction.thread_id != recall.thread_id);
+            }
+        }
+    }
+
+    pub fn reactions_to(&self, message: &ChatMessage) -> impl Iterator<Item = &Reaction> {
+        let reactions = self.reactions.get(&message.id).filter(|_| message.kind != RECALLED);
+        let thread_id = message.thread_id;
+        reactions.into_iter().flatten().filter(move |reaction| reaction.on && reaction.thread_id == thread_id)
     }
 
     /// Call for every message that is about to be added.
@@ -605,6 +648,43 @@ mod tests {
         load_latest(&mut history, messages(GROUP, 10..=10));
         history.settle_reads();
         assert!(unread(&history, GROUP));
+    }
+
+    #[test]
+    fn a_repeated_reaction_changes_nothing_and_a_recall_clears_them() {
+        let react = |uid, emoji: &str, on, ts_ms| {
+            vec![Reaction { thread_id: 9, message_id: 1, uid, emoji: emoji.into(), on, ts_ms }]
+        };
+        let mut history = History { uid: 1, ..History::default() };
+        history.add_pushed(messages(9, 1..=1));
+        let shown = |history: &History| {
+            let message = &history.messages[0];
+            history.reactions_to(message).map(|it| format!("{}{}", it.uid, it.emoji)).collect::<Vec<_>>()
+        };
+        history.react(react(2, "a", true, 10));
+        history.react(react(2, "b", true, 11));
+        history.react(react(3, "a", true, 12));
+        assert_eq!(shown(&history), ["2a", "2b", "3a"]);
+        history.react(react(2, "a", false, 13));
+        let before = history.clone();
+        history.react(react(2, "a", true, 10)); // sent again by Zalo
+        history.react(react(3, "a", true, 12));
+        assert!(history == before);
+        assert_eq!(shown(&history), ["2b", "3a"]);
+        history.react(react(2, "", false, 20));
+        history.react(react(2, "b", true, 11));
+        assert_eq!(shown(&history), ["3a"]);
+        history.react(react(2, "b", true, 21));
+        assert_eq!(shown(&history), ["3a", "2b"]);
+
+        // Someone in another chat can name any message.
+        history.react(vec![Reaction { thread_id: 8, ..react(4, "a", true, 30).remove(0) }]);
+        assert_eq!(shown(&history), ["3a", "2b"]);
+
+        history.recall(vec![Recall { thread_id: 9, id: 1, cli_id: 0, is_self: false, gone: false }]);
+        history.react(react(5, "a", true, 40));
+        assert!(shown(&history).is_empty());
+        assert!(history.reactions[&1].iter().all(|reaction| reaction.thread_id == 8));
     }
 
     #[test]

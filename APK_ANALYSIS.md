@@ -276,8 +276,8 @@ a group was answered the same way.
 
 ### Recall, delete, reply and reactions (read from the APK, 2026-12-31)
 
-Nothing here has been tried against Zalo. zrust uses the recall and the reply, and reads recalls,
-deletions and quotes; it does not send deletions, and has no reactions. Numbers are
+Nothing here has been tried against Zalo. zrust uses the recall, the reply and the reactions, and
+reads recalls, deletions, quotes and reactions; it does not send deletions. Numbers are
 little-endian. "Client ID" and "global ID" are those of the message acted on.
 
 **Recall** ("Thu hồi", `oxv.a3`; ZolaKit reads the same from the iOS app). Command 114 for
@@ -343,11 +343,25 @@ u16 length and bytes), time to live (i64). It arrives as an ordinary message wit
 - `partialQuote` (`pos`, `len`) marks a part of the text. zrust ignores it.
 
 **Reactions** (`oxv.E2`, `szg.x0`): command 1780 for a person, 1785 for a group, message type 2,
-asking for a receipt. The body is a message type (u16), a zero byte, six zero u16, then a u16
-length and JSON: `rType`, `rIcon`, `msgSender`, `rMsg: [{cMsgID, gMsgID, msgType}]`, `source`.
-`rType` -1 takes it back. `source`, and `insight` inside `rMsg`, look like usage tracking.
+asking for a receipt, sub-command 0, with a new client ID in the header. The body is the message type 55
+(u16), a zero byte, six zero u16, then a u16 length and JSON: `rType`, `rIcon`, `msgSender` (the author of
+the message, as text), `rMsg: [{cMsgID, gMsgID, msgType}]`, `source`. `rType` -1 takes back that
+`rIcon`, or all of the user's reactions if it is empty.
+
+- The first six (`hml`): `/-strong` 3, `/-heart` 5, `:>` 0, `:o` 32, `:-((` 2, `:-h` 20. ZolaKit
+  has `:-o` for the fourth. Any other emoji is its own `rIcon`; zrust shows those but does not send them.
+- `source` is the place in the app where the user tapped, and `insight` inside `rMsg` also only
+  describes the tap. The APK's own body for taking back (`szg.i`) has neither, and its reader
+  takes a missing `source` as 0, so zrust leaves both out. Whether the server accepts a new
+  reaction without `source` is unproven.
+- The APK counts every tap, so one person can give several of the same. zrust counts people.
+
 ZolaKit sends reactions to a person as command 113, sub-command 55, instead. They arrive with the
 same JSON as text in `attach.params`: commands 1780 and 1785, and 1782 and 1787 for missed ones.
+`fromU` is who reacted. With `hasMore` or 50 items the APK asks for the next page with the same command
+and sub-command, the last ID (i64) and 50 (`s1p.P0`). It also confirms each reaction with 1781 or
+1786; zrust does not, as it sends no receipts, so it expects Zalo to repeat them. The type `chat.reaction`
+exists in the ordinary lists too. Whether `femc`, `mfetch` and `preload` return old reactions is unknown.
 
 **What zrust does with them.** A recall counts only if `srcId` is its sender and the saved
 message is, like the recall, the user's own or not; saved messages do not say who sent them, so in a
@@ -356,7 +370,10 @@ stays as "Message recalled", or goes without a trace if `deleteMsg` is 1. A dele
 message removes it: for "only me" the sender must be the user, for everyone it must be the author
 or, in a group, anyone. `messages.json` keeps the IDs (`recalled`), so the original cannot come back
 from a later load or a backup. The deletion of a whole conversation is ignored and its shape logged
-once. Reactions are ignored. A reply shows the quoted author and up to 100 characters of `msg`, or only
+once. Reactions are kept by message in `messages.json`, with the ID of who reacted, which never reaches an
+event or a log. One that was taken back stays there as such, because Zalo can repeat the older one; the
+time decides. zrust's own counts as sent only by the rule for messages (type 4, code 0, same sequence
+number). A recall or deletion clears them. A reply shows the quoted author and up to 100 characters of `msg`, or only
 the kind; the address in `attach` is not kept. A recall or deletion also clears the text in quotes
 of that message. A reply needs both IDs and, in a group, the author's, so `messages.json` keeps that ID
 (`sender_id`).

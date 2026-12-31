@@ -62,6 +62,17 @@ const SENDER_KEYS: &[&str] = &["fromU", "uidFrom", "src", "si"];
 /// The kind of a recalled message. Zalo uses it for the notice that recalls one.
 pub const RECALLED: &str = "chat.undo";
 const DELETED: &str = "chat.delete";
+pub const REACTION: &str = "chat.reaction";
+
+/// The reactions a user can send: what is shown, and Zalo's code and number for it.
+const REACTIONS: [(&str, &str, i32); 6] = [
+    ("👍", "/-strong", 3),
+    ("❤️", "/-heart", 5),
+    ("😆", ":>", 0),
+    ("😮", ":o", 32),
+    ("😢", ":-((", 2),
+    ("😡", ":-h", 20),
+];
 
 static RUSTLS_PROVIDER: OnceLock<()> = OnceLock::new();
 
@@ -256,10 +267,24 @@ impl Recall {
     }
 }
 
+/// Someone put a reaction on a message, or took it back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub thread_id: i64,
+    pub message_id: i64,
+    /// Who did it.
+    pub uid: i64,
+    /// Empty when all of this person's reactions to the message were taken back.
+    pub emoji: String,
+    pub on: bool,
+    pub ts_ms: i64,
+}
+
 /// What a pushed frame brings.
 pub struct Pushed {
     pub messages: Vec<ChatMessage>,
     pub recalls: Vec<Recall>,
+    pub reactions: Vec<Reaction>,
     /// These also count items that are not shown.
     pub newest_id: i64,
     pub count: usize,
@@ -269,6 +294,7 @@ pub struct Pushed {
 pub struct OlderPage {
     pub messages: Vec<ChatMessage>,
     pub recalls: Vec<Recall>,
+    pub reactions: Vec<Reaction>,
     /// Lowest message ID in the page, also counting items that are not shown; `None` if it is empty.
     pub oldest_id: Option<i64>,
     pub has_more: bool,
@@ -1972,6 +1998,60 @@ pub fn parse_recalls(value: &Value, self_uid: i64, group_ids: &HashSet<i64>) -> 
     items.into_iter().flat_map(|item| parse_item_recalls(item, self_uid, group_ids)).collect()
 }
 
+/// The same for the reactions.
+pub fn parse_reactions(value: &Value, self_uid: i64, group_ids: &HashSet<i64>) -> Vec<Reaction> {
+    let mut items = Vec::new();
+    collect_chat_items(value, &mut items);
+    items.into_iter().flat_map(|item| parse_item_reactions(item, self_uid, group_ids)).collect()
+}
+
+fn parse_item_reactions(item: &Value, self_uid: i64, group_ids: &HashSet<i64>) -> Vec<Reaction> {
+    let read = || {
+        let inner = item.pointer("/text/data").unwrap_or(item);
+        let attach = json_object(inner.get("attach").or_else(|| item.get("attach"))?)?;
+        let params = json_object(attach.get("params")?)?;
+        let about = params.get("rMsg")?.as_array()?;
+        let notice = read_chat_item(item, self_uid, group_ids, &[]).filter(|notice| notice.sender_id > 0)?;
+        let on = map_i64(&params, &["rType"]) != Some(-1);
+        let emoji = match map_text(&params, &["rIcon"]) {
+            Some(icon) => reaction_emoji(&icon)?,
+            None if on => return None,
+            None => String::new(),
+        };
+        let reaction = |target: &Value| {
+            Some(Reaction {
+                thread_id: notice.thread_id,
+                message_id: i64_field(target, &["gMsgID"]).filter(|id| *id > 0)?,
+                uid: notice.sender_id,
+                emoji: emoji.clone(),
+                on,
+                ts_ms: notice.ts_ms,
+            })
+        };
+        Some(about.iter().filter_map(reaction).collect())
+    };
+    read().unwrap_or_default()
+}
+
+/// What is shown for a reaction. The sender chose it, so anything that is not an emoji is left out.
+fn reaction_emoji(icon: &str) -> Option<String> {
+    const VARIATION: char = '\u{fe0f}'; // some apps leave it out
+    let icon = icon.trim();
+    let known = REACTIONS.iter().find(|(emoji, code, _)| {
+        icon == *code || icon.trim_end_matches(VARIATION) == emoji.trim_end_matches(VARIATION)
+    });
+    if let Some((emoji, ..)) = known {
+        return Some(emoji.to_string());
+    }
+    if icon == ":-o" {
+        return Some("😮".to_string()); // from the iOS app
+    }
+    let is_part = |c: char| {
+        matches!(c, '0'..='9' | '#' | '*' | '©' | '®' | '\u{200d}') || c >= '\u{203c}' && !c.is_alphanumeric()
+    };
+    (!icon.is_ascii() && icon.chars().count() <= 16 && icon.chars().all(is_part)).then(|| icon.to_string())
+}
+
 fn parse_item_recalls(item: &Value, self_uid: i64, group_ids: &HashSet<i64>) -> Vec<Recall> {
     let Some(notice) = read_chat_item(item, self_uid, group_ids, &[]).filter(is_recall_notice) else {
         return Vec::new();
@@ -2060,15 +2140,20 @@ pub fn can_reply(message: &ChatMessage) -> bool {
     quote_property(message, 0).is_some()
 }
 
+/// The account ID of who wrote `message`.
+fn author(message: &ChatMessage, self_uid: i64) -> Option<i64> {
+    match message {
+        _ if message.is_self => Some(self_uid),
+        _ if message.is_group => Some(message.sender_id).filter(|id| *id > 0),
+        _ => Some(message.thread_id),
+    }
+}
+
 /// The property of a text that makes it a reply to `message`. As in the APK, except that attachments
 /// go without their details: the recipient's app then names the kind, or finds the original itself.
 pub fn quote_property(message: &ChatMessage, self_uid: i64) -> Option<Vec<u8>> {
     let kind = message_type(message)?;
-    let author = match message {
-        _ if message.is_self => self_uid,
-        _ if message.is_group => Some(message.sender_id).filter(|id| *id > 0)?,
-        _ => message.thread_id,
-    };
+    let author = author(message, self_uid)?;
     let text = if kind == 1 { message.text.as_bytes() } else { &[] };
     let mut property = vec![2];
     property.extend(u32::try_from(author).ok()?.to_le_bytes());
@@ -2143,6 +2228,24 @@ pub fn outgoing_recall(message: &ChatMessage, self_uid: i64) -> Option<OutgoingB
     body.extend(u32::from(message_type(message)?).to_le_bytes());
     body.extend(u32::try_from(self_uid).ok()?.to_le_bytes());
     Some(OutgoingBody { cmd: if message.is_group { 204 } else { 114 }, sub_cmd: 2, body })
+}
+
+/// The socket body that puts one of `REACTIONS` on a message or takes it back. Without the APK's `source`
+/// and `insight`: they only track usage, and its own body for taking back has neither.
+pub fn outgoing_reaction(message: &ChatMessage, self_uid: i64, emoji: &str, on: bool) -> Option<OutgoingBody> {
+    let (_, code, number) = REACTIONS.iter().find(|(shown, ..)| *shown == emoji)?;
+    let params = json!({
+        "rType": if on { *number } else { -1 },
+        "rIcon": code,
+        "msgSender": author(message, self_uid)?.to_string(),
+        "rMsg": [{"cMsgID": message.cli_id, "gMsgID": message.id, "msgType": message_type(message)?}],
+    })
+    .to_string();
+    let mut body = vec![55, 0, 0]; // message type as u16, then a byte and six u16 that are always 0
+    body.extend([0; 6 * 2]);
+    body.extend(u16::try_from(params.len()).ok()?.to_le_bytes());
+    body.extend(params.as_bytes());
+    Some(OutgoingBody { cmd: if message.is_group { 1785 } else { 1780 }, sub_cmd: 0, body })
 }
 
 /// `true` only if Zalo clearly says that it recalled the message, and an error if it refused.
@@ -2395,6 +2498,7 @@ pub fn parse_pushed(frame: &Frame, is_group: bool, self_uid: i64, crypt_key: &[u
             .filter_map(|item| parse_chat_item(item, self_uid, &no_groups, crypt_key))
             .collect(),
         recalls: items.iter().flat_map(|item| parse_item_recalls(item, self_uid, &no_groups)).collect(),
+        reactions: items.iter().flat_map(|item| parse_item_reactions(item, self_uid, &no_groups)).collect(),
         newest_id: items.iter().filter_map(chat_item_id).max().unwrap_or(0),
         count: items.len(),
     }
@@ -2442,9 +2546,15 @@ pub fn parse_older_page(
         .flat_map(|item| parse_item_recalls(item, self_uid, &group_ids))
         .map(|recall| Recall { thread_id: if is_group { thread_id } else { recall.thread_id }, ..recall })
         .collect();
+    let reactions = items
+        .iter()
+        .flat_map(|item| parse_item_reactions(item, self_uid, &group_ids))
+        .map(|reaction| Reaction { thread_id: if is_group { thread_id } else { reaction.thread_id }, ..reaction })
+        .collect();
     Ok(OlderPage {
         messages,
         recalls,
+        reactions,
         oldest_id: items.iter().filter_map(chat_item_id).filter(|id| *id > 0).min(),
         has_more: page
             .and_then(|page| page.get("hasMore"))
@@ -2490,14 +2600,15 @@ fn collect_chat_items<'a>(value: &'a Value, output: &mut Vec<&'a Value>) {
     }
 }
 
-/// `None` for what is not a message of its own, such as a recall.
+/// `None` for what is not a message of its own, such as a recall or a reaction.
 fn parse_chat_item(
     item: &Value,
     self_uid: i64,
     group_ids: &HashSet<i64>,
     crypt_key: &[u8],
 ) -> Option<ChatMessage> {
-    read_chat_item(item, self_uid, group_ids, crypt_key).filter(|message| !is_recall_notice(message))
+    read_chat_item(item, self_uid, group_ids, crypt_key)
+        .filter(|message| !is_recall_notice(message) && !message.kind.to_ascii_lowercase().contains("reaction"))
 }
 
 fn read_chat_item(
@@ -2526,8 +2637,7 @@ fn read_chat_item(
         .or_else(|| map_text(item_object, &["msgType"]))
         .unwrap_or_else(|| "webchat".to_string());
     let kind_lower = kind.to_ascii_lowercase();
-    if kind_lower.contains("reaction")
-        || kind_lower.contains("typing")
+    if kind_lower.contains("typing")
         || kind_lower.contains("delivered")
         || kind_lower.contains("seen")
     {
@@ -2938,6 +3048,7 @@ mod tests {
         let read = |cmd, body| {
             parse_reads(&Frame {
                 cmd,
+                sub_cmd: 0,
                 seq: 0,
                 code: 0,
                 is_answer: false,
@@ -3008,6 +3119,7 @@ mod tests {
 
         let answer = |code, body| Frame {
             cmd: 620,
+            sub_cmd: 0,
             seq: 2,
             code,
             is_answer: true,
@@ -3045,6 +3157,7 @@ mod tests {
     fn sticker_answers_are_read() {
         let answer = |code, body| Frame {
             cmd: 1411,
+            sub_cmd: 0,
             seq: 2,
             code,
             is_answer: true,
@@ -3349,7 +3462,7 @@ mod tests {
     }
 
     fn answer(cmd: u16, code: i32, body: Value) -> Frame {
-        Frame { cmd, seq: 1, code, is_answer: true, is_receipt: false, from: 0, to: 0, id: 0, body }
+        Frame { cmd, sub_cmd: 0, seq: 1, code, is_answer: true, is_receipt: false, from: 0, to: 0, id: 0, body }
     }
 
     #[test]
@@ -3471,6 +3584,65 @@ mod tests {
         assert_eq!(confirmed(204, 0, json!({"error_code": 0})), Ok(false));
         assert!(confirmed(114, 0, json!({"error_code": -105})).unwrap_err().contains("support"));
         assert!(confirmed(114, 5, json!({"error_code": 0})).unwrap_err().contains("refused"));
+    }
+
+    #[test]
+    fn reactions_are_read_from_loads_and_pushes() {
+        let item = |from: i64, to: i64, params: Value| {
+            let attach = json!({"params": params.to_string()});
+            json!({"text": {"type": "chat.reaction", "data":
+                {"id": "90", "cliMsgId": "91", "fromU": from.to_string(), "to": to.to_string(), "ts": "1700000000000", "attach": attach}}})
+        };
+        let params = |icon: &str, number: i64| {
+            json!({"rType": number, "rIcon": icon, "msgSender": "42", "rMsg": [{"cMsgID": 6, "gMsgID": 5, "msgType": 1}]})
+        };
+        let groups = HashSet::from([900]);
+        let read = |item: Value| {
+            let data = json!({"msg": [item]});
+            assert!(parse_chat_messages(&data, 42, &groups, &[]).is_empty());
+            parse_reactions(&data, 42, &groups)
+        };
+        let reaction = |thread_id, uid, emoji: &str, on| {
+            vec![Reaction { thread_id, message_id: 5, uid, emoji: emoji.to_string(), on, ts_ms: 1_700_000_000_000 }]
+        };
+        assert_eq!(read(item(7, 42, params("/-heart", 5))), reaction(7, 7, "❤️", true));
+        assert_eq!(read(item(42, 7, params("❤", 5))), reaction(7, 42, "❤️", true)); // on another device
+        assert_eq!(read(item(7, 900, params("🧑🏽‍💻", 9))), reaction(900, 7, "🧑🏽‍💻", true));
+        assert_eq!(read(item(7, 42, params("/-heart", -1))), reaction(7, 7, "❤️", false));
+        assert_eq!(read(item(7, 42, params("", -1))), reaction(7, 7, "", false));
+        for bad in ["", "hello", "xin chào", "1", &"❤️".repeat(20)] {
+            assert_eq!(read(item(7, 42, params(bad, 5))), []);
+        }
+        assert_eq!(read(item(7, 42, json!({"rIcon": ":>", "rMsg": [{"cMsgID": 6}]}))), []);
+
+        for (cmd, is_group, to) in [(1780, false, 42), (1787, true, 900)] {
+            let body = json!({"msg": [item(7, to, params(":-o", 32))], "hasMore": 1});
+            let frame = Frame { is_answer: false, ..answer(cmd, 0, body) };
+            let pushed = parse_pushed(&frame, is_group, 42, &[]);
+            assert_eq!(pushed.reactions, reaction(if is_group { 900 } else { 7 }, 7, "😮", true));
+            assert_eq!((pushed.messages.len(), pushed.newest_id), (0, 90));
+        }
+    }
+
+    #[test]
+    fn a_reaction_has_the_layout_of_the_apk_without_tracking() {
+        let data = json!({"msg": [{"id": 5, "cliMsgId": 6, "fromU": 8, "to": 900, "ts": 1, "msg": "hi"}]});
+        let message = parse_chat_messages(&data, 42, &HashSet::from([900]), &[]).remove(0);
+        let sent = |message: &ChatMessage, on| {
+            let out = outgoing_reaction(message, 42, "❤️", on).unwrap();
+            assert_eq!(out.body[..15], [55, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(u16::from_le_bytes([out.body[15], out.body[16]]) as usize, out.body.len() - 17);
+            (out.cmd, out.sub_cmd, serde_json::from_slice::<Value>(&out.body[17..]).unwrap())
+        };
+        let params = |number: i64, author: &str| {
+            json!({"rType": number, "rIcon": "/-heart", "msgSender": author, "rMsg": [{"cMsgID": 6, "gMsgID": 5, "msgType": 1}]})
+        };
+        assert_eq!(sent(&message, true), (1785, 0, params(5, "8")));
+        assert_eq!(sent(&message, false), (1785, 0, params(-1, "8")));
+        let own = ChatMessage { thread_id: 7, is_group: false, is_self: true, ..message.clone() };
+        assert_eq!(sent(&own, true), (1780, 0, params(5, "42")));
+        assert!(outgoing_reaction(&message, 42, "🎉", true).is_none());
+        assert!(outgoing_reaction(&ChatMessage { id: 0, ..own }, 42, "❤️", true).is_none());
     }
 
     #[test]

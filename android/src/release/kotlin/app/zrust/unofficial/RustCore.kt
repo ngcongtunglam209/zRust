@@ -45,6 +45,7 @@ object RustCore : Core {
     ): Boolean
     external override fun sendSticker(threadId: Long, isGroup: Boolean, id: Int, pack: Int, kind: Int): Boolean
     external override fun recall(threadId: Long, id: Long): Boolean
+    external override fun react(threadId: Long, id: Long, emoji: String, on: Boolean): Boolean
     external override fun loadStickerPack(pack: Int): Boolean
     external override fun loadStickerPacks()
     external override fun loadPicture(url: String, maxSize: Int)

@@ -67,8 +67,8 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
                 "error": result.as_ref().err(),
             })
         }
-        UiEvent::RecallDone { thread_id, error } => {
-            json!({ "type": "RecallDone", "thread_id": thread_id, "error": error })
+        UiEvent::ChangeDone { thread_id, error } => {
+            json!({ "type": "ChangeDone", "thread_id": thread_id, "error": error })
         }
         UiEvent::Older { thread_id, result } => {
             let (messages, more, error) = match result {
@@ -141,7 +141,7 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
 mod tests {
     use super::*;
     use crate::{
-        app_core::{Conversation, FileInfo, Message, QuoteInfo},
+        app_core::{Conversation, FileInfo, Message, QuoteInfo, ReactionCount},
         mobile::{Choice, Friend, GroupMember, GroupMembers, Profile, Sticker},
     };
 
@@ -159,6 +159,7 @@ mod tests {
             can_recall: id == 5,
             can_reply: id == 5,
             quote: None,
+            reactions: Vec::new(),
         }
     }
 
@@ -173,7 +174,8 @@ mod tests {
         };
         let file = FileInfo { name: "Bản thảo.pdf".to_string(), size: 5_000_000_000, video: false };
         let quote = QuoteInfo { sender: "An Ví Dụ".to_string(), text: "[Photo]".to_string(), from_me: true };
-        let with_file = Message { file: Some(file), quote: Some(quote), ..message(6, "[File]") };
+        let reactions = vec![ReactionCount { emoji: "❤️".to_string(), count: 2, mine: true }];
+        let with_file = Message { file: Some(file), quote: Some(quote), reactions, ..message(6, "[File]") };
         let conversation = Conversation {
             id: 9_007_199_254_740_993, // does not fit a double
             is_group: true,
@@ -230,8 +232,8 @@ mod tests {
             UiEvent::UploadProgress { sent: 2_097_152, total: 5_000_000_000 },
             UiEvent::SendDone { thread_id: 7, text: "Đã gửi".to_string(), error: None },
             UiEvent::SendDone { thread_id: 7, text: "Chưa gửi".to_string(), error: Some("No".to_string()) },
-            UiEvent::RecallDone { thread_id: 7, error: None },
-            UiEvent::RecallDone { thread_id: 7, error: Some("No".to_string()) },
+            UiEvent::ChangeDone { thread_id: 7, error: None },
+            UiEvent::ChangeDone { thread_id: 7, error: Some("No".to_string()) },
             UiEvent::Older { thread_id: 7, result: Ok((vec![message(4, "Cũ")], true)) },
             UiEvent::Older { thread_id: 7, result: Err("No".to_string()) },
             UiEvent::Members(Ok(members)),

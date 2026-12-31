@@ -33,7 +33,7 @@ class EventTest {
             unread = true,
             loadsOlder = true,
             muted = true,
-            messages = listOf(hello, sending, hello.copy(id = 6, text = "[File]", file = file, canRecall = false, canReply = false, quote = quote)),
+            messages = listOf(hello, sending, hello.copy(id = 6, text = "[File]", file = file, canRecall = false, canReply = false, quote = quote, reactions = listOf(Reaction("❤️", 2, mine = true)))),
         )
         assertEquals(listOf(Event.Inbox(listOf(conversation))), all<Event.Inbox>())
         assertEquals(listOf(Event.Sending(7, sending)), all<Event.Sending>())
@@ -41,7 +41,7 @@ class EventTest {
             listOf(Event.SendDone(7, "Đã gửi", null), Event.SendDone(7, "Chưa gửi", "No")),
             all<Event.SendDone>(),
         )
-        assertEquals(listOf(Event.RecallDone(7, null), Event.RecallDone(7, "No")), all<Event.RecallDone>())
+        assertEquals(listOf(Event.ChangeDone(7, null), Event.ChangeDone(7, "No")), all<Event.ChangeDone>())
         assertEquals(
             listOf(
                 Event.Older(7, listOf(hello.copy(id = 4, text = "Cũ", canRecall = false, canReply = false)), true, null),
