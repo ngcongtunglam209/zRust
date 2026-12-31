@@ -188,18 +188,28 @@ class ChatState(private val core: Core) {
     }
 }
 
-/** A message with what the list needs: a key that no other row has, and the day if it differs from the row before. */
-class ChatRow(val message: Message, val key: Any, val day: String)
+/**
+ * A message with what the list needs: a key that no other row has, the day if it differs from the row
+ * before, and whether it is the first of several from the same person.
+ */
+class ChatRow(val message: Message, val key: Any, val day: String, val first: Boolean)
 
 /** Oldest first, like `messages`. */
 fun chatRows(messages: List<Message>, day: (Long) -> String): List<ChatRow> {
     val ids = HashSet<Long>()
     var withoutId = 0
     var lastDay = ""
+    var last: Message? = null
     return messages.map { message ->
         // A message has the ID 0 until Zalo sends it back, and several can wait for that.
         val key: Any = if (message.id != 0L && ids.add(message.id)) message.id else "no ID ${withoutId++}"
         val thisDay = day(message.tsMs)
-        ChatRow(message, key, if (thisDay == lastDay) "" else thisDay).also { lastDay = thisDay }
+        // Several people can be "Unknown contact".
+        val first = thisDay != lastDay || message.sender == UNKNOWN_CONTACT ||
+            last?.let { it.fromMe == message.fromMe && it.sender == message.sender } != true
+        ChatRow(message, key, if (thisDay == lastDay) "" else thisDay, first).also {
+            lastDay = thisDay
+            last = message
+        }
     }
 }

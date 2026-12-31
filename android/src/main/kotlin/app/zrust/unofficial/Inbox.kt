@@ -34,7 +34,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -152,26 +151,34 @@ fun InboxScreen(state: AppState) {
         if (shown.isEmpty() && inbox.conversations.isNotEmpty()) {
             Text(stringResource(R.string.no_match))
         }
-        // Messages come without the picture of a person, so it shows only once the friends list is held.
-        val friends = state.friends.list
-        val faces = remember(friends) { friends.orEmpty().associate { it.id to it.avatar } }
         LazyColumn(
             state = list,
             // Rows pass behind the navigation bar, and the last one stops above it or the keyboard.
             contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues(),
         ) {
             items(shown, key = { "${it.isGroup} ${it.id}" }) {
-                val avatar = if (it.isGroup) it.avatar else faces[it.id].orEmpty()
-                // Not for the rows that only pass by.
-                ConversationRow(it, now, loaded(state.pictures, avatar, afterMs = 300)) { state.openThread(it) }
+                ConversationRow(it, now, state)
             }
         }
     }
 }
 
+@Composable
+fun ConversationAvatar(state: AppState, item: Conversation, size: Dp) {
+    // Messages come without the picture of a person, so it shows only once the friends list is held.
+    val url = if (item.isGroup) item.avatar else state.friends.avatar(item.id)
+    val symbol = when {
+        item.isGroup -> Symbols.group
+        item.loadsOlder -> Symbols.myCloud // of the chats that are not groups, only My Cloud does
+        else -> null
+    }
+    // Not for the rows that only pass by.
+    Avatar(item.title, symbol, loaded(state.pictures, url, afterMs = 300), size)
+}
+
 /** TalkBack reads a row as one button: title, muted, unread, last message, time. */
 @Composable
-private fun ConversationRow(item: Conversation, now: ZonedDateTime, picture: ImageBitmap?, onClick: () -> Unit) {
+private fun ConversationRow(item: Conversation, now: ZonedDateTime, state: AppState) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val time = timeLabel(item.lastTsMs, now, stringResource(R.string.yesterday))
     val spoken = listOfNotNull(
@@ -183,7 +190,7 @@ private fun ConversationRow(item: Conversation, now: ZonedDateTime, picture: Ima
     ).joinToString()
     Column(
         Modifier
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button) { state.openThread(item) }
             .clearAndSetSemantics { contentDescription = spoken },
     ) {
         Row(
@@ -191,16 +198,7 @@ private fun ConversationRow(item: Conversation, now: ZonedDateTime, picture: Ima
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(
-                item.title,
-                when {
-                    item.isGroup -> Symbols.group
-                    item.loadsOlder -> Symbols.myCloud // of the chats that are not groups, only My Cloud does
-                    else -> null
-                },
-                picture,
-                AVATAR,
-            )
+            ConversationAvatar(state, item, AVATAR)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

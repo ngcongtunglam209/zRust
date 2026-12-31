@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -43,13 +44,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -132,10 +134,11 @@ private fun ChatTitle(state: AppState, thread: Conversation) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         BackButton(state::back)
         if (!thread.isGroup && thread.loadsOlder) { // My Cloud, which is no person
-            Title(thread.title, Modifier.weight(1f))
+            ConversationAvatar(state, thread, 40.dp)
+            Title(thread.title, Modifier.weight(1f).padding(start = 8.dp))
             return@Row
         }
-        Column(
+        Row(
             Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(8.dp))
@@ -148,16 +151,19 @@ private fun ChatTitle(state: AppState, thread: Conversation) {
                         state.open(Screen.MEMBERS)
                     }
                 }
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.Center,
+                .heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Title(thread.title)
-            Text(
-                stringResource(if (thread.isGroup) R.string.see_members else R.string.see_profile),
-                color = MaterialTheme.colorScheme.primary,
-                fontSize = 14.sp,
-            )
+            ConversationAvatar(state, thread, 40.dp)
+            Column {
+                Title(thread.title)
+                Text(
+                    stringResource(if (thread.isGroup) R.string.see_members else R.string.see_profile),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 14.sp,
+                )
+            }
         }
     }
 }
@@ -195,7 +201,7 @@ private fun Messages(state: AppState, thread: Conversation, modifier: Modifier, 
             Modifier.fillMaxSize(),
             list,
             reverseLayout = true,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Top), // few messages start at the top
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Top), // few messages start at the top
         ) {
             items(rows, key = { it.key }) { row -> MessageRow(row, state, onLink) }
             item(key = "older") { OlderNote(state.chat, thread) }
@@ -249,7 +255,7 @@ private fun OlderNote(chat: ChatState, thread: Conversation) {
 @Composable
 private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) {
     val fromMe = row.message.fromMe
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().padding(top = if (row.first) 6.dp else 0.dp)) {
         if (row.day.isNotEmpty()) {
             Text(
                 row.day,
@@ -261,6 +267,7 @@ private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) 
         }
         Bubble(
             row.message,
+            row.first,
             state,
             onLink,
             Modifier
@@ -272,7 +279,7 @@ private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) 
 }
 
 @Composable
-private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, modifier: Modifier) {
+private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (String) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
@@ -327,7 +334,7 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (message.sender.isNotEmpty()) {
+            if (first && message.sender.isNotEmpty()) {
                 Text(
                     message.sender,
                     color = colors.primary,
@@ -545,8 +552,9 @@ private fun MessageBox(state: AppState, threadId: Long) {
     val draft = chat.draft(threadId)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
         // Text needs the width, only one message is sent at a time, and only text can be a reply.
-        if (draft.text.isBlank() && !chat.isBusy && chat.replyTo == null) {
-            Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        val empty = draft.text.isBlank() && !chat.isBusy && chat.replyTo == null
+        if (empty) {
+            Row {
                 AttachButton(state.attach) {
                     focus.clearFocus()
                     state.stickers.close()
@@ -557,15 +565,20 @@ private fun MessageBox(state: AppState, threadId: Long) {
                 }) { Icon(Symbols.sticker, stringResource(R.string.stickers)) }
             }
         }
-        OutlinedTextField(
+        TextField(
             draft,
-            Modifier.weight(1f).onFocusChanged { if (it.isFocused) state.stickers.close() },
+            Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged { if (it.isFocused) state.stickers.close() },
             placeholder = { Text(stringResource(R.string.message)) },
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            shape = RoundedCornerShape(24.dp),
+            colors = filledFieldColors(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         )
-        Button(chat::send, Modifier.heightIn(min = 56.dp), enabled = !chat.isBusy && draft.text.isNotBlank()) {
-            Text(stringResource(if (chat.sending) R.string.sending else R.string.send))
+        if (!empty) {
+            FilledIconButton(chat::send, Modifier.size(48.dp), enabled = !chat.isBusy && draft.text.isNotBlank()) {
+                Icon(Symbols.send, stringResource(if (chat.sending) R.string.sending else R.string.send))
+            }
         }
     }
 }

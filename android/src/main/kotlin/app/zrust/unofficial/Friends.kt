@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,10 +44,14 @@ class FriendsState(private val core: Core) {
     /** Null until Zalo has sent it once. A load that fails keeps it. */
     var list by mutableStateOf<List<Friend>?>(null)
         private set
+    private val avatars by derivedStateOf { list.orEmpty().associate { it.id to it.avatar } }
     var error by mutableStateOf<String?>(null)
         private set
     var loading by mutableStateOf(false)
         private set
+
+    /** Empty if the person has none, is no friend, or the list is not held. */
+    fun avatar(id: Long) = avatars[id].orEmpty()
 
     fun load() {
         if (loading) return

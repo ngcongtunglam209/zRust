@@ -21,6 +21,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +61,7 @@ object Symbols {
     val settings = symbol("M 3 7 L 13 7 M 18 7 L 21 7 M 15.5 9.5 A 2.5 2.5 0 1 0 15.5 4.5 A 2.5 2.5 0 1 0 15.5 9.5 M 3 17 L 6 17 M 11 17 L 21 17 M 8.5 19.5 A 2.5 2.5 0 1 0 8.5 14.5 A 2.5 2.5 0 1 0 8.5 19.5")
     val muted = symbol("M 6 17 L 6 11 A 6 6 0 0 1 18 11 L 18 17 L 20 19 L 4 19 Z M 10 22 L 14 22 M 3 3 L 21 21")
     val search = symbol("M 10.5 17 A 6.5 6.5 0 1 0 10.5 4 A 6.5 6.5 0 1 0 10.5 17 M 15.5 15.5 L 20.5 20.5")
+    val send = symbol("M 3.5 11 L 20.5 3.5 L 13 20.5 L 10.5 13.5 Z M 10.5 13.5 L 20.5 3.5")
     val back = symbol("M 20 12 L 5 12 M 11 6 L 5 12 L 11 18")
 
     fun symbol(path: String) = ImageVector.Builder(
@@ -96,6 +99,18 @@ fun Title(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun BackButton(onBack: () -> Unit) {
     IconButton(onBack, Modifier.size(48.dp)) { Icon(Symbols.back, stringResource(R.string.back)) }
+}
+
+/** For a text box without a line around it; it needs a round shape. */
+@Composable
+fun filledFieldColors(): TextFieldColors {
+    val box = MaterialTheme.colorScheme.surfaceContainer
+    return TextFieldDefaults.colors(
+        focusedContainerColor = box,
+        unfocusedContainerColor = box,
+        focusedIndicatorColor = Color.Transparent,
+        unfocusedIndicatorColor = Color.Transparent,
+    )
 }
 
 /** The core's latest message, red when it is an error. */

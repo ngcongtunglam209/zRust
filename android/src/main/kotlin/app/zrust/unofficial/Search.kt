@@ -16,7 +16,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
@@ -58,12 +57,7 @@ fun SearchField(text: String, hint: String, onChange: (String) -> Unit) {
             placeholder = { Text(hint) },
             leadingIcon = { Icon(Symbols.search, contentDescription = null) },
             shape = CircleShape,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = colors.surfaceContainer,
-                unfocusedContainerColor = colors.surfaceContainer,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-            ),
+            colors = filledFieldColors(),
             contentPadding = PaddingValues(vertical = 12.dp),
         )
     }

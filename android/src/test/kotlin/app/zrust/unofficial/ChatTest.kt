@@ -255,6 +255,17 @@ class ChatTest {
     }
 
     @Test
+    fun severalMessagesOfOnePersonAreOneGroup() {
+        fun from(sender: String, fromMe: Boolean = false) = message(1).copy(sender = sender, fromMe = fromMe)
+        val messages = listOf(
+            from("An"), from("An"), from("Binh"), from("", fromMe = true), from("", fromMe = true),
+            from(UNKNOWN_CONTACT), from(UNKNOWN_CONTACT), from("An"), from("An").copy(tsMs = 5000),
+        )
+        val rows = chatRows(messages) { if (it < 5000) "A" else "B" }
+        assertEquals(listOf(true, false, true, true, false, true, true, true, true), rows.map { it.first })
+    }
+
+    @Test
     fun rowsHaveTheirOwnKeysAndEachDayOnce() {
         val rows = chatRows(listOf(message(0), message(7), message(7), message(0), message(9))) { if (it < 1009) "A" else "B" }
         assertEquals(5, rows.map { it.key }.toSet().size)
