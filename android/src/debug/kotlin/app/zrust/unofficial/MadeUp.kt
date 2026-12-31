@@ -19,7 +19,19 @@ private val TEXTS = listOf(
     "A longer sample message, written only to see where the end of the line is cut off.",
 )
 
+private val FILES = listOf(
+    FileInfo("Ghi chú thử.txt", 35, video = false),
+    FileInfo("Example app.apk", 9_000_000, video = false),
+    FileInfo("video.mp4", 48_000_000, video = true),
+    FileInfo("Tệp ví dụ có cái tên rất dài để xem phần cuối của nó có còn đọc được hay không.txt", 0, video = false),
+    FileInfo("This one fails.pdf", 2_000_000, video = false),
+    FileInfo("This one is refused.zip", 2_000_000, video = false),
+)
+
 const val MUTED_GROUP = 6
+
+/** Has the `FILES`, just before its newest message. */
+private const val FILES_CHAT = 2
 
 /** 200 rows, enough to judge scrolling, from now back to more than a year ago. */
 fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i ->
@@ -41,7 +53,10 @@ fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i 
         unread = i < 12 && i % 4 != 3,
         loadsOlder = isGroup || isMyCloud,
         muted = number == MUTED_GROUP,
-        messages = madeUpMessages(40, i, last, isGroup),
+        messages = madeUpMessages(40, i, last, isGroup).mapIndexed { row, message ->
+            val file = if (number == FILES_CHAT) FILES.getOrNull(38 - row) else null
+            if (file == null) message else message.copy(text = if (file.video) "[Video]" else "[File]", link = "", picture = "", file = file)
+        },
     )
 }
 

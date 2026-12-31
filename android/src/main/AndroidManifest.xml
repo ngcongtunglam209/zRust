@@ -35,6 +35,16 @@
         <receiver
             android:name=".InstallResult"
             android:exported="false" />
+        <!-- Lets the app that the user chooses read one downloaded file. -->
+        <provider
+            android:name=".DownloadProvider"
+            android:authorities="${applicationId}.downloads"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/downloads" />
+        </provider>
 
         <provider
             android:name="androidx.startup.InitializationProvider"

@@ -111,6 +111,7 @@ fun ChatScreen(state: AppState) {
             )
         }
         Messages(state, thread, Modifier.weight(1f)) { link = it }
+        SaveQuestion(state.downloads)
         SendFailureText(state)
         Attachment(state, thread)
         MessageBox(state, thread.id)
@@ -278,8 +279,9 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
             copied = false
         }
     }
-    // What the core writes for a picture without a text of its own.
-    val onlyPicture = message.text == "[Photo]" || message.text == "[Sticker]"
+    // What the core writes for a picture or file without a text of its own.
+    val onlyPicture = message.text == "[Photo]" || message.text == "[Sticker]" ||
+        message.file != null && (message.text == "[File]" || message.text == "[Video]")
     val time = when {
         copied -> stringResource(R.string.copied)
         message.id == state.chat.recalling -> stringResource(R.string.recalling)
@@ -302,9 +304,9 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
             onClick = { if (message.link.isNotEmpty()) onLink(message.link) },
         )
     }
-    // TalkBack users cannot see on which side a message is. A picture keeps its own description.
+    // TalkBack users cannot see on which side a message is. A picture or file keeps its own description.
     val spoken = listOf(message.sender, spoken(message, message.text), time).filter { it.isNotEmpty() }.joinToString()
-    val asOne = if (message.picture.isEmpty()) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
+    val asOne = if (message.picture.isEmpty() && message.file == null) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
     Box(modifier) {
         Column(
             Modifier
@@ -327,8 +329,9 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
                 )
             }
             if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures, onHold)
+            if (message.file != null) FileRow(message, message.file, state)
             val textColor = if (message.fromMe) colors.onSecondaryContainer else colors.onSurface
-            if (message.picture.isEmpty() || !onlyPicture) {
+            if (message.picture.isEmpty() && message.file == null || !onlyPicture) {
                 Text(message.text, color = textColor, fontSize = 17.sp)
             }
             if (message.link.isNotEmpty()) {
@@ -378,7 +381,7 @@ private fun RecallDialog(enabled: Boolean, onClose: () -> Unit, onRecall: () -> 
 }
 
 @Composable
-private fun spoken(message: Message, text: String) =
+fun spoken(message: Message, text: String) =
     if (message.fromMe) "${stringResource(R.string.you)}: $text" else text
 
 /** The box has its size from the start, so loading a picture does not move the messages. */

@@ -8,6 +8,7 @@ import java.io.FilterInputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.time.ZonedDateTime
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -53,6 +54,8 @@ const val FAKE_ACCOUNT = "a made-up account"
  * comes a few seconds after the app leaves the screen, each time in another conversation. Every fourth
  * one is for a muted group and must stay silent. One message is sent at a time, as by the real core.
  * Recalling a message with "refuse" in it is refused, and one with "silent" is not confirmed.
+ * Chat 2 also has files and a video to download: by its name, one fails and one is refused, and the
+ * big ones take a while.
  * The profile of chat 2 shares nothing, and that of chat 5 fails every other time.
  */
 class FakeCore : Core {
@@ -66,6 +69,9 @@ class FakeCore : Core {
     private var arrived = 0
     private var sending = false
     private var profileFailed = false
+    private lateinit var downloads: File
+    private var download = 0 // number of the running one, or 0
+    private var downloadsStarted = 0
 
     private fun later(run: () -> Unit) {
         thread.postDelayed(run, 700)
@@ -85,6 +91,7 @@ class FakeCore : Core {
 
     override fun start(dataDir: String, onEvent: (Event) -> Unit): String? {
         emit = onEvent
+        downloads = File(dataDir).resolveSibling("cache/downloads").apply { deleteRecursively() }
         return null
     }
 
@@ -157,6 +164,8 @@ class FakeCore : Core {
     override fun logOut(deleteMessages: Boolean) {
         emit(Event.LoggingOut(true))
         later {
+            download = 0
+            downloads.deleteRecursively()
             emit(Event.LoggingOut(false))
             emit(Event.SignedOut)
             status("Logged out.")
@@ -212,9 +221,39 @@ class FakeCore : Core {
         return true
     }
 
-    override fun download(threadId: Long, id: Long, tsMs: Long) = false
+    /** 4 MB at a time. A small file has no progress, as in the real core. */
+    override fun download(threadId: Long, id: Long, tsMs: Long): Boolean {
+        val file = conversations.first { it.id == threadId }.messages.first { it.id == id }.file
+        if (download != 0 || file == null || "refused" in file.name) return false
+        val number = ++downloadsStarted
+        download = number
+        val total = if (file.size > 0) file.size else 12_000_000 // the row does not know this one
+        fun receive(received: Long) {
+            later {
+                if (download != number) return@later
+                if (received < total) {
+                    emit(Event.DownloadProgress(threadId, id, tsMs, received, file.size))
+                    receive(received + 4_000_000)
+                    return@later
+                }
+                download = 0
+                if ("fail" in file.name) {
+                    val error = "Zalo no longer has this. It keeps files and videos only for a while."
+                    emit(Event.DownloadDone(threadId, id, tsMs, null, null, error))
+                    return@later
+                }
+                downloads.mkdirs()
+                val saved = File(downloads, UUID.randomUUID().toString()).apply { writeText("Made up by the test build of zrust.\n") }
+                emit(Event.DownloadDone(threadId, id, tsMs, saved.path, file.name, null))
+            }
+        }
+        receive(4_000_000)
+        return true
+    }
 
-    override fun cancelDownload() {}
+    override fun cancelDownload() {
+        download = 0
+    }
 
     override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean {
         val sent = text.trim()
