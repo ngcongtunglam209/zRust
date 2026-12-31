@@ -67,8 +67,7 @@ class InboxState {
             is Event.LoadFailed -> loadFailed = event.on
             is Event.LiveDown -> liveDown = event.on
             Event.Connected -> liveDown = false
-            is Event.Sending -> change(event.threadId) { it.copy(messages = it.messages + event.message) }
-            is Event.SendDone -> change(event.threadId) { it.copy(messages = sent(it.messages, event.error == null)) }
+            is Event.Sending, is Event.SendDone -> conversations = conversations.map { it.after(event) }
             is Event.Older -> if (event.error == null) {
                 change(event.threadId) { it.copy(messages = event.messages) }
             }
@@ -83,13 +82,19 @@ class InboxState {
     fun change(id: Long, change: (Conversation) -> Conversation) {
         conversations = conversations.map { if (it.id == id) change(it) else it }
     }
+}
 
-    /** The message being sent gets its time, or goes away. The load that follows replaces it. */
-    private fun sent(messages: List<Message>, confirmed: Boolean): List<Message> {
-        if (!confirmed) return messages.filterNot { it.sending }
-        val now = System.currentTimeMillis()
-        return messages.map { if (it.sending) it.copy(sending = false, tsMs = now) else it }
-    }
+/** Adds the message being sent. Later it gets its time, or goes away. The load that follows replaces it. */
+fun Conversation.after(event: Event): Conversation = when {
+    event is Event.Sending && event.threadId == id -> copy(messages = messages + event.message)
+    event is Event.SendDone && event.threadId == id -> copy(messages = sent(messages, event.error == null))
+    else -> this
+}
+
+private fun sent(messages: List<Message>, confirmed: Boolean): List<Message> {
+    if (!confirmed) return messages.filterNot { it.sending }
+    val now = System.currentTimeMillis()
+    return messages.map { if (it.sending) it.copy(sending = false, tsMs = now) else it }
 }
 
 @Composable
@@ -111,6 +116,9 @@ fun InboxScreen(state: AppState) {
                 lineHeight = 40.sp,
                 fontWeight = FontWeight.Bold,
             )
+            IconButton(state::openFriends, Modifier.size(48.dp)) {
+                Icon(Symbols.newChat, stringResource(R.string.new_chat))
+            }
             IconButton({ state.open(Screen.SETTINGS) }, Modifier.size(48.dp)) {
                 Icon(Symbols.settings, stringResource(R.string.settings))
             }

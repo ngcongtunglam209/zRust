@@ -38,6 +38,17 @@
     <string name="start_over_question">Làm lại từ đầu? Phần kiểm tra bảo mật sẽ dừng và bạn phải nhập lại mật khẩu.</string>
     <string name="continue_check">Tiếp tục kiểm tra</string>
 
+    <!-- Friends -->
+    <string name="new_chat">Trò chuyện mới</string>
+    <string name="open_chat">Mở cuộc trò chuyện</string>
+    <string name="search_friends">Tìm bạn bè</string>
+    <string name="loading_friends">Đang tải bạn bè…</string>
+    <plurals name="friend_count">
+        <item quantity="other">%d người bạn</item>
+    </plurals>
+    <string name="no_friends">Zalo không trả về người bạn nào của tài khoản này.</string>
+    <string name="no_friend_match">Không có người bạn nào có tên này.</string>
+
     <!-- Members -->
     <string name="members">Thành viên</string>
     <string name="loading_members">Đang tải thành viên…</string>

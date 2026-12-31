@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-enum class Screen { INBOX, THREAD, MEMBERS, SETTINGS, PROFILE }
+enum class Screen { INBOX, THREAD, MEMBERS, SETTINGS, PROFILE, FRIENDS }
 
 /**
  * What the screens show. It lives as long as the process, because the core cannot be asked for its
@@ -34,6 +34,7 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
     val members = MembersState()
     val profile = ProfileState(core)
     val settings = SettingsState()
+    val friends = FriendsState(core)
     val chat = ChatState(core)
     val pictures = PictureState(core)
     val attach = AttachState()
@@ -84,6 +85,7 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
         members.onEvent(event)
         profile.onEvent(event)
         settings.onEvent(event)
+        friends.onEvent(event)
         notify.onEvent(event, ::isOnScreen)
     }
 
@@ -97,7 +99,7 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
     private fun isOnScreen(id: Long) = visible && when (screen) {
         Screen.INBOX -> true
         Screen.THREAD, Screen.MEMBERS -> chat.open?.id == id
-        Screen.SETTINGS -> false
+        Screen.SETTINGS, Screen.FRIENDS -> false
         Screen.PROFILE -> beforeProfile != Screen.SETTINGS && chat.open?.id == id
     }
 
@@ -110,6 +112,25 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
         profile.load(id, title)
         beforeProfile = screen
         screen = Screen.PROFILE
+    }
+
+    /** Asks Zalo for the friends unless they are held. */
+    fun openFriends() {
+        if (friends.list == null) friends.load()
+        open(Screen.FRIENDS)
+    }
+
+    /** Opens the conversation with this friend, or an empty one. Zalo learns of it with the first message. */
+    fun openFriend(friend: Friend) {
+        // The open one can hold a first message that is still being sent.
+        val there = (inbox.conversations + listOfNotNull(chat.open)).find { it.id == friend.id && !it.isGroup }
+        if (there == null && !core.startChat(friend.id)) return
+        openThread(
+            there ?: Conversation(
+                friend.id, isGroup = false, friend.name, preview = "", lastTsMs = 0, unread = false,
+                loadsOlder = false, muted = false, messages = emptyList(),
+            ),
+        )
     }
 
     fun openThread(conversation: Conversation) {

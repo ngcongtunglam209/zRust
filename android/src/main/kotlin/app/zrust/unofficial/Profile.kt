@@ -161,9 +161,9 @@ private fun Pictures(state: AppState, profile: Profile?) {
     }
 }
 
-/** A picture that cannot be loaded is only missing: the profile is complete without it. */
+/** Null if it cannot be loaded, because a profile or a friend is complete without it. */
 @Composable
-private fun loaded(pictures: PictureState, url: String): ImageBitmap? {
+fun loaded(pictures: PictureState, url: String): ImageBitmap? {
     if (url.isEmpty()) return null
     val picture = pictures[url]
     LaunchedEffect(url, picture == null) { pictures.show(url) }
