@@ -192,6 +192,7 @@ Zalo's server gives no older one-to-one messages, so they come from the official
 - After changing an Android dependency, write `android/gradle/verification-metadata.xml` again and keep the Linux `aapt2` entry, which the GitHub build needs.
 - The version is only in `Cargo.toml`; a release tag must match it, and the app offers only a higher one. `Update.kt` contacts GitHub only after the user taps "Check for updates".
 - Another person's phone number stays in the parser: never put it in an event, in state or on disk.
+- Some people use their phone number as their name. Pass every new name field from Zalo or the disk through `mobile::shown_name`.
 - App code is GPL-3.0-only.
 - Never reuse Zalo's package name, signing key, icons, fonts or bundled native libraries. `analysis/` and the `.apkm` are reference material only.
 - Android TLS uses bundled Mozilla roots through `webpki-root-certs`; do not replace this with the JVM verifier without packaging its support.
