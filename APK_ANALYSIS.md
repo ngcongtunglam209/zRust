@@ -736,9 +736,19 @@ chats): info, key request, download, decryption and reading. Still unproven: a 6
 - `hidden_chat` is AES-256-GCM with the same key and the nonce first, then gzip, then JSON (`pyz.h`).
 - Attachment data seems to be in the `BinNet` column, which is not decoded yet.
 
-### Voice calls (read from the APK, 2026-12-31)
+### Voice calls (read from the APK, 2026-12-31; outgoing calls tried 2027-01-01)
 
-Nothing here was tried: no call was made and no packet was sent. "Read" means it was followed in the
+Two outgoing calls were made from a real account to Zalo's app, without sound: one cancelled while it
+rang, one answered and then ended. Proven by them:
+
+- Zalo accepts the short 401, 416, 408, 405 and 409 that zrust sends (code 0), and a call ID from the
+  phone's clock. The pushes came in the order 415, 407, 403.
+- The relay let the phone in at the first try, with 0 in the recording byte.
+- Both calls had protocol 3, `srtpMode` 1, no `srtpNoSeq`, a key in `srtpKey`, no key for each direction,
+  and `securePolicy` not `required`. The other app agreed to that mode and to Opus at 16 kHz.
+- The answered call stayed connected for the 4 seconds it lasted.
+
+Sound, incoming calls and longer calls are untried. In the rest of this section, "Read" means it was followed in the
 code of version 261202911 (jadx output, and the disassembly of `libzrtc.so`, which has symbols).
 
 The desktop calls in `vendor/zalo-proto` use HTTP (`/api/voicecall/*`). The phone app does not: every
@@ -809,7 +819,7 @@ Encryption (read: `parseCallConfig`, `_parseExtendData`, `Peer::createAndInitSRT
   labels `zrtc-srtp-client-aud` (the caller sends) and `zrtc-srtp-server-aud`.
 - With `srtpNoSeq` the app sets the packet number to 0 before it encrypts, so every packet of a
   sender gets the same keystream. Two packets are then enough to learn about the sound.
-- Not known: which mode Zalo chooses for a phone, and whether the key is ever empty.
+- Not known: whether Zalo ever chooses another mode, or leaves the key empty.
 
 Direct connections: the app can leave the relay (`sP2P`, `p2p` in the terms, command 432, ICE), and each
 side then sees the other's IP address. A side that sends no candidates cannot be reached that way, as
@@ -818,11 +828,9 @@ name its own computer there and learn the callee's IP address before the callee 
 
 Not needed for a call, and only reports to Zalo: 406 (call statistics) and 420 (rating).
 
-Not known, and needed before a call can work:
+Not known, and needed for sound:
 
-- Whether Zalo accepts a 401 without the settings cache and a 416 with only the terms above.
 - The clock of the RTP time: the encoder in `libzrtc.so` returns its own sample rate, so probably 16000
   and not the 48000 of RFC 7587.
 - Whether the app needs RTP header extensions or RTCP from the other side.
-- Whether Zalo minds a call ID or an age taken from the phone's clock.
 - Whether a relay that refuses a sign-in would accept a later one. zrust does not ask it again.

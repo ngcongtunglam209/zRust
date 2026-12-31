@@ -1,6 +1,6 @@
 //! One-to-one voice calls: the commands on the chat socket and the state of one call.
 //!
-//! Read from the APK and never tried against Zalo; APK_ANALYSIS.md says what is proven. Nothing here
+//! Read from the APK. Only outgoing calls were tried against Zalo; APK_ANALYSIS.md says what is proven. Nothing here
 //! opens a connection. `Line` in `app_core.rs` drives a `Call`: it sends the bodies the call returns and
 //! signs in to the relay while it is `SigningIn`. Sound for an `Active` call is still missing.
 

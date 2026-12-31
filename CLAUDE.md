@@ -179,7 +179,7 @@ Untried against Zalo. One request returns every friend, sent only when the user 
 
 ### Voice calls (`src/call.rs` + `src/relay.rs` + `Line` in `src/app_core.rs`)
 
-Untried against Zalo, and without sound. `call.rs` builds and reads the commands and holds the state of one call. `Line` belongs to one run of `run_live`: it feeds the call with frames, the user's commands and its time limits, and starts `relay::join`, which signs in to the relay over UDP. Every change goes to the interface as `UiEvent::Call`; `Flags::call` is what it shows, and while it is set no other call starts. The screen is `Call.kt`. APK_ANALYSIS.md says what is proven.
+Without sound. Outgoing calls worked on a real account (2027-01-01): ringing, cancelling, being answered and ending. Incoming calls are untried. `call.rs` builds and reads the commands and holds the state of one call. `Line` belongs to one run of `run_live`: it feeds the call with frames, the user's commands and its time limits, and starts `relay::join`, which signs in to the relay over UDP. Every change goes to the interface as `UiEvent::Call`; `Flags::call` is what it shows, and while it is set no other call starts. The screen is `Call.kt`. APK_ANALYSIS.md says what is proven.
 
 - `HAS_CALLS` in `RustCore.kt` keeps calls out of the release build. Turn it on only when they have sound.
 - Taking calls is off until `set_takes_calls`: the phone then answers a push by itself, and the caller hears it ring. While it is off, a pushed call does nothing.
