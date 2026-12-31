@@ -274,6 +274,66 @@ sequence number and no body. A My Cloud message was in `femc` right after; for
 one-to-one messages command 102 (delivery update) followed. Command 201 to
 a group was answered the same way.
 
+### Recall, delete, reply and reactions (read from the APK, 2026-12-31)
+
+Nothing here has been tried against Zalo, and zrust uses none of it yet. Numbers are
+little-endian. "Client ID" and "global ID" are those of the message acted on.
+
+**Recall** ("Thu hồi", `oxv.a3`; ZolaKit reads the same from the iOS app). Command 114 for
+a person, 204 for a group, sub-command 2, message type 2. The header names the chat
+(type 3 or 4) and holds the client ID; it does not ask for a receipt. The body is 28 bytes: chat
+ID (i32), client ID (i64), global ID (i64), message type (i32), author's ID (i32). No
+tracking field.
+
+- Message types (`szg.g`): text 1 (also when it was sent as 41), voice 31, photo 32,
+  sticker 36, video 44, file 46.
+- ZolaKit differs in the header only: type 3 for groups too, and ID 0. Its recall has offline tests
+  only, so the APK's header is the better guess.
+- Success is an answer without an error and with `error_code` 0 or missing. ZolaKit
+  insists on a JSON body with `error_code` 0. As no receipt is asked for, the answer is probably
+  message type 3, which zrust's `deliver` does not count as sent.
+- Error -105: the recipient's app does not support it.
+- Only the author can recall, in groups too. The APK refuses after `chat_undo_time` seconds, a
+  setting from Zalo, or 300 without it. The server's own limit is unknown.
+- My Cloud: `a3` would send it like one to a person. Whether the chat menu offers it there was not
+  found; the media viewer does not.
+- It needs the global ID. zrust holds 0 for its own one-to-one message until Zalo sends it back.
+
+**A recall that arrives** is an ordinary item of type `chat.undo` with an ID of its own, in the
+same lists as messages (`rh4`, `nyg.c`, `u6s.e`). `attach` holds `globalMsgId`,
+`cliMsgId`, `srcId` (the author) and `deleteMsg` (1: remove the message without a trace).
+The APK applies it only when its sender wrote the message, and remembers the target when it does
+not hold the message yet. Whether `femc`, `mfetch` and `preload` still return the original text
+afterwards is unknown, so a recalled message must stay recalled when it is loaded again.
+
+**Delete** (`zmw.c`): command 118 for a person, 205 for a group, sub-command 3, message type 1,
+no recipient in the header. The body is JSON: `cmi` (a new client ID), `il` and
+`data: [{t, ti, si, di, cmi, gmi, mt}]`: kind, chat, author, recipient, client ID, global ID,
+message type.
+
+- `il` 1 deletes for this account only, on all its devices. `il` 2 deletes for everyone; the APK
+  offers that to a group's owner and admins, for 1800 seconds unless Zalo sets another time.
+- `t` 1 and 3 are one message with a person or in a group. **2 and 4 are the whole conversation.**
+- It arrives as `chat.delete`: `attach.type` is 0 for "only me" and 1 for everyone, and
+  `attach.contents` lists `type`, `uidFrom`, `uidTo`, `clientDelMsgId`, `globalDelMsgId`.
+
+**Reply** (`oxv.B3`): the text body with one property more, tag 2: author's ID (i32), client ID,
+global ID and time (i64 each), message type (u16), the quoted text and its attachment JSON (each a
+u16 length and bytes), time to live (i64). A person stays on command 113; both reference clients
+use 207 for a group with properties. It arrives as an ordinary message with `quote`:
+`ownerId`, `fromD`, `cliMsgId`, `globalMsgId`, `cliMsgType`, `ts`, `msg`, `attach`, `ttl`.
+
+**Reactions** (`oxv.E2`, `szg.x0`): command 1780 for a person, 1785 for a group, message type 2,
+asking for a receipt. The body is a message type (u16), a zero byte, six zero u16, then a u16
+length and JSON: `rType`, `rIcon`, `msgSender`, `rMsg: [{cMsgID, gMsgID, msgType}]`, `source`.
+`rType` -1 takes it back. `source`, and `insight` inside `rMsg`, look like usage tracking.
+ZolaKit sends reactions to a person as command 113, sub-command 55, instead. They arrive with the
+same JSON as text in `attach.params`: commands 1780 and 1785, and 1782 and 1787 for missed ones.
+
+**What zrust does with them today** (from its code): `chat.undo` and `chat.delete` become a new
+message, "[Attachment]" unless they carry a text, which also notifies, and the original stays
+readable. Reactions are ignored. A reply shows its own text without the quote.
+
 ### Stickers (read from the APK, 2026-12-31)
 
 Nothing here has been tried against Zalo yet. `sticker_packs`, `sticker_pack` and
