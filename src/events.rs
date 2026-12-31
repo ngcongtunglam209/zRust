@@ -144,6 +144,7 @@ mod tests {
             last_ts_ms: 1_900_000_000_123,
             unread: true,
             loads_older: true,
+            muted: true,
             messages: vec![message(5, "Xin chào"), message(0, "Đang gửi")],
         };
         let members = GroupMembers {

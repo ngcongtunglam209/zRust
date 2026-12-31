@@ -123,7 +123,7 @@ It can also notify you of new messages. This is off until you turn it on in the 
 - It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
 - A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
 - There is no Google push service. After a restart of the phone, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
-- Conversations muted in Zalo still notify here.
+- Conversations muted in Zalo stay silent, even when someone mentions you there. zrust reads the list each time it connects, so a change made elsewhere can take until the next connection. If the list cannot be read, muted conversations notify too.
 - Signing in to zrust signs Zalo's own phone app out, so zrust is then the only app that can notify you on the phone.
 - You can reply in the notification, unless the sender is hidden. If the reply is not sent, a notification says so and the text is in the draft of that conversation; zrust never sends it again by itself. A draft is lost when zrust ends.
 - No receipts are sent, and a tap opens zrust, not the conversation.

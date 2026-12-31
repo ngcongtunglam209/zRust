@@ -5,8 +5,8 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class NotifyTest {
-    private fun chat(id: Long, time: Long, unread: Boolean = true) =
-        Conversation(id, isGroup = false, "Test", "", time, unread, loadsOlder = false, emptyList())
+    private fun chat(id: Long, time: Long, unread: Boolean = true, muted: Boolean = false) =
+        Conversation(id, isGroup = false, "Test", "", time, unread, loadsOlder = false, muted, emptyList())
 
     @Test
     fun onlyNewMessagesOfOthersAreNews() {
@@ -23,6 +23,10 @@ class NotifyTest {
         // The first load missed 3, and 4 is a new contact. 1 is missing for once.
         assertEquals(listOf(4L), news(chat(2, 95), chat(3, 50), chat(4, 120)))
         assertEquals(emptyList<Long>(), news(chat(1, 110), chat(2, 95), chat(3, 50), chat(4, 120)))
+        // What came while 2 was muted is no news afterwards either.
+        assertEquals(emptyList<Long>(), news(chat(2, 130, muted = true)))
+        assertEquals(emptyList<Long>(), news(chat(2, 130)))
+        assertEquals(listOf(2L), news(chat(2, 140)))
         // Another account.
         notify.onEvent(Event.SignedOut) { false }
         assertEquals(emptyList<Long>(), news(chat(9, 200)))

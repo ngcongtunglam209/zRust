@@ -13,8 +13,8 @@ const val FAKE_ACCOUNT = "a made-up account"
  * reach the sign-in, where any phone number and password lead to a question, then a captcha.
  * A message or file name with "fail" in it is not sent, and "offline" ends the live updates until
  * Refresh. The first sticker pack that is not built in fails once. With notifications on, a message
- * comes a few seconds after the app leaves the screen, each time in another conversation. One message
- * is sent at a time, as by the real core.
+ * comes a few seconds after the app leaves the screen, each time in another conversation. Every fourth
+ * one is for a muted group and must stay silent. One message is sent at a time, as by the real core.
  */
 class FakeCore : Core {
     private val thread by lazy { Handler(HandlerThread("fake core").apply { start() }.looper) }
@@ -57,7 +57,8 @@ class FakeCore : Core {
         if (visible || !stayConnected) return
         thread.postDelayed({
             if (!stayConnected) return@postDelayed
-            val to = conversations.sortedBy { it.id }[arrived++ % 3]
+            val id = listOf(1, 2, 3, MUTED_GROUP)[arrived++ % 4].toLong()
+            val to = conversations.first { it.id == id }
             val now = System.currentTimeMillis()
             val sender = if (to.isGroup) "Test Contact" else ""
             val message = Message(now, now, sender, "Tin nhắn thử $arrived", "", "", fromMe = false, sending = false)

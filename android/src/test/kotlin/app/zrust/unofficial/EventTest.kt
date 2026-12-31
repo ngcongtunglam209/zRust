@@ -30,6 +30,7 @@ class EventTest {
             lastTsMs = 1_900_000_000_123,
             unread = true,
             loadsOlder = true,
+            muted = true,
             messages = listOf(hello, sending),
         )
         assertEquals(listOf(Event.Inbox(listOf(conversation))), all<Event.Inbox>())

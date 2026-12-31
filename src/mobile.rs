@@ -1776,7 +1776,7 @@ fn answer_code(answer: &Frame) -> i64 {
     }
 }
 
-fn sticker_data<'a>(name: &str, answer: &'a Frame) -> Result<&'a Value, String> {
+fn answer_data<'a>(name: &str, answer: &'a Frame) -> Result<&'a Value, String> {
     match answer_code(answer) {
         0 => Ok(answer.body.get("data").unwrap_or(&answer.body)),
         code => Err(bad_answer(name, format!("Zalo error {code}"))),
@@ -1790,7 +1790,7 @@ pub fn parse_sticker_packs(answer: &Frame) -> Result<Vec<i32>, String> {
         return Ok(vec![0]);
     }
     let name = "sticker packs";
-    let ids = sticker_data(name, answer)?["stickerCates"]
+    let ids = answer_data(name, answer)?["stickerCates"]
         .as_array()
         .ok_or_else(|| bad_answer(name, "no list"))?;
     let mut packs = Vec::new();
@@ -1804,7 +1804,7 @@ pub fn parse_sticker_packs(answer: &Frame) -> Result<Vec<i32>, String> {
 
 pub fn parse_stickers(answer: &Frame, pack: i32) -> Result<Vec<Sticker>, String> {
     let name = "stickers";
-    let list = sticker_data(name, answer)?["list"]
+    let list = answer_data(name, answer)?["list"]
         .as_array()
         .ok_or_else(|| bad_answer(name, "no list"))?;
     Ok(list
@@ -1821,11 +1821,42 @@ pub fn parse_stickers(answer: &Frame, pack: i32) -> Result<Vec<Sticker>, String>
 
 pub fn parse_sticker_pack_name(answer: &Frame) -> Result<String, String> {
     let name = "sticker pack";
-    sticker_data(name, answer)?["cate"]["name"]
+    answer_data(name, answer)?["cate"]["name"]
         .as_str()
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty())
         .ok_or_else(|| bad_answer(name, "no name"))
+}
+
+/// Asks for the muted conversations; the answer is for `parse_mutes`.
+pub fn mutes_request() -> OutgoingBody {
+    let mut body = vec![1];
+    body.extend((ZALO_APP_VERSION as i32).to_le_bytes());
+    body.extend(1u16.to_le_bytes()); // the APK's regular check; its settings screen sends 2
+    OutgoingBody { cmd: 620, sub_cmd: 0, body }
+}
+
+/// When the mute of each conversation ends, in milliseconds. A conversation is `is_group` and its ID.
+pub fn parse_mutes(answer: &Frame) -> Result<HashMap<(bool, i64), i64>, String> {
+    let name = "muted conversations";
+    let data = answer_data(name, answer)?;
+    let lists = [(true, data["group"].as_array()), (false, data["chat"].as_array())];
+    if lists.iter().all(|(_, list)| list.is_none()) {
+        return Err(bad_answer(name, "no list"));
+    }
+    let mut mutes = HashMap::new();
+    for (is_group, list) in lists {
+        for item in list.into_iter().flatten() {
+            let Some(id) = i64_field(item, &["id"]) else { continue };
+            let seconds = |key| i64_field(item, &[key]).unwrap_or(0);
+            let until = match seconds("duration") {
+                ..0 => i64::MAX, // until the user ends it
+                duration => seconds("start_time").saturating_add(duration).saturating_mul(1000),
+            };
+            mutes.insert((is_group, id), until);
+        }
+    }
+    Ok(mutes)
 }
 
 /// Reads the one-to-one messages in a pushed frame. A lone message can leave its sender,
@@ -2387,6 +2418,47 @@ mod tests {
         assert_eq!(stickers.body, [0xB9, 0x28, 0, 0, 12, 0, 0, 0, 255, 255, 255, 255]);
         let pack = sticker_pack_request(10_425);
         assert_eq!((pack.cmd, pack.sub_cmd, pack.body), (175, 0, vec![0xB9, 0x28, 0, 0]));
+    }
+
+    #[test]
+    fn mutes_are_asked_for_and_read_like_the_apk() {
+        let request = mutes_request();
+        assert_eq!((request.cmd, request.sub_cmd), (620, 0));
+        assert_eq!(request.body, [1, 0xDF, 0xA3, 0x91, 0x0F, 1, 0]);
+
+        let answer = |code, body| Frame {
+            cmd: 620,
+            seq: 2,
+            code,
+            is_answer: true,
+            is_receipt: false,
+            from: 0,
+            to: 0,
+            id: 0,
+            body,
+        };
+        let lists = json!({
+            "expiredDuration": 86400,
+            "group": [
+                {"id": "7", "start_time": 1_900_000_000, "duration": 3600, "mention": 1, "reminder": 1},
+                {"id": 8, "start_time": 1_900_000_000, "duration": -1},
+                {"start_time": 1_900_000_000, "duration": -1},
+                "x",
+            ],
+            "chat": [{"id": 7, "start_time": "1900000000", "duration": "-1"}, {"id": 9}],
+        });
+        let mutes = HashMap::from([
+            ((true, 7), 1_900_003_600_000),
+            ((true, 8), i64::MAX),
+            ((false, 7), i64::MAX),
+            ((false, 9), 0),
+        ]);
+        assert_eq!(parse_mutes(&answer(0, lists.clone())), Ok(mutes.clone()));
+        assert_eq!(parse_mutes(&answer(0, json!({"data": lists}))), Ok(mutes));
+        assert_eq!(parse_mutes(&answer(0, json!({"data": {"chat": []}}))), Ok(HashMap::new()));
+        assert!(parse_mutes(&answer(5, lists)).is_err());
+        assert!(parse_mutes(&answer(0, json!({"error_code": 5, "data": {"chat": []}}))).is_err());
+        assert!(parse_mutes(&answer(0, Value::Null)).is_err());
     }
 
     #[test]

@@ -19,6 +19,8 @@ private val TEXTS = listOf(
     "A longer sample message, written only to see where the end of the line is cut off.",
 )
 
+const val MUTED_GROUP = 6
+
 /** 200 rows, enough to judge scrolling, from now back to more than a year ago. */
 fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i ->
     val isGroup = i % 3 == 2
@@ -38,6 +40,7 @@ fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i 
         lastTsMs = last,
         unread = i < 12 && i % 4 != 3,
         loadsOlder = isGroup || isMyCloud,
+        muted = number == MUTED_GROUP,
         messages = madeUpMessages(40, i, last, isGroup),
     )
 }
