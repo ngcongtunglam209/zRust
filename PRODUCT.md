@@ -41,7 +41,7 @@ Works today:
 - Sending text. A message counts as sent only when Zalo confirms it; otherwise the draft stays and the app never resends by itself.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 
-Written, but not tried with Zalo: replying to a message with a quote; recalling one's own message, after a question; removing what others recall; downloading files and videos, to save them or open them with another app; and read-only profiles. Another person's phone number is never shown.
+Written, but not tried with Zalo: replying to a message with a quote; reactions, to see and to send; recalling one's own message, after a question; removing what others recall; downloading files and videos, to save them or open them with another app; and read-only profiles. Another person's phone number is never shown.
 
 Not available today: background notifications (written, off by default, but not tried with Zalo), sending anything other than text (there are buttons for photos, videos, files and stickers, but only a small file to My Cloud has been proven), older one-to-one history from the server, QR or SMS sign-in, registration, password reset. Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
 

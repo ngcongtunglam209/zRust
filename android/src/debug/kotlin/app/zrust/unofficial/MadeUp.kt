@@ -88,6 +88,7 @@ private fun madeUpMessages(count: Int, end: Int, last: Long, isGroup: Boolean) =
         canRecall = fromMe,
         canReply = true,
         quote = if (back % 7 == 2) Quote(if (isGroup) PEOPLE[back % PEOPLE.size] else "", TEXTS[back % TEXTS.size], back % 2 == 0) else null,
+        reactions = if (back % 5 == 1) listOf(Reaction("❤️", 3, mine = back % 2 == 0), Reaction("😆", 1, mine = false)) else emptyList(),
     )
 }
 

@@ -14,16 +14,19 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -286,6 +290,7 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
     val time = when {
         copied -> stringResource(R.string.copied)
         message.id == state.chat.recalling -> stringResource(R.string.recalling)
+        message.id == state.chat.reacting -> stringResource(R.string.reacting)
         message.sending -> state.chat.uploaded?.let { stringResource(R.string.uploading, it) } ?: stringResource(R.string.sending)
         else -> clock(message.tsMs)
     }
@@ -309,7 +314,8 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
     val quote = message.quote
     val quoted = quote?.let { stringResource(R.string.reply_to, quoteSender(it), it.text) }.orEmpty()
     // TalkBack users cannot see on which side a message is. A picture or file keeps its own description.
-    val spoken = listOf(message.sender, spoken(message, message.text), quoted, time).filter { it.isNotEmpty() }.joinToString()
+    val reactions = spokenReactions(message)
+    val spoken = listOf(message.sender, spoken(message, message.text), quoted, reactions, time).filter { it.isNotEmpty() }.joinToString()
     val asOne = if (message.picture.isEmpty() && message.file == null) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
     Box(modifier) {
         Column(
@@ -348,6 +354,7 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
             if (message.link.isNotEmpty()) {
                 Text(stringResource(R.string.show_link), color = colors.primary, fontWeight = FontWeight.SemiBold)
             }
+            if (reactions.isNotEmpty()) Reactions(message, reactions)
             if (time.isNotEmpty()) {
                 Text(
                     time,
@@ -361,6 +368,10 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
         // A notice from Zalo can recall the message while one of these is open.
         DropdownMenu(menu && hasMenu, { menu = false }) {
             if (message.canReply) {
+                ReactionPicker(message, enabled = !state.chat.isBusy) { emoji, on ->
+                    menu = false
+                    state.chat.react(message, emoji, on)
+                }
                 DropdownMenuItem({ Text(stringResource(R.string.reply)) }, {
                     menu = false
                     state.stickers.close()
@@ -387,6 +398,59 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
             state.chat.recall(message)
         }
     }
+}
+
+/** The only ones that the core sends. */
+private val REACTIONS = listOf("👍", "❤️", "😆", "😮", "😢", "😡")
+
+/** A tap on the user's own reaction takes it back. */
+@Composable
+private fun ReactionPicker(message: Message, enabled: Boolean, onPick: (emoji: String, on: Boolean) -> Unit) {
+    Row(Modifier.width(280.dp)) {
+        for (emoji in REACTIONS) {
+            val mine = message.reactions.any { it.emoji == emoji && it.mine }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .background(if (mine) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(12.dp))
+                    .toggleable(mine, enabled = enabled, role = Role.Checkbox) { onPick(emoji, it) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(emoji, fontSize = 24.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Reactions(message: Message, spoken: String) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(
+        Modifier.padding(vertical = 2.dp).clearAndSetSemantics { contentDescription = spoken },
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (reaction in message.reactions) {
+            Text(
+                "${reaction.emoji} ${reaction.count}",
+                Modifier
+                    .background(if (reaction.mine) colors.primary else colors.surface, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                color = if (reaction.mine) colors.onPrimary else colors.onSurface,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun spokenReactions(message: Message): String {
+    if (message.reactions.isEmpty()) return ""
+    val you = stringResource(R.string.you)
+    val all = message.reactions.joinToString { "${it.emoji} ${it.count}" + if (it.mine) " ($you)" else "" }
+    return stringResource(R.string.reactions, all)
 }
 
 @Composable

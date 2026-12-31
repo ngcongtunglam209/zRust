@@ -4,7 +4,7 @@ use crate::{
     media::{self, Kind, SendAs},
     mobile::{
         self, ChatMessage, ChatPreview, Choice, Friend, GroupMembers, MobileClient, MobileDevice, Profile, Question,
-        Recall, Sticker,
+        Reaction, Recall, Sticker,
     },
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
@@ -256,8 +256,8 @@ pub enum UiEvent {
         ts_ms: i64,
         result: Result<(PathBuf, String), String>,
     },
-    /// The answer to `recall`. Without an error Zalo confirmed it, and `Inbox` follows with the change.
-    RecallDone {
+    /// The answer to `recall` or `react`. Without an error Zalo confirmed it, and `Inbox` follows with the change.
+    ChangeDone {
         thread_id: i64,
         error: Option<String>,
     },
@@ -333,10 +333,21 @@ pub struct Message {
     pub sending: bool,
     /// Whether `recall` takes it.
     pub can_recall: bool,
-    /// Whether `send_text` takes it as the message to reply to.
+    /// Whether `send_text` takes it as the message to reply to, and `react` takes it.
     pub can_reply: bool,
     /// What this message replies to.
     pub quote: Option<QuoteInfo>,
+    /// The most frequent first.
+    pub reactions: Vec<ReactionCount>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ReactionCount {
+    pub emoji: String,
+    /// How many people.
+    pub count: usize,
+    /// Whether the user is one of them.
+    pub mine: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -377,7 +388,7 @@ struct Flags {
     /// With its thread ID, so a reload does not drop the message.
     sending: Option<(i64, Message)>,
     /// Nothing is sent meanwhile.
-    recalling: bool,
+    changing: bool,
     older_loading: bool,
     /// Dropping it cancels the download.
     download: Option<oneshot::Sender<()>>,
@@ -691,7 +702,7 @@ impl Core {
             note.push_str(" Downloaded files could not be deleted. To remove them, clear zrust's cache in Android settings.");
             error = true;
         }
-        flags.recalling = false;
+        flags.changing = false;
         if let Some(task) = flags.friends_task.take() {
             task.abort(); // the next account must not get this list
         }
@@ -934,7 +945,7 @@ impl Core {
                 let mut flags = lock(&core.flags);
                 flags.older_loading = false;
                 let result = result.map(|(messages, more)| {
-                    let mut messages = message_rows(&messages);
+                    let mut messages = message_rows(&lock(&HISTORY), &messages);
                     messages.extend(flags.sending_in(thread_id));
                     (messages, more)
                 });
@@ -1087,10 +1098,10 @@ impl Core {
         let thread_id = message.thread_id;
         {
             let mut flags = lock(&self.flags);
-            if flags.sending.is_some() || flags.recalling || !flags.signed_in {
+            if flags.sending.is_some() || flags.changing || !flags.signed_in {
                 return false;
             }
-            let mut shown = message_rows(std::slice::from_ref(message)).remove(0);
+            let mut shown = message_rows(&History::default(), std::slice::from_ref(message)).remove(0);
             shown.ts_ms = mobile::unix_ms() as i64;
             shown.sending = true;
             flags.sending = Some((thread_id, shown.clone()));
@@ -1122,27 +1133,48 @@ impl Core {
         let (Some(message), Some(body)) = (message, body) else {
             return false;
         };
+        self.start_change(thread_id, finish_recall(self.env.clone(), message, body))
+    }
+
+    /// Asks Zalo once to put an emoji on a message, or to take the user's own one back, and reports how
+    /// it ended. Returns `false`, without asking, if the message cannot take one or something is being sent.
+    pub fn react(self: &Arc<Self>, thread_id: i64, id: i64, emoji: &str, on: bool) -> bool {
+        let (uid, message) = held_message(thread_id, id);
+        let body = message.as_ref().and_then(|message| mobile::outgoing_reaction(message, uid, emoji, on));
+        let (Some(message), Some(body)) = (message, body) else {
+            return false;
+        };
+        let reaction = Reaction { thread_id, message_id: id, uid, emoji: emoji.to_string(), on, ts_ms: 0 };
+        self.start_change(thread_id, finish_reaction(self.env.clone(), message, body, reaction))
+    }
+
+    /// Runs `change` once and reports how it ended, or returns `false` if nothing can be sent now.
+    fn start_change(
+        self: &Arc<Self>,
+        thread_id: i64,
+        change: impl Future<Output = Result<(), String>> + Send + 'static,
+    ) -> bool {
         {
             let mut flags = lock(&self.flags);
-            if flags.sending.is_some() || flags.recalling || !flags.signed_in {
+            if flags.sending.is_some() || flags.changing || !flags.signed_in {
                 return false;
             }
-            flags.recalling = true;
+            flags.changing = true;
         }
         let core = self.clone();
         RUNTIME
             .get()
             .expect("runtime is initialized")
             .spawn(async move {
-                let result = finish_recall(&core.env, message, body).await;
+                let result = change.await;
                 if let Err(error) = &result {
-                    log::warn!("Message not recalled: {error}");
+                    log::warn!("Message not changed: {error}");
                 }
                 let mut flags = lock(&core.flags);
-                if !std::mem::take(&mut flags.recalling) {
+                if !std::mem::take(&mut flags.changing) {
                     return; // logged out meanwhile
                 }
-                core.emit(UiEvent::RecallDone { thread_id, error: result.err() });
+                core.emit(UiEvent::ChangeDone { thread_id, error: result.err() });
             });
         true
     }
@@ -1219,14 +1251,14 @@ fn conversations(items: Vec<ChatPreview>) -> Vec<Conversation> {
             loads_older: history::loads_older(item.thread_id, item.is_group),
             muted: false, // `emit_inbox` knows
             last_ts_ms: item.last_ts_ms,
-            messages: message_rows(&item.messages),
+            messages: message_rows(&history, &item.messages),
             title: item.title,
             preview: item.preview,
         })
         .collect()
 }
 
-fn message_rows(messages: &[ChatMessage]) -> Vec<Message> {
+fn message_rows(history: &History, messages: &[ChatMessage]) -> Vec<Message> {
     messages
         .iter()
         .map(|message| Message {
@@ -1254,8 +1286,25 @@ fn message_rows(messages: &[ChatMessage]) -> Vec<Message> {
                 text: quote.text.clone(),
                 from_me: quote.is_self,
             }),
+            reactions: reaction_counts(history, message),
         })
         .collect()
+}
+
+fn reaction_counts(history: &History, message: &ChatMessage) -> Vec<ReactionCount> {
+    let mut counts: Vec<ReactionCount> = Vec::new();
+    for reaction in history.reactions_to(message) {
+        let mine = reaction.uid == history.uid;
+        match counts.iter_mut().find(|count| count.emoji == reaction.emoji) {
+            Some(count) => {
+                count.count += 1;
+                count.mine |= mine;
+            }
+            None => counts.push(ReactionCount { emoji: reaction.emoji.clone(), count: 1, mine }),
+        }
+    }
+    counts.sort_by_key(|count| std::cmp::Reverse(count.count));
+    counts
 }
 
 /// The user's account ID, and the saved message.
@@ -1431,11 +1480,11 @@ async fn run_live(
     .await?;
     log::info!("Live updates connected");
     core.emit(UiEvent::Connected);
-    let newest_saved = keep_pushed(env, &chat, Vec::new(), Vec::new()).map_err(SocketError::Lost)?;
-    socket.request_missed(newest_saved, true).await?;
+    let newest_saved = keep_pushed(env, &chat, Vec::new(), Vec::new(), Vec::new()).map_err(SocketError::Lost)?;
+    socket.request_missed(socket::CMD_MISSED, 1, newest_saved).await?;
     let mutes_seq = socket.request(None, &mobile::mutes_request()).await?;
-    // Zalo resends every message we never confirmed, even saved ones, so page by its answers.
-    let mut missed_after = 0;
+    // Zalo resends everything we never confirmed, even if it is saved, so page by its answers.
+    let mut missed_after: HashMap<u16, i64> = HashMap::new();
     // The first reload catches anything that arrived while disconnected.
     let mut reload_at = Some(Instant::now());
     let mut last_reload = None;
@@ -1519,7 +1568,12 @@ async fn run_live(
                 {
                     if code == 0 {
                         let _ = reply.send(Ok(()));
-                        keep_pushed(env, &chat, vec![message], Vec::new()).map_err(SocketError::Lost)?;
+                        if message.kind == mobile::REACTION {
+                            // By then `finish_reaction` has saved it.
+                            reload_at.get_or_insert(Instant::now() + Duration::from_millis(300));
+                            continue;
+                        }
+                        keep_pushed(env, &chat, vec![message], Vec::new(), Vec::new()).map_err(SocketError::Lost)?;
                         reload_at = Some(Instant::now());
                     } else {
                         let _ = reply.send(Err("Zalo refused this message, so it was not sent. Try again later.".to_string()));
@@ -1542,24 +1596,30 @@ async fn run_live(
             if is_message || one_to_one {
                 let mut pushed = mobile::parse_pushed(&frame, !one_to_one, chat.uid, &chat.crypt_key);
                 log::info!(
-                    "Pushed items: {}, messages={}, recalls={}, code={}, body={}",
+                    "Pushed items: {}, messages={}, recalls={}, reactions={}, code={}, body={}",
                     pushed.count,
                     pushed.messages.len(),
                     pushed.recalls.len(),
+                    pushed.reactions.len(),
                     frame.code,
                     describe_object(&frame.body)
                 );
-                if !one_to_one {
+                let only_reactions = socket::is_reaction_command(frame.cmd);
+                if !one_to_one || only_reactions {
                     pushed.messages.clear(); // the reload brings them
                 }
-                is_message |= !pushed.messages.is_empty() || !pushed.recalls.is_empty();
+                is_message |=
+                    !pushed.messages.is_empty() || !pushed.recalls.is_empty() || !pushed.reactions.is_empty();
                 let more = json_flag(&frame.body, "more")
                     || json_flag(&frame.body, "hasMore")
                     || pushed.count >= socket::MISSED_PAGE;
-                keep_pushed(env, &chat, pushed.messages, pushed.recalls).map_err(SocketError::Lost)?;
-                if frame.cmd == socket::CMD_MISSED && more && pushed.newest_id > missed_after {
-                    missed_after = pushed.newest_id;
-                    socket.request_missed(missed_after, false).await?;
+                keep_pushed(env, &chat, pushed.messages, pushed.recalls, pushed.reactions)
+                    .map_err(SocketError::Lost)?;
+                let asked_after = missed_after.entry(frame.cmd).or_default();
+                if socket::has_missed_pages(frame.cmd) && more && pushed.newest_id > *asked_after {
+                    *asked_after = pushed.newest_id;
+                    let sub_cmd = if frame.cmd == socket::CMD_MISSED { 0 } else { frame.sub_cmd };
+                    socket.request_missed(frame.cmd, sub_cmd, pushed.newest_id).await?;
                 }
             }
             if is_message {
@@ -1653,8 +1713,8 @@ async fn ask_once(to: Option<Recipient>, request: OutgoingBody) -> Result<Option
 
 /// Recalls one of the user's messages. `Ok` only when Zalo confirmed it; otherwise the message stays
 /// as it is until Zalo's own notice comes.
-async fn finish_recall(env: &Env, message: ChatMessage, body: OutgoingBody) -> Result<(), String> {
-    let chat = read_chat_session(env)?;
+async fn finish_recall(env: Env, message: ChatMessage, body: OutgoingBody) -> Result<(), String> {
+    let chat = read_chat_session(&env)?;
     let to = Recipient {
         id: u32::try_from(message.thread_id).map_err(|_| "Unknown recipient.")?,
         is_group: message.is_group,
@@ -1673,10 +1733,29 @@ async fn finish_recall(env: &Env, message: ChatMessage, body: OutgoingBody) -> R
         None => false,
     };
     if confirmed {
-        keep_pushed(env, &chat, Vec::new(), vec![recall])?;
+        keep_pushed(&env, &chat, Vec::new(), vec![recall], Vec::new())?;
     } else if !lock(&HISTORY).recalled.iter().any(|known| known.is_about(&message)) {
         return Err("Zalo did not confirm the recall, so the others may still see this message.".to_string());
     }
+    Ok(())
+}
+
+/// Sends the user's reaction. `Ok` only when Zalo confirmed it like a message; otherwise nothing changes here.
+async fn finish_reaction(
+    env: Env,
+    message: ChatMessage,
+    body: OutgoingBody,
+    mut reaction: Reaction,
+) -> Result<(), String> {
+    let chat = read_chat_session(&env)?;
+    let carrier = outgoing(message.thread_id, message.is_group, mobile::REACTION, String::new(), String::new());
+    deliver(carrier, Box::new(move |_| Ok(body))).await.map_err(|error| {
+        if error == NOT_CONNECTED { error } else { "Zalo refused or did not confirm this reaction.".to_string() }
+    })?;
+    // Later than what is held, also when the phone's clock is behind Zalo's.
+    let held = lock(&HISTORY).reactions.get(&message.id).into_iter().flatten().map(|held| held.ts_ms).max();
+    reaction.ts_ms = (mobile::unix_ms() as i64).max(held.unwrap_or(0) + 1);
+    keep_pushed(&env, &chat, Vec::new(), Vec::new(), vec![reaction])?;
     Ok(())
 }
 
@@ -1766,6 +1845,7 @@ async fn finish_load_older(
             return Err("the account changed".to_string());
         }
         history.recall(older.recalls);
+        history.react(older.reactions);
         let added = history.add_older(thread_id, id, older.messages, oldest_id, finished);
         save_history(&env, &history);
         if added || finished {
@@ -1775,12 +1855,13 @@ async fn finish_load_older(
     Ok((lock(&HISTORY).thread(thread_id), true))
 }
 
-/// Saves one-to-one messages and any recalls from the socket and returns the newest saved ID.
+/// Saves one-to-one messages and any recalls and reactions from the socket and returns the newest saved ID.
 fn keep_pushed(
     env: &Env,
     chat: &mobile::ChatSession,
     messages: Vec<ChatMessage>,
     recalls: Vec<Recall>,
+    reactions: Vec<Reaction>,
 ) -> Result<i64, String> {
     let mut history = lock(&HISTORY);
     if !is_current_session(env, chat) {
@@ -1790,6 +1871,7 @@ fn keep_pushed(
     let held = history.clone();
     history.recall(recalls);
     history.add_pushed(messages);
+    history.react(reactions);
     if *history != held {
         save_history(env, &history);
     }
@@ -1979,6 +2061,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
     let group_ids: HashSet<i64> = groups.iter().map(|group| group.id).collect();
     let mut messages = Vec::new();
     let mut recalls = Vec::new();
+    let mut reactions = Vec::new();
     let mut cursor_cli = 0i64;
     let mut cursor_glb = 0i64;
     for _ in 0..3 {
@@ -1987,6 +2070,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
                 let page =
                     mobile::parse_chat_messages(&data, chat.uid, &group_ids, &chat.crypt_key);
                 recalls.extend(mobile::parse_recalls(&data, chat.uid, &group_ids));
+                reactions.extend(mobile::parse_reactions(&data, chat.uid, &group_ids));
                 let has_more = json_flag(&data, "hasMore");
                 log::info!(
                     "FEMC page: {} messages, hasMore={}",
@@ -2034,7 +2118,13 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
                 let page =
                     mobile::parse_chat_messages(&data, chat.uid, &group_ids, &chat.crypt_key);
                 recalls.extend(mobile::parse_recalls(&data, chat.uid, &group_ids));
-                log::info!("Preload page: {} messages; recalls so far: {}", page.len(), recalls.len());
+                reactions.extend(mobile::parse_reactions(&data, chat.uid, &group_ids));
+                log::info!(
+                    "Preload page: {} messages; so far {} recalls and {} reactions",
+                    page.len(),
+                    recalls.len(),
+                    reactions.len()
+                );
                 messages.extend(page);
                 if let Some(last) = data.get("lastMsgs") {
                     latest =
@@ -2060,6 +2150,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
         }
         let mut next = history.clone();
         next.recall(recalls);
+        next.react(reactions);
         next.hide_recalled(&mut messages);
         messages.extend(next.messages.iter().cloned());
         items = mobile::build_chat_previews(messages, &groups, usize::MAX);
@@ -2870,10 +2961,12 @@ mod tests {
         assert!(!core.recall(CHAT, 5)); // signed out
         lock(&core.flags).signed_in = true;
         assert!(!core.recall(CHAT, 7) && !core.recall(CHAT, 0) && !core.recall(1, 5));
+        assert!(!core.react(CHAT, 8, "👍", true) && !core.react(CHAT, 7, "hi", true));
         assert!(!core.send_text(CHAT, false, "hi", 8) && !core.send_text(1, false, "hi", 5));
-        lock(&core.flags).recalling = true;
+        lock(&core.flags).changing = true;
         assert!(!core.recall(CHAT, 5) && !core.send_text(CHAT, false, "hi", 0));
-        lock(&core.flags).recalling = false;
+        assert!(!core.react(CHAT, 7, "👍", true));
+        lock(&core.flags).changing = false;
 
         assert!(core.send_text(CHAT, false, "answer", 7));
         let quote = wait(&events, |event| match event {
@@ -2890,15 +2983,31 @@ mod tests {
         // Without a session it stops before the socket, and the message stays.
         assert!(core.recall(CHAT, 5));
         let error = wait(&events, |event| match event {
-            UiEvent::RecallDone { thread_id: CHAT, error } => error,
+            UiEvent::ChangeDone { thread_id: CHAT, error } => error,
             _ => None,
         });
-        assert!(!error.is_empty() && !lock(&core.flags).recalling);
+        assert!(!error.is_empty() && !lock(&core.flags).changing);
+        assert!(core.react(CHAT, 7, "👍", true)); // another person's message as well
+        wait(&events, |event| matches!(event, UiEvent::ChangeDone { error: Some(_), .. }).then_some(()));
         let mut history = lock(&HISTORY);
+        assert!(!history.reactions.contains_key(&7));
         assert!(history.messages.iter().any(|held| held.thread_id == CHAT && held.id == 5 && held.text == "secret"));
         history.messages.retain(|held| held.thread_id != CHAT);
         drop(history);
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn reactions_are_counted_by_person() {
+        let reaction = |uid, emoji: &str| {
+            Reaction { thread_id: 7, message_id: 5, uid, emoji: emoji.to_string(), on: true, ts_ms: 1 }
+        };
+        let mut history = History { uid: 42, ..History::default() };
+        history.react(vec![reaction(1, "👍"), reaction(1, "❤️"), reaction(42, "❤️")]);
+        let message = ChatMessage { id: 5, ..outgoing(7, false, "webchat", "hi".to_string(), String::new()) };
+        let row = message_rows(&history, &[message]).remove(0);
+        let counts: Vec<_> = row.reactions.iter().map(|it| (it.emoji.as_str(), it.count, it.mine)).collect();
+        assert_eq!(counts, [("❤️", 2, true), ("👍", 1, false)]);
     }
 
     #[test]
@@ -3054,6 +3163,7 @@ mod tests {
         let (core, events, dir) = start("mutes");
         let answer = |code, body| Frame {
             cmd: 620,
+            sub_cmd: 0,
             seq: 1,
             code,
             is_answer: true,

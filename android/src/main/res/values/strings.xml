@@ -140,6 +140,8 @@
     <string name="reply_to">reply to %1$s: %2$s</string>
     <string name="replying_to">Replying to %s</string>
     <string name="cancel_reply">Do not reply to this message</string>
+    <string name="reacting">Sending reaction…</string>
+    <string name="reactions">reactions: %s</string>
     <string name="recall">Recall</string>
     <string name="recalling">Recalling…</string>
     <string name="recall_question">Recall this message?</string>

@@ -8,7 +8,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** A message that was not sent, or not recalled. If it was unsent text, that is back in the draft of its conversation. */
+/** A message that was not sent, or not changed. If it was unsent text, that is back in the draft of its conversation. */
 data class SendFailure(val threadId: Long, val title: String, val error: String)
 
 class ChatState(private val core: Core) {
@@ -30,8 +30,12 @@ class ChatState(private val core: Core) {
     var recalling by mutableStateOf<Long?>(null)
         private set
 
+    /** The ID of the message that gets the user's reaction, or loses it. */
+    var reacting by mutableStateOf<Long?>(null)
+        private set
+
     /** The core takes one of these at a time. */
-    val isBusy get() = sending || recalling != null
+    val isBusy get() = sending || recalling != null || reacting != null
 
     /** How much of a photo, video or file is uploaded, in percent. Null before and after that. */
     var uploaded by mutableStateOf<Int?>(null)
@@ -112,6 +116,11 @@ class ChatState(private val core: Core) {
         if (started(core.recall(thread.id, message.id))) recalling = message.id
     }
 
+    fun react(message: Message, emoji: String, on: Boolean) {
+        val thread = open ?: return
+        if (started(core.react(thread.id, message.id, emoji, on))) reacting = message.id
+    }
+
     private fun started(taken: Boolean): Boolean {
         if (taken) failure = null
         return taken
@@ -140,8 +149,9 @@ class ChatState(private val core: Core) {
                 replying = null
                 notSent(event, conversations.find { it.id == event.threadId }?.title.orEmpty())
             }
-            is Event.RecallDone -> {
+            is Event.ChangeDone -> {
                 recalling = null
+                reacting = null
                 if (event.error != null) {
                     val title = conversations.find { it.id == event.threadId }?.title.orEmpty()
                     failure = SendFailure(event.threadId, title, event.error)
@@ -161,6 +171,7 @@ class ChatState(private val core: Core) {
                 open = null
                 sending = false
                 recalling = null
+                reacting = null
                 uploaded = null
                 failure = null
                 drafts.clear()
