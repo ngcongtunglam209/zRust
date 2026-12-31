@@ -9,6 +9,7 @@ use crate::{
     },
     relay,
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
+    sound::{self, FRAME, Media, Sound},
     store::{read_text, write_private},
 };
 use base64::Engine as _;
@@ -77,12 +78,14 @@ struct Live {
     visible: bool,
     /// Also while the app is not on screen, for notifications.
     stay_connected: bool,
+    /// The same for a call, whose socket is not renewed either. Set only by Android's service.
+    in_call: bool,
     signed_in: bool,
 }
 
 impl Live {
     fn wanted(&self) -> bool {
-        self.signed_in && (self.visible || self.stay_connected)
+        self.signed_in && (self.visible || self.stay_connected || self.in_call)
     }
 }
 
@@ -397,6 +400,8 @@ pub struct Core {
     flags: Mutex<Flags>,
     attempt: Mutex<Attempt>,
     pictures: Result<MobileClient, String>,
+    /// Of the call that is active.
+    sound: Mutex<Option<Arc<Sound>>>,
     /// Called with `flags` locked, so it must only hand the event to the interface's own thread.
     on_event: Box<dyn Fn(&Arc<Core>, UiEvent) + Send + Sync>,
 }
@@ -455,6 +460,7 @@ impl Core {
             flags: Mutex::default(),
             attempt: Mutex::default(),
             pictures: MobileClient::new(),
+            sound: Mutex::default(),
             on_event: Box::new(on_event),
         });
         if let Err(error) = clear_downloads(&core.env) {
@@ -991,6 +997,24 @@ impl Core {
         send_call_command(CallCommand::HangUp);
     }
 
+    /// Takes 20 ms from the microphone. `false` while no call is active.
+    pub fn speak(&self, frame: &[i16; FRAME]) -> bool {
+        let sound = lock(&self.sound).clone();
+        sound.is_some_and(|sound| {
+            sound.speak(frame);
+            true
+        })
+    }
+
+    /// Fills the next 20 ms for the loudspeaker. `false` while no call is active.
+    pub fn listen(&self, frame: &mut [i16; FRAME]) -> bool {
+        let sound = lock(&self.sound).clone();
+        sound.is_some_and(|sound| {
+            sound.listen(frame);
+            true
+        })
+    }
+
     pub fn set_takes_calls(&self, on: bool) {
         lock(&self.flags).takes_calls = on;
     }
@@ -1525,18 +1549,23 @@ pub fn set_stay_connected(on: bool) {
     LIVE.send_modify(|live| live.stay_connected = on);
 }
 
+/// Whether a call holds the chat socket open, on screen or not.
+pub fn set_in_call(on: bool) {
+    LIVE.send_modify(|live| live.in_call = on);
+}
+
 async fn wait_live(live: &mut watch::Receiver<Live>, wanted: bool) {
     let _ = live.wait_for(|live| live.wanted() == wanted).await;
 }
 
-/// Ends when the app comes back on screen after being away for at least `away`.
+/// Ends when the app comes back on screen after being away for at least `away`, unless it is in a call.
 async fn back_after_long(mut live: watch::Receiver<Live>, away: Duration) {
     loop {
         let _ = live.wait_for(|live| !live.visible).await;
         // Not `Instant`, which stands still while the phone sleeps.
         let left = SystemTime::now();
-        let _ = live.wait_for(|live| live.visible).await;
-        if !left.elapsed().is_ok_and(|gone| gone < away) {
+        let in_call = live.wait_for(|live| live.visible).await.is_ok_and(|live| live.in_call);
+        if !in_call && !left.elapsed().is_ok_and(|gone| gone < away) {
             return;
         }
     }
@@ -1561,21 +1590,19 @@ fn can_be_called(id: i64, is_group: bool) -> bool {
 
 /// The call on the open chat socket. Its methods return what to send. Dropping it ends the call and
 /// leaves the relay, so neither outlives the socket.
-// shortcut: the socket closes with the screen, and then the other phone is told nothing; hold it with a
-// service, as `WaitService` does, before calls are released.
 struct Line<'a> {
     core: &'a Arc<Core>,
     own_id: u32,
     call: Option<Call>,
     /// Which relay let this phone in, until that is known.
     joined: Option<oneshot::Receiver<SocketAddr>>,
-    /// Dropping it leaves the relay.
-    leave: Option<oneshot::Sender<()>>,
+    /// Takes the sound to the relay. Dropping it, or the sound, leaves the relay.
+    media: Option<oneshot::Sender<Media>>,
 }
 
 impl<'a> Line<'a> {
     fn new(core: &'a Arc<Core>, own_id: u32) -> Self {
-        Self { core, own_id, call: None, joined: None, leave: None }
+        Self { core, own_id, call: None, joined: None, media: None }
     }
 
     fn on_command(&mut self, command: CallCommand) -> Option<OutgoingBody> {
@@ -1653,16 +1680,31 @@ impl<'a> Line<'a> {
     ) -> Option<OutgoingBody> {
         let call = self.call.as_mut()?;
         let message = step(call, std::time::Instant::now());
+        // Before the interface hears of it, which then asks for sound at once.
+        if let Some(keys) = call.srtp()
+            && let Some(media) = self.media.take()
+        {
+            match sound::start(keys) {
+                Ok((sound, carried)) => {
+                    *lock(&self.core.sound) = Some(Arc::new(sound));
+                    let _ = media.send(carried);
+                }
+                Err(error) => log::error!("The call has no sound: {error}"),
+            }
+        }
         self.core.change_call(CallInfo { peer: call.peer, outgoing: call.is_outgoing, state: call.state });
         match call.state {
-            call::State::SigningIn if self.leave.is_none() => {
+            call::State::SigningIn if self.media.is_none() => {
                 let (sender, joined) = oneshot::channel();
-                let (leave, left) = oneshot::channel();
-                (self.joined, self.leave) = (Some(joined), Some(leave));
+                let (media, start) = oneshot::channel();
+                (self.joined, self.media) = (Some(joined), Some(media));
                 let relays = call.relays().iter().map(|relay| relay.rtp).collect();
-                tokio::spawn(relay::join(call.party(self.own_id), call.session().to_string(), relays, sender, left));
+                tokio::spawn(relay::join(call.party(self.own_id), call.session().to_string(), relays, sender, start));
             }
-            call::State::Ended(_) => (self.call, self.joined, self.leave) = (None, None, None),
+            call::State::Ended(_) => {
+                (self.call, self.joined, self.media) = (None, None, None);
+                *lock(&self.core.sound) = None;
+            }
             _ => {}
         }
         message
@@ -1671,6 +1713,7 @@ impl<'a> Line<'a> {
 
 impl Drop for Line<'_> {
     fn drop(&mut self) {
+        *lock(&self.core.sound) = None;
         let shown = lock(&self.core.flags).call;
         if let Some(call) = shown {
             self.core.change_call(CallInfo { state: call::State::Ended(call::End::Disconnected), ..call });
@@ -3077,7 +3120,7 @@ fn question_metadata_key(key: &str) -> bool {
     )
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
@@ -3590,9 +3633,18 @@ mod tests {
 
             assert_eq!(line.on_command(CallCommand::Accept).unwrap().body[4], 0);
             assert_eq!(call_state(events.try_recv().unwrap()), Some(call::State::Accepted));
+            let mut frame = [0; FRAME];
+            assert!(!core.speak(&frame) && !core.listen(&mut frame));
+            assert!(line.on_frame(&Frame { cmd: 408, ..push(ALICE, 6, 0) }).is_none());
+            assert_eq!(call_state(events.try_recv().unwrap()), Some(call::State::Active));
+            assert!(core.speak(&frame) && core.listen(&mut frame));
+            let mut buffer = [0; 1500];
+            relay.recv_from(&mut buffer).await.unwrap();
+            assert_eq!((buffer[0], buffer[1]), (3, 77)); // sound
+
             drop(line);
             assert_eq!(call_state(events.try_recv().unwrap()), Some(call::State::Ended(call::End::Disconnected)));
-            let mut buffer = [0; 1500];
+            assert!(!core.speak(&frame) && !core.listen(&mut frame));
             relay.recv_from(&mut buffer).await.unwrap();
             assert_eq!((buffer[14], buffer[18]), (77, 3)); // told that the phone leaves
         });
@@ -3655,6 +3707,7 @@ mod tests {
         assert!(!live.borrow().wanted());
         state.send_modify(|live| live.stay_connected = true);
         assert!(live.borrow().wanted());
+        assert!(Live { signed_in: true, in_call: true, ..Default::default() }.wanted());
 
         // Hidden: a message is announced at once, but the next reload waits, unless the user looks.
         let now = Instant::now();
@@ -3667,10 +3720,14 @@ mod tests {
         let soon_back = tokio::spawn(back_after_long(live.clone(), LONG_AWAY));
         sleep(soon).await;
         assert!(!back.is_finished());
-        state.send_modify(|live| live.visible = false);
-        sleep(soon).await;
-        assert!(!back.is_finished());
-        state.send_modify(|live| live.visible = true);
+        for in_call in [true, false] {
+            state.send_modify(|live| (live.visible, live.in_call) = (false, in_call));
+            sleep(soon).await;
+            assert!(!back.is_finished());
+            state.send_modify(|live| live.visible = true);
+            sleep(soon).await;
+            assert_eq!(back.is_finished(), !in_call);
+        }
         assert!(timeout(soon, back).await.is_ok());
         assert!(!soon_back.is_finished());
 

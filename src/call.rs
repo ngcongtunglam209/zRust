@@ -329,7 +329,6 @@ impl Call {
 
     /// The keys for sending and for receiving, once the call is active. Only the first call returns
     /// them: a second `Srtp` would number its packets from the start and repeat the keystream.
-    #[allow(dead_code)] // until there is sound
     pub fn srtp(&mut self) -> Option<(Srtp, Srtp)> {
         let security = &mut self.setup.as_mut().filter(|_| self.state == State::Active)?.security;
         let secret = std::mem::take(&mut security.key);

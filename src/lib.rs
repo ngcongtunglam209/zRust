@@ -8,4 +8,5 @@ mod media;
 mod mobile;
 mod relay;
 mod socket;
+mod sound;
 mod store;

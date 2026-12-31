@@ -21,6 +21,8 @@ use tokio::{
     time::{interval, sleep},
 };
 
+use crate::{app_core::lock, sound::Media};
+
 const REQUEST: u8 = 1;
 const RESPONSE: u8 = 2;
 const AUDIO_OUT: u8 = 3;
@@ -57,7 +59,6 @@ pub enum FromRelay<'a> {
     SignedIn { call_id: i32, token: u32 },
     Refused(i32),
     /// One SRTP packet. With one key for both directions, drop one that has this phone's own SSRC.
-    #[allow(dead_code)] // until there is sound
     Audio(&'a [u8]),
 }
 
@@ -97,7 +98,6 @@ pub fn end_packet(party: &Party, token: u32, seq: u32) -> Vec<u8> {
     packet
 }
 
-#[allow(dead_code)] // until there is sound
 pub fn audio_packet(token: u32, srtp: &[u8]) -> Vec<u8> {
     let mut packet = vec![AUDIO_OUT];
     packet.extend(token.to_le_bytes());
@@ -127,14 +127,15 @@ pub fn parse_packet(packet: &[u8]) -> Option<FromRelay<'_>> {
     }
 }
 
-/// Signs in to the first of `relays` that accepts, reports its address, and stays until `leave` is
-/// dropped. It drops `joined` if none of them lets this phone in.
+/// Signs in to the first of `relays` that accepts, reports its address, and carries the sound of the
+/// `Media` that `start` brings. It leaves when that ends, or when `start` is dropped without one. It
+/// drops `joined` if none of them lets this phone in.
 pub async fn join(
     party: Party,
     session: String,
     mut relays: Vec<SocketAddr>,
     joined: oneshot::Sender<SocketAddr>,
-    mut leave: oneshot::Receiver<()>,
+    mut start: oneshot::Receiver<Media>,
 ) {
     // shortcut: IPv4 only, open a second socket if Zalo is seen to offer an IPv6 relay.
     let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await else { return };
@@ -146,7 +147,7 @@ pub async fn join(
             return;
         }
         let received = tokio::select! {
-            _ = &mut leave => return,
+            _ = &mut start => return,
             _ = again.tick() => {
                 seq += 1;
                 let packet = sign_in_packet(&party, &session, seq);
@@ -176,14 +177,76 @@ pub async fn join(
     };
     log::info!("A relay let this phone in after {seq} tries");
     let _ = joined.send(relay);
-    // Sound will go through `socket` here.
-    let _ = leave.await;
+    if let Ok(media) = start.await {
+        carry(&socket, relay, token, media).await;
+    }
     let _ = socket.send_to(&end_packet(&party, token, seq + 1), relay).await;
+}
+
+/// What a call did with the packets it got. For the log.
+#[derive(Debug, Default)]
+struct Received {
+    played: u32,
+    own: u32,
+    /// Not Opus, such as RTCP.
+    other: u32,
+    /// Damaged, forged or repeated.
+    refused: u32,
+}
+
+async fn carry(socket: &UdpSocket, relay: SocketAddr, token: u32, mut media: Media) {
+    log::info!("Sound started");
+    let mut buffer = [0; 1500];
+    let (mut sent, mut received) = (0, Received::default());
+    loop {
+        tokio::select! {
+            packet = media.outgoing.recv() => {
+                let Some(packet) = packet else { break };
+                if let Some(srtp) = media.seal.protect(packet) {
+                    let _ = socket.send_to(&audio_packet(token, &srtp), relay).await;
+                    sent += 1;
+                }
+            }
+            packet = socket.recv_from(&mut buffer) => match packet {
+                Ok((len, from)) if from == relay => hear(&buffer[..len], &mut media, &mut received),
+                Ok(_) => {}
+                // As in `join`.
+                Err(_) => sleep(Duration::from_millis(10)).await,
+            }
+        }
+    }
+    let concealed = lock(&media.speaker).concealed;
+    log::info!("Sound ended: sent={sent}, {received:?}, concealed={concealed}");
+}
+
+fn hear(packet: &[u8], media: &mut Media, received: &mut Received) {
+    let Some(FromRelay::Audio(srtp)) = parse_packet(packet) else { return };
+    let Some(header) = rtp_header_len(srtp).filter(|_| srtp[1] & 0x7f == OPUS_PAYLOAD) else {
+        received.other += 1;
+        return;
+    };
+    let (sequence, ssrc) = (u16::from_be_bytes([srtp[2], srtp[3]]), ssrc_of(srtp));
+    if ssrc == media.own_ssrc {
+        received.own += 1;
+        return;
+    }
+    let Some(rtp) = media.open.unprotect(srtp.to_vec()) else {
+        received.refused += 1;
+        return;
+    };
+    if received.played == 0 {
+        log::info!("The first sound arrived: header={header}, opus={}", rtp.len() - header);
+    }
+    received.played += 1;
+    lock(&media.speaker).push(ssrc, sequence, &rtp[header..]);
+}
+
+fn ssrc_of(rtp: &[u8]) -> u32 {
+    u32::from_be_bytes([rtp[8], rtp[9], rtp[10], rtp[11]])
 }
 
 /// `timestamp` counts samples. `ssrc` must be random: both directions can have the same key, and two
 /// equal SSRCs then repeat the keystream.
-#[allow(dead_code)] // until there is sound
 pub fn opus_packet(sequence: u16, timestamp: u32, ssrc: u32, opus: &[u8]) -> Vec<u8> {
     let mut packet = vec![0x80, OPUS_PAYLOAD];
     packet.extend(sequence.to_be_bytes());
@@ -234,7 +297,7 @@ fn session_key<const N: usize>(master: &[u8; MASTER_LEN], label: u8) -> [u8; N] 
 
 /// The highest packet number accepted from one source, and which of the ones before it were.
 #[derive(Clone, Copy)]
-struct Received {
+struct Numbers {
     highest: u64,
     seen: u64,
 }
@@ -246,7 +309,7 @@ pub struct Srtp {
     auth: hmac::Key,
     tag_len: usize,
     /// By SSRC.
-    sources: HashMap<u32, Received>,
+    sources: HashMap<u32, Numbers>,
 }
 
 impl Srtp {
@@ -261,7 +324,6 @@ impl Srtp {
     }
 
     /// `None` if `packet` is not RTP, or if its number was used before: that would repeat the keystream.
-    #[allow(dead_code)] // until there is sound
     pub fn protect(&mut self, mut packet: Vec<u8>) -> Option<Vec<u8>> {
         let header = rtp_header_len(&packet)?;
         let (ssrc, index) = self.fresh_index(&packet)?;
@@ -273,7 +335,6 @@ impl Srtp {
     }
 
     /// `None` if the packet is damaged, forged or repeated.
-    #[allow(dead_code)] // until there is sound
     pub fn unprotect(&mut self, mut packet: Vec<u8>) -> Option<Vec<u8>> {
         let tag = packet.split_off(packet.len().checked_sub(self.tag_len)?);
         let header = rtp_header_len(&packet)?;
@@ -287,7 +348,7 @@ impl Srtp {
     /// The packet's 48-bit number, guessed from its 16-bit one, unless it was seen or is too old.
     fn fresh_index(&self, packet: &[u8]) -> Option<(u32, u64)> {
         let sequence = u64::from(u16::from_be_bytes([packet[2], packet[3]]));
-        let ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
+        let ssrc = ssrc_of(packet);
         let Some(received) = self.sources.get(&ssrc) else { return Some((ssrc, sequence)) };
         let mut index = (received.highest & !0xffff) | sequence;
         if index + 0x8000 < received.highest {
@@ -302,7 +363,7 @@ impl Srtp {
     }
 
     fn accept(&mut self, ssrc: u32, index: u64) {
-        let received = self.sources.entry(ssrc).or_insert(Received { highest: index, seen: 0 });
+        let received = self.sources.entry(ssrc).or_insert(Numbers { highest: index, seen: 0 });
         if index > received.highest {
             let shift = (index - received.highest).try_into().unwrap_or(u32::MAX);
             received.seen = received.seen.checked_shl(shift).unwrap_or(0);
@@ -330,6 +391,7 @@ impl Srtp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sound::{self, FRAME, Sound, tests::{loudness, tone}};
 
     /// The key of RFC 3711 B.3.
     fn rfc_master() -> [u8; MASTER_LEN] {
@@ -458,6 +520,74 @@ mod tests {
         let (_, phone) = refusing.recv_from(&mut buffer).await.unwrap();
         refusing.send_to(&answer(-5, 6, 0), phone).await.unwrap();
         assert!(joined.await.is_err());
+    }
+
+    /// Signs in to `relay`, which gives `token`. Both phones have the same key, as in the calls that were tried.
+    async fn phone(relay: &UdpSocket, token: u32) -> (Sound, SocketAddr, tokio::task::JoinHandle<()>) {
+        let party = Party { own_id: token, partner_id: 5, call_id: 6, is_caller: true };
+        let (sender, joined) = oneshot::channel();
+        let (start, started) = oneshot::channel();
+        let relays = vec![relay.local_addr().unwrap()];
+        let task = tokio::spawn(join(party, "ab".to_string(), relays, sender, started));
+        let mut buffer = [0; 1500];
+        let (_, from) = relay.recv_from(&mut buffer).await.unwrap();
+        buffer[0] = RESPONSE;
+        let answer = [&buffer[..HEADER_LEN], &[0; 4], &6i32.to_le_bytes(), &token.to_le_bytes()].concat();
+        relay.send_to(&answer, from).await.unwrap();
+        joined.await.unwrap();
+        let keys = (Srtp::new(&rfc_master(), 10), Srtp::new(&rfc_master(), 10));
+        let (sound, media) = sound::start(keys).ok().unwrap();
+        assert!(start.send(media).is_ok());
+        (sound, from, task)
+    }
+
+    #[tokio::test]
+    async fn sound_goes_through_the_relay_and_survives_what_it_does_to_the_packets() {
+        let relay = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let (speaking, a, a_task) = phone(&relay, 71).await;
+        let (listening, b, b_task) = phone(&relay, 72).await;
+        let mut buffer = [0; 1500];
+        let mut late = None;
+        let (mut heard, mut echo) = (Vec::new(), 0.0);
+        for number in 0..60 {
+            speaking.speak(&tone(number));
+            let (len, from) = relay.recv_from(&mut buffer).await.unwrap();
+            assert_eq!((from, &buffer[..5]), (a, &[AUDIO_OUT, 71, 0, 0, 0][..]));
+            let packet = [&[AUDIO_IN], &buffer[5..len]].concat();
+            // The sound itself is not readable on the way.
+            assert!(packet.len() > 40 && packet[2] == OPUS_PAYLOAD);
+            relay.send_to(&packet, a).await.unwrap(); // the speaker's own sound comes back
+            let mut rtcp = packet.clone();
+            rtcp[2] = 200;
+            relay.send_to(&rtcp, b).await.unwrap();
+            match number % 10 {
+                3 => {} // lost
+                6 => late = Some(packet),
+                _ => {
+                    relay.send_to(&packet, b).await.unwrap();
+                    relay.send_to(&packet, b).await.unwrap(); // twice
+                    if let Some(late) = late.take() {
+                        relay.send_to(&late, b).await.unwrap();
+                    }
+                }
+            }
+            sleep(Duration::from_millis(10)).await;
+            let mut frame = [0; FRAME];
+            listening.listen(&mut frame);
+            heard.push(loudness(&frame));
+            speaking.listen(&mut frame);
+            echo += loudness(&frame);
+        }
+        // The first frames wait in the buffer. What is made up is quieter.
+        assert!(heard[5..].iter().all(|&loudness| loudness > 1000.0), "{heard:?}");
+        assert_eq!(echo, 0.0);
+
+        drop((speaking, listening));
+        for task in [a_task, b_task] {
+            task.await.unwrap();
+            let (_, _) = relay.recv_from(&mut buffer).await.unwrap();
+            assert_eq!((buffer[0], buffer[18]), (REQUEST, 3));
+        }
     }
 
     #[test]
