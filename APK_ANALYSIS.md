@@ -342,10 +342,23 @@ for the Kotlin interface only.
 
 ### Sending photos, videos and files (read from the APK, 2026-12-31)
 
-Tried against Zalo only once: a file to My Cloud, on 2026-12-31, uploaded as type 2. Zalo confirmed
-the message and zrust showed it again after a new sign-in, but Zalo's own app did not show it. That
-proves the address request, the multipart upload, the answer (`org`, `fileSize` as text and
-`expiredTime`, on `*.dlmd.me`) and that Zalo takes the message. Everything else is untried.
+Tried against Zalo on 2026-12-31, both times with a file under 1 MB to My Cloud. Zalo confirmed both
+messages, and both files opened in Zalo on a computer:
+
+| `uploadFeature` | `subCmd` | Upload server | Address in the message (`org`) |
+|---|---|---|---|
+| 2 (video, as in ZolaKit) | 10 | `video-stal-2001.dlmd.me` | `f2000-zvc.dlmd.me` |
+| 11 (file, as in the APK; used now) | 0 | `file-stal-2001.dlfl.vn` | `f2001-zfcloud.zdn.vn` |
+
+That proves the address request, the upload of a file in one piece, the answer (`org`, `fileSize` as
+text and `expiredTime`), and the file message to My Cloud, which also comes back with a reload.
+Unproven: a file to a person, a file to a group (type 12), photos anywhere (types 0, 9 and 5),
+videos, and a file of more than one piece.
+
+Zalo's Android app did not show messages sent from zrust, text included, after it signed in again.
+That was seen in a one-to-one chat and in My Cloud. So check a send in Zalo on a computer or with the
+recipient, not in Zalo's app on the phone.
+
 `src/media.rs` and `send_media` in `src/app_core.rs` hold the code; only the Kotlin interface calls it.
 
 The APK uploads over a second chat-type socket or over HTTP; zrust uses only HTTP. A
@@ -372,13 +385,11 @@ Found in the APK (`libznetwork.so`, `oxv.B3`, `szg.g`, `uo4.j`, `ijs.b`):
   | HD video | 14 | 14 | 14 |
   | File | 11 | 11 | 12 |
 
-  zrust sent 2 for a file and 4 for a group photo, as ZolaKit does, until 2026-12-31. The wrong type
-  is the only difference found that can explain the hidden file, but that is not proven: the new
-  numbers have not been tried. Their upload servers may be on a domain zrust refuses; the log
-  names it ("Refused the upload address on ...").
+  Only 11 to My Cloud has been tried. Another type may name an upload server on a domain zrust
+  refuses; the log then has "Refused the upload address on ...".
 - `subCmd` is 0 in the address request (5 when the app uploads while it still writes the file),
   `numOfFiles` is 0 and `httpVer` is 1 unless Zalo's settings say otherwise
-  (`GetUrlUploadRequest`). ZolaKit's `subCmd` 10 worked in the one try.
+  (`GetUrlUploadRequest`).
 - The app reads only `org` and `fileSize` from the answer for a file (`ijs.a`, `j84.I2`). It has no
   use for `expiredTime`.
 - The one-to-one message: command 113, sub-command 32, the same prefix as text, then
@@ -398,15 +409,20 @@ Found in the APK (`libznetwork.so`, `oxv.B3`, `szg.g`, `uo4.j`, `ijs.b`):
   `video_height`, the same two as `video_original_...`, `video_rotation`, `fileSize` and
   `isHD`. The upload answer has the address in `data.org`.
 
-From ZolaKit only, so unproven for an Android session:
+From ZolaKit, and accepted by Zalo in both tries:
 
 - The address `https://photo.talk.zing.vn/api/v1/video/upload-config` and its
   `session_key` header. The APK gets the address from its settings (`uploadConfig`)
   and names that host only for stories.
-- Pieces of 2 MB numbered from 1, the names inside `data`, `crc` as the CRC32 of the
-  piece, and `x-md-hv` with version 1 and the CRC32 of the whole file on each piece.
-- The group message: command 201 without the prefix. My Cloud: the same as one-to-one.
-- `checksum` as the MD5 of the file.
+- The names inside `data`, `crc` as the CRC32 of the piece, and `x-md-hv` with version 1 and the
+  CRC32 of the whole file.
+- `checksum` as the MD5 of the file. Whether Zalo compares any of these checksums is not known.
+- The message to My Cloud: the same as one-to-one.
+
+From ZolaKit only, so unproven for an Android session:
+
+- Pieces of 2 MB numbered from 1, when there is more than one.
+- The group message: command 201 without the prefix.
 - A video's poster is uploaded first as an ordinary photo, and its address is the thumbnail
   of the video message. The size is the upright one, with rotation 0.
 - What counts as sent: the same answer as for text.

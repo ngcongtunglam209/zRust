@@ -295,7 +295,7 @@ async fn upload_answer(
 }
 
 fn config_params(file_id: i32, thread_id: i64, is_group: bool, media: &Media) -> Value {
-    // The APK's numbers. Zalo accepted a file uploaded as a video (2), but its own app did not show it.
+    // The APK's numbers. Zalo also takes a file as a video (2), but then keeps it on its video servers.
     let (feature, width, height) = match media.kind {
         Kind::Photo { width, height } if is_group => (5, width, height),
         Kind::Photo { width, height } => (if thread_id == MY_CLOUD { 9 } else { 0 }, width, height),
@@ -388,7 +388,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// Keys only, and for a link its host: the rest of a link names the file.
-pub fn answer_shape(answer: &Value) -> String {
+fn answer_shape(answer: &Value) -> String {
     let field = |(key, value): (&String, &Value)| match value {
         Value::String(text) => match reqwest::Url::parse(text) {
             Ok(url) => format!("{key}=link on {}", url.host_str().unwrap_or("?")),
