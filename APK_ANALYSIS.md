@@ -868,9 +868,9 @@ Sound (read: `AudioRtpRtcp`, `AudioDevice`, `Peer`, `CallController` in `libzrtc
 - The app adds a header extension with a transport sequence number (type and ID 5) only with its newer
   congestion control, and a second one (13) in one mode. It reads packets without them. zrust sends none
   and skips those that arrive.
-- RTCP goes out in the same packets as the sound (`u8` 3), so type 200 and up can arrive among them. It
-  feeds the statistics and the bit rate; no code was found that ends a call without it. zrust sends none
-  and drops what comes.
+- RTCP goes out as `u8` 5 and `u32` token (`Peer::onSendAudioRtcp`), not among the sound. It feeds the
+  statistics and the bit rate; no code was found that ends a call without it. zrust sends none and drops
+  what comes.
 - When muted, the app encodes a buffer of zeros in place of the microphone's, so packets go on.
 - `_isShouldAutoHangup` counts how often in a row neither sound nor video came in, and ends the call at a
   limit, `autoHangupTime`. That is why a muted phone must go on sending. The limit is 30 (`ZRtcConfig::init`),
@@ -884,3 +884,118 @@ Not known:
 
 - Whether a relay drops a phone after some time.
 - Whether a relay that refuses a sign-in would accept a later one. zrust does not ask it again.
+
+### Video calls (read from the APK, 2027-01-01)
+
+Nothing here has been tried. "Read" means it was followed in the code of version 261202911 (jadx output, and
+the disassembly of `libzrtc.so`); what is only concluded from it is called inferred. The commands, the
+relay and the encryption are those of a voice call above, and only the differences are listed.
+
+Commands (read: `d6e`, `frt`, `uot`, `nr30`, `hot`, `CallController::getExtendData`):
+
+| Command | Difference for video |
+| --- | --- |
+| 401 | the first `u8` is 3 instead of 1; the sub-command stays 4 |
+| 416 | sub-command 3 instead of 2; `callType` 1 in the terms |
+| 402, 407, 408, 409 | none in the fields; the terms in 402 say `callType` 1 |
+| 405 | the last `i32` is 1 instead of 0 |
+| 412 | asks to turn a running voice call into video: `i32` other person, `i32` call, `i32` 0 |
+| 421 | tells the state of the camera: `i32` other person, `i32` call, `i32` state, text, `i32` reason |
+
+- An incoming call is a video call only by `callType` 1 in the `extendData` of push 402 (`nr30.R`).
+- `video.enable` in the answer to 401 and in push 402 says whether video is supported in this call. The app
+  hands it to `zrtc_call_config_set_support_video_call`; what a call without it does is not known.
+- The terms add `video: {"codec": [...]}` with exactly one entry, `h264`, payload 97 (`_getVideoCodecSupport`).
+  The packets use 100 all the same. Others that matter for video: `packetMode`, `supportHevcDecode` and
+  `negoVidQual`. No field for resolution or bit rate was found in the commands.
+- 412 (`uot.k2`, `frt.switchToVideoCall`): the asking phone waits 30 seconds, the asked one shows a question for
+  60. Yes is 421 with state 1 and reason 10, no is state 0, reason 11 and the text
+  `{"reason":"RejectSwitchVideo"}`. A 412 in a call that has video already is answered with 421 and reason
+  13. `enableA2V` in push 402 and in the answer to 401 seems to allow the switch.
+- State in 421: 0 off, 1 on, 2 stopped by the app itself. Reasons: 0 off by hand, 2 the app went to the
+  background, 3 screen off, 4 camera frozen, 7 on by hand, 8 back from the background, 15 no permission.
+- The app tells the camera state on the relay as well (`vidSendSignalOffCamera`): control command 32, sub-command
+  7 on, 8 off, 9 stopped by itself, with an `i32` reason. 17 tells that sending is suspended, 18 and 19
+  that the front or the back camera is used; the receiver only logs those two. How the text around it is
+  laid out was not read to the end.
+- Rotation is not told at all. `VideoSource::OnByteBufferFrameCaptured` turns the picture upright before it is
+  encoded, and no rotation header extension is registered. A turned phone then sends another width and
+  height in a new SPS (inferred).
+
+Relay and encryption (read: `ZRTPPacket::initZRTPPacketVideo`, `_parsePacketInternal`, `createAndInitSRTP`,
+`getSRTP`): the same relay, sign-in, token and socket as the sound. The first byte tells them apart:
+
+| | Out | In |
+| --- | --- | --- |
+| Sound | `u8` 3, `u32` token, SRTP | `u8` 4, SRTP |
+| RTCP of the sound | `u8` 5, `u32` token, RTCP | `u8` 5, `u32` token, RTCP |
+| Picture | `u8` 13, `u32` token, SRTP | `u8` 14, SRTP |
+| RTCP of the picture | `u8` 15, `u32` token, RTCP | `u8` 15, `u32` token, RTCP |
+
+- 16 and 17 are RTCP of the relay itself. Payloads are at most 1400 bytes (`sZrtcMaxPacketSize`).
+- The picture has its own SRTP state with the same mode and **the same key as the sound**. Only with
+  `srtpDirectionalKey` does it have its own, with the labels `zrtc-srtp-client-vid` and `zrtc-srtp-server-vid`.
+- The SSRC is `videoSSRC` of `zrtc_config`, or else the sender's own user ID, and the sound does the same
+  with `audioSSRC` (`getVideoSSRC`, `getAudioSSRC`). Without those fields, sound and picture share key and
+  SSRC, and so the keystream. zrust must use two different random ones, and must keep one SRTP
+  state per kind of packet for what comes in.
+- RTCP is encrypted only when both sides have `srtcp` in the terms.
+- The clock of the RTP time is 90000 (`RTPPayloadVideoStrategy::GetPayloadTypeFrequency`).
+
+Codec (read: `VCMCodecDataBase::Codec`, `VideoRtpRtcp::_create`, `RtpPacketizerH264`, `RtpDepacketizerH264`,
+`MediaCodecVideoEncoder.java`):
+
+- H.264, payload 100. H.265, payload 123, only when the other side has `supportHevcDecode` in its terms;
+  without it the app logs an old version and stays with H.264. So a side that leaves it out gets
+  H.264. VP8 and VP9 are in the library, but not registered for a call between two people.
+- `packetMode` 2 is RFC 6184: single NAL units, STAP-A and FU-A. Mode 1 is Zalo's own and cuts a frame into pieces
+  without FU headers. When the two sides name different modes, or one names none, both use 2.
+- The hardware encoder puts SPS and PPS in front of every key frame, in the stream. No parameter sets were
+  found in the commands. The software encoders were not checked for this.
+- The size is that of the SPS and can change during a call. Zalo's settings can carry a table of steps
+  (`bwProfiles`). The built-in one (`BandwidthProfileManager::_init`) has a short side of 240 for 30 to 200
+  kbit/s at 8 to 10 frames a second, 360 from 300 kbit/s at 15, up to 800 at 24, and 30 frames a second from
+  900 to 1500 kbit/s.
+- The profile and level come from Zalo's settings (`profileH264`, `levelH264`). Which ones it sends is not known.
+- Header extensions 3 (send time), 5 (transport sequence number) and 13 can be present. No code was found that
+  refuses packets without them.
+
+Losses and bit rate (read: `RTCPReceiver`, `ModuleRtpRtcpImpl`, `VideoRtpRtcp`, `VideoReceiver::Process`): plain
+RTCP, not something of Zalo's own.
+
+- A key frame is asked for with a PLI (RFC 4585) that names the SSRC of the sender; a FIR works too. The
+  sender passes it on to its encoder. **No interval for key frames is set by default** (`keyFrameIntervalMs`
+  0), so after a lost packet the picture probably stays broken until zrust sends a PLI. The app asks at
+  most every 500 ms (`requestKeyFrameRateMs`).
+- Lost packets are asked for with a NACK and sent again with the same SSRC and payload type. The app keeps
+  the last 600 packets.
+- RED (118) and ULPFEC (119) are registered for receiving, but no caller of `VideoRtpRtcp::enableFec` was
+  found, so a call between two people seems to go without them. A receiver should still count them.
+- The bit rate follows REMB, or transport feedback in the newer congestion control (`gccMode`), and the loss
+  in receiver reports. After 3 seconds without any RTCP for the picture, `checkNoReport` halves the bit rate,
+  again and again down to the lowest allowed. It does not end the call. One mode of the congestion control
+  skips this. So a phone that sends no RTCP probably gets a picture that starts, then gets small and coarse,
+  and any RTCP keeps this one check from acting.
+- `checkSuspendSendVideo2` can stop the picture when the estimate stays below the lowest rate for 3
+  seconds, only with a setting of Zalo's, and tells the other side with sub-command 17.
+
+Receiving alone: `_isShouldAutoHangup` counts only seconds in which neither sound nor picture came, so a
+call goes on while sound comes (read). The app has a state for a camera that is off, set by 421 or by
+sub-command 8, and then shows that instead of a frozen picture. zrust would have to send it at the start
+(inferred).
+
+Must not be sent for a video call:
+
+- What the voice section names: `sP2P`, `p2p`, command 432 and the sub-commands of command 32 for a direct
+  connection (2 and 3), 406 and 420, and the recording byte, which stays 0.
+- `set_os_info`, `uptime`, `fromNoti`, `platform` and the network type in `negoVidQual` (`NegoNetworkInfo`), which
+  tell about the phone. Leaving out `negoVidQual` also ends that exchange, because both sides need it.
+- 449 with a picture of the screen (`uot.D1`), the camera filter statistics, and the call log uploads.
+
+Not known, and only a real call can tell:
+
+- Whether the relay passes on packets of kind 13 when 401 or 416 has less than the app sends, and whether
+  `video.enable` is on for every account.
+- Which `srtcp`, `gccMode`, profile and bit-rate steps Zalo's settings choose today.
+- Whether Zalo's app starts its camera at once, or only after it heard that the other camera is on.
+- What an iPhone or Zalo on a computer sends. Only the Android app was read.
