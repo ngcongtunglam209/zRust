@@ -34,6 +34,9 @@ class AppState(
     var screen by mutableStateOf(Screen.INBOX)
         private set
 
+    /** Whether it has the bar at the bottom. */
+    val hasTabs get() = Tab.entries.any { it.screen == screen }
+
     val inbox = InboxState()
     val signIn = SignInState(core)
     val members = MembersState()
@@ -51,6 +54,9 @@ class AppState(
 
     /** Where Back leads from a profile. */
     private var beforeProfile = Screen.INBOX
+
+    /** The tab that Back leads to from a conversation. */
+    private var beforeThread = Screen.INBOX
 
     /** `post` must run its argument later, on the main thread, in order. */
     fun start(dataDir: String, post: (() -> Unit) -> Unit) {
@@ -146,6 +152,7 @@ class AppState(
         chat.open(conversation)
         attach.cancel() // picked for another conversation
         stickers.close()
+        beforeThread = if (hasTabs) screen else Screen.INBOX
         screen = Screen.THREAD
     }
 
@@ -172,6 +179,7 @@ class AppState(
             Screen.PROFILE -> beforeProfile
             Screen.MEMBERS -> Screen.THREAD
             Screen.SETTINGS -> Screen.ME
+            Screen.THREAD -> beforeThread
             else -> Screen.INBOX
         }
     }

@@ -66,7 +66,7 @@ Sending:
 
 Display:
 
-- A bar at the bottom leads to the conversations, your contacts, and your own tab, which has your profile, My Cloud and the button for the settings. The number on it counts unread conversations that are not muted.
+- A bar at the bottom leads to the conversations, your contacts, and your own tab, which has your profile, My Cloud once it has a message, and the button for the settings. The number on it counts unread conversations that are not muted.
 - Light or dark theme, accent colour (from Android 12), text size and language follow the phone's settings. The interface is in Vietnamese and English.
 
 ## What does not work

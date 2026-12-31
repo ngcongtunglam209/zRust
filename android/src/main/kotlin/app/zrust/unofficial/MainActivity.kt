@@ -75,7 +75,7 @@ fun App(state: AppState) {
                 // Keeps the place in a list while another screen covers it.
                 val places = rememberSaveableStateHolder()
                 BackHandler(state.screen != Screen.INBOX, state::back)
-                val hasTabs = Tab.entries.any { it.screen == state.screen }
+                val hasTabs = state.hasTabs
                 Column(if (hasTabs) Modifier.imePadding() else Modifier) {
                     // The bar already keeps clear of Android's own.
                     Box(Modifier.weight(1f).then(if (hasTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier)) {
@@ -96,7 +96,7 @@ fun App(state: AppState) {
                 // A conversation starts at its newest message each time it is opened, and a profile or the settings at the top.
                 LaunchedEffect(state.screen) {
                     for (screen in listOf(Screen.PROFILE, Screen.SETTINGS)) if (state.screen != screen) places.removeState(screen)
-                    if (state.screen == Screen.INBOX) places.removeState(Screen.THREAD)
+                    if (state.hasTabs) places.removeState(Screen.THREAD)
                 }
             }
         }

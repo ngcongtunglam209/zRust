@@ -12,6 +12,7 @@ class FriendsTest {
         override fun loadFriends() {
             calls.add("load")
         }
+        override fun loadProfile(id: Long) {}
         override fun startChat(id: Long) = calls.add("start $id")
         override fun sendText(threadId: Long, isGroup: Boolean, text: String, replyTo: Long) =
             calls.add("send $threadId $isGroup $text")
@@ -83,6 +84,22 @@ class FriendsTest {
         assertEquals("An Thử", chat.open?.title)
         assertFalse(chat.open!!.isGroup || chat.open!!.loadsOlder)
         assertEquals(listOf("start 7"), calls)
+    }
+
+    @Test
+    fun aConversationLeadsBackToTheTabItWasOpenedFrom() {
+        for (tab in Tab.entries) {
+            state.openTab(tab)
+            state.openFriend(binh)
+            state.openProfile(8, "Bình Thử")
+            repeat(2) { state.back() }
+            assertEquals(tab.screen, state.screen)
+        }
+        state.openTab(Tab.CONTACTS)
+        state.openFriend(binh)
+        state.openFriend(an) // from a conversation, as a notification does
+        state.back()
+        assertEquals(Screen.INBOX, state.screen)
     }
 
     @Test

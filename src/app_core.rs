@@ -455,13 +455,20 @@ impl Core {
         self.emit(UiEvent::Inbox(items));
     }
 
-    fn keep_mutes(&self, answer: &Frame) {
+    /// Returns whether the list changed, so that the inbox must be shown again.
+    fn keep_mutes(&self, answer: &Frame) -> bool {
         match mobile::parse_mutes(answer) {
             Ok(mutes) => {
                 log::info!("Muted conversations: {}", mutes.len());
-                lock(&self.flags).mutes = mutes;
+                let held = &mut lock(&self.flags).mutes;
+                let changed = *held != mutes;
+                *held = mutes;
+                changed
             }
-            Err(error) => log::warn!("{error}"),
+            Err(error) => {
+                log::warn!("{error}");
+                false
+            }
         }
     }
 
@@ -1538,7 +1545,10 @@ async fn run_live(
                 let data = frame.body.get("data").unwrap_or(&frame.body);
                 // Not `describe_object`: its keys could be IDs if Zalo's lists are not arrays.
                 log::info!("Mutes answer: code={}, data={}", frame.code, type_description(data));
-                core.keep_mutes(&frame);
+                if core.keep_mutes(&frame) {
+                    // The first reload is often done by now, without the mutes.
+                    reload_at.get_or_insert(Instant::now());
+                }
                 continue;
             }
             if frame.is_answer && let Some(reply) = unanswered.remove(&frame.seq) {
@@ -2046,6 +2056,15 @@ fn read_chat_session(env: &Env) -> Result<mobile::ChatSession, String> {
 }
 
 /// The conversations, a note for the status line, and whether every request succeeded.
+/// Newest first. My Cloud stays however old it is, because the interface has its own way to it.
+fn keep_newest(items: &mut Vec<ChatPreview>) {
+    let mut place = 0;
+    items.retain(|item| {
+        place += 1;
+        place <= 50 || item.thread_id == history::MY_CLOUD && !item.is_group
+    });
+}
+
 async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, bool), String> {
     let chat = read_chat_session(&env)?;
     let client = MobileClient::new()?;
@@ -2182,7 +2201,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
         .filter(|message| matches!(message.kind.as_str(), "chat.photo" | "chat.sticker"))
         .partition(|message| !message.picture.is_empty());
     log::info!("Photos and stickers: {} with an address, {} without", with.len(), without.len());
-    items.truncate(50);
+    keep_newest(&mut items);
     let mut names = HashMap::new();
     let mut missed = 0;
     // One that was looked up and is still unnamed has a phone number as its name, so do not ask again.
@@ -2953,6 +2972,28 @@ mod tests {
     }
 
     #[test]
+    fn my_cloud_is_kept_however_old_it_is() {
+        let ids = |cloud_at: usize| {
+            let mut items: Vec<_> = (1..=60)
+                .map(|id| ChatPreview {
+                    title: String::new(),
+                    avatar: String::new(),
+                    preview: String::new(),
+                    last_ts_ms: 0,
+                    thread_id: id,
+                    is_group: false,
+                    messages: Vec::new(),
+                })
+                .collect();
+            items[cloud_at].thread_id = history::MY_CLOUD;
+            keep_newest(&mut items);
+            items.iter().map(|item| item.thread_id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(55), (1..=50).chain([history::MY_CLOUD]).collect::<Vec<_>>());
+        assert_eq!(ids(0).len(), 50);
+    }
+
+    #[test]
     fn only_a_message_of_the_user_is_recalled_and_nothing_is_sent_meanwhile() {
         const CHAT: i64 = 7;
         let _alone = lock(&HISTORY_IN_USE);
@@ -3198,15 +3239,15 @@ mod tests {
         };
         assert_eq!(muted(), [false; 4]);
         let now = mobile::unix_ms() / 1000;
-        core.keep_mutes(&answer(0, serde_json::json!({"data": {"group": [
+        let mutes = answer(0, serde_json::json!({"data": {"group": [
             {"id": 1, "start_time": now - 100, "duration": 3600},
             {"id": 2, "start_time": now - 100, "duration": 50},
             {"id": 3, "start_time": now - 100, "duration": -1},
-        ]}})));
+        ]}}));
+        assert!(core.keep_mutes(&mutes) && !core.keep_mutes(&mutes));
         assert_eq!(muted(), [true, false, true, false]);
         // A refused or unreadable answer changes nothing.
-        core.keep_mutes(&answer(5, Value::Null));
-        core.keep_mutes(&answer(0, Value::Null));
+        assert!(!core.keep_mutes(&answer(5, Value::Null)) && !core.keep_mutes(&answer(0, Value::Null)));
         assert_eq!(muted(), [true, false, true, false]);
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }

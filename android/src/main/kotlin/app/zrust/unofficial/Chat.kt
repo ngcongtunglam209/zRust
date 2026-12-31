@@ -322,7 +322,7 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
     val quoted = quote?.let { stringResource(R.string.reply_to, quoteSender(it), it.text) }.orEmpty()
     // TalkBack users cannot see on which side a message is. A picture or file keeps its own description.
     val reactions = spokenReactions(message)
-    val spoken = listOf(message.sender, spoken(message, message.text), quoted, reactions, time).filter { it.isNotEmpty() }.joinToString()
+    val spoken = listOf(spoken(message, message.text), quoted, reactions, time).filter { it.isNotEmpty() }.joinToString()
     val asOne = if (message.picture.isEmpty() && message.file == null) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
     Box(modifier) {
         Column(
@@ -337,6 +337,7 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
             if (first && message.sender.isNotEmpty()) {
                 Text(
                     message.sender,
+                    Modifier.clearAndSetSemantics {}, // `spoken` says it
                     color = colors.primary,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -506,7 +507,11 @@ private fun RecallDialog(enabled: Boolean, onClose: () -> Unit, onRecall: () -> 
 
 @Composable
 fun spoken(message: Message, text: String) =
-    if (message.fromMe) "${stringResource(R.string.you)}: $text" else text
+    when {
+        message.fromMe -> "${stringResource(R.string.you)}: $text"
+        message.sender.isNotEmpty() -> "${message.sender}: $text" // the name is drawn only above the first of several
+        else -> text
+    }
 
 /** The box has its size from the start, so loading a picture does not move the messages. */
 @Composable
