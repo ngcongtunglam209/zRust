@@ -48,7 +48,7 @@ Not available today: background notifications (the Kotlin interface has them, of
 Constraints:
 - Android 8.0 or later, arm64 only. Rust with a Slint UI; no Java or Kotlin code. A Kotlin interface that may replace the Slint one is being written in `android/`.
 - Zalo's protocol is undocumented and can change. Zalo may restrict accounts that use third-party clients, and users must be told this.
-- Zalo allows one chat socket per session.
+- Zalo allows one chat socket per session, and one phone app per account: the later sign-in ends the other one, in both directions.
 - Saved messages are unencrypted in the app's private storage. "Log out" asks Zalo to end the session and lets the user keep or delete them. Zalo has not yet accepted that request in a live try, so the app says when the session may still be active.
 - When a group hides its members, ordinary members see only the owner, the admins and themselves.
 - Interface language: Vietnamese and English. Only English exists today, so text must become translatable and layouts must fit both.

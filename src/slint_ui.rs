@@ -346,6 +346,7 @@ fn apply_event(ui: &AppWindow, core: &Arc<Core>, event: UiEvent) {
         // Only the Kotlin interface can send these.
         UiEvent::UploadProgress { .. }
         | UiEvent::Profile { .. }
+        | UiEvent::SessionOver // its status says it
         | UiEvent::StickerPacks { .. }
         | UiEvent::StickerPack { .. } => {}
         UiEvent::Members(Ok(list)) => {

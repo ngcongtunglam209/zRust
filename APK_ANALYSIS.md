@@ -184,6 +184,31 @@ socket. Command 121 with the newest known message ID (8 bytes) and a page size
 `lastMsgId` and `msg[]{text,ts}`. The first answer ignores the given ID: it repeats
 every message that was never confirmed as delivered, and zrust confirms none.
 
+### When Zalo ends the session (2026-12-31)
+
+Seen once on the phone, after the account signed in to Zalo's own phone app: every
+socket sign-in was answered with a frame of wire type 6, `/group/list` answered 102
+and `/api/cm/femc` answered -96. What they mean:
+
+- Wire types 5 and 6, proven in the APK (`ZaloSocketUtils::decryptMsgV2x` in
+  `libznetwork.so`): the same frames as 3 and 4, but opened with the X25519 key of
+  the sign-in instead of the key set. That Zalo uses them when it cannot use the
+  key set is a guess that fits. zrust now opens them; the code inside the one seen
+  on the phone is not known yet, because that build refused the type.
+- Socket code -67, proven in the APK (`ZaloProcessMsg::Handle`): the app drops its
+  key set and asks for a new one. So it does not mean that the session is over.
+- 102 from a REST request, proven in the APK (`kem.M`, `RequestBase`, and the socket's
+  HTTP fallback): "Session key error". The app signs in again by itself with its login
+  token (`wuc.d`); some refusals of that (2001 to 2004, 2020, 2028) log the user out.
+  zrust has no such renewal, so for zrust the session is over. Whether 102 also comes
+  when a session is only old is not known; the text zrust shows allows for that.
+- -96: only ZolaKit calls it an invalid session. No code that handles it was found in the APK's Java part.
+
+zrust signs out only when `/group/list` answers 102 after a first sign of it: an earlier
+102, a refused socket sign-in, or two failed connections in a row. -96, socket codes and
+network failures alone never do it. It then removes the session file, keeps the
+messages, and sends no log-out request.
+
 ### Log out (read from the APK, 2026-12-31)
 
 - `oxv.a0`, called by the settings screens, sends `POST

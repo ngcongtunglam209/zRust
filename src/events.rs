@@ -33,6 +33,7 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
         UiEvent::SignInCancelled => json!({ "type": "SignInCancelled" }),
         UiEvent::LoggingOut(on) => json!({ "type": "LoggingOut", "on": on }),
         UiEvent::SignedOut => json!({ "type": "SignedOut" }),
+        UiEvent::SessionOver => json!({ "type": "SessionOver" }),
         UiEvent::Inbox(conversations) => json!({ "type": "Inbox", "conversations": conversations }),
         UiEvent::LoadFailed(on) => json!({ "type": "LoadFailed", "on": on }),
         UiEvent::Connected => json!({ "type": "Connected" }),
@@ -187,6 +188,7 @@ mod tests {
             UiEvent::SignInCancelled,
             UiEvent::LoggingOut(true),
             UiEvent::SignedOut,
+            UiEvent::SessionOver,
             UiEvent::Inbox(vec![conversation]),
             UiEvent::LoadFailed(true),
             UiEvent::Connected,
@@ -220,7 +222,7 @@ mod tests {
             lines.push('\n');
             sizes.push(pixels.len());
         }
-        assert_eq!((sizes[4], sizes[25], sizes.iter().sum::<usize>()), (4, 8, 12));
+        assert_eq!((sizes[4], sizes[26], sizes.iter().sum::<usize>()), (4, 8, 12));
         if let Some(path) = std::env::var_os("ZRUST_WRITE_EVENTS") {
             std::fs::write(path, &lines).unwrap();
         }
