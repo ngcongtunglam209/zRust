@@ -105,7 +105,7 @@ The UI calls `Core::send_text`, which calls `deliver`: it hands the message and 
 
 ### Sending stickers (`sticker_packs`, `sticker_pack`, `send_sticker` in `src/app_core.rs`)
 
-Pack requests go over the chat socket through `ask`; a sticker goes through `deliver` like text. No screen calls them yet and nothing has been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
+Pack requests go over the chat socket through `ask`; a sticker goes through `deliver` like text. Only the Kotlin interface has a screen for them (`Stickers.kt`), `load_sticker_pack` refuses a pack that was not in Zalo's last list, and nothing has been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
 
 - Never send command 1412: it replaces the account's pack list.
 - Command 172 always has position -1, and only for packs from `sticker_packs`. Another position may add the pack to the account.
@@ -114,7 +114,7 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 
 ### Sending photos, videos and files (`src/media.rs` + `send_media` in `src/app_core.rs`)
 
-`send_media` takes a path, a `SendAs` value, and a chat, reports the uploaded bytes, and returns `Ok` only when Zalo confirmed the message. No screen calls it yet, and it has not been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
+`send_media` takes a path, a `SendAs` value, and a chat, reports the uploaded bytes as `UiEvent::UploadProgress`, and returns whether it was accepted; `UiEvent::SendDone` has no error only when Zalo confirmed the message. Text, stickers and media share `start_sending`: one message at a time. Only the Kotlin interface has a screen for it (`Attach.kt`, which copies the picked item to the app's cache and deletes it afterwards), and it has not been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
 
 - The upload carries the session key, so `upload_addresses` accepts only https on Zalo hosts and `photo.talk.zing.vn`. Do not add that host to `is_zalo_url`: received pictures must not load from it.
 - Send a photo as the JPEG made by `prepare_photo`, never as the user's file, which can hold the place and the date. A file goes unchanged, so the screen must show its name and `media::FILE_NOTE` before it is sent; for a video, `media::VIDEO_NOTE`. The name of a video stays on the phone.
