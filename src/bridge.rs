@@ -2,16 +2,17 @@
 //! events back to its listener.
 
 use crate::{
-    app_core::{Core, set_stay_connected, set_visible},
+    app_core::{Core, set_in_call, set_stay_connected, set_visible},
     events,
     media::SendAs,
     mobile::Sticker,
+    sound::FRAME,
 };
 use jni::{
     Env, EnvUnowned,
     errors::{Error, ThrowRuntimeExAndDefault},
     jni_sig, jni_str,
-    objects::{JObject, JString},
+    objects::{JObject, JShortArray, JString},
     sys::{jboolean, jint, jlong},
 };
 use std::{
@@ -118,6 +119,42 @@ pub extern "system" fn Java_app_zrust_unofficial_RustCore_setStayConnected(
     on: jboolean,
 ) {
     set_stay_connected(on);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_zrust_unofficial_RustCore_setInCall(_env: EnvUnowned, _this: JObject, on: jboolean) {
+    set_in_call(on);
+}
+
+/// `frame` has the length of `FRAME`. The microphone's thread calls this 50 times a second.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_zrust_unofficial_RustCore_speak<'local>(
+    mut env: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    frame: JShortArray<'local>,
+) -> jboolean {
+    env.with_env(|env| -> Result<_, Error> {
+        let mut samples = [0; FRAME];
+        frame.get_region(env, 0, &mut samples)?;
+        Ok(CORE.get().is_some_and(|core| core.speak(&samples)))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The same for the loudspeaker's thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_zrust_unofficial_RustCore_listen<'local>(
+    mut env: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    frame: JShortArray<'local>,
+) -> jboolean {
+    env.with_env(|env| -> Result<_, Error> {
+        let mut samples = [0; FRAME];
+        let is_active = CORE.get().is_some_and(|core| core.listen(&mut samples));
+        frame.set_region(env, 0, &samples)?;
+        Ok(is_active)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 fn string(env: &Env, value: &JString) -> Result<String, Error> {

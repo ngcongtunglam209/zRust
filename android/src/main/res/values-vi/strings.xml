@@ -108,10 +108,10 @@
     <string name="locked">zrust đang khóa</string>
     <string name="unlock">Mở khóa</string>
 
-    <!-- Calls, only in the test build until they have sound -->
+    <!-- Calls, only in the test build until their sound was heard -->
     <string name="calls">Cuộc gọi</string>
     <string name="call_take">Nhận cuộc gọi</string>
-    <string name="call_take_note">Cuộc gọi chưa có âm thanh. Khi bật, người gọi sẽ nghe máy bạn đổ chuông.</string>
+    <string name="call_take_note">Khi bật, người gọi sẽ nghe máy bạn đổ chuông.</string>
     <string name="call_start">Gọi</string>
     <string name="calling">Đang gọi…</string>
     <string name="call_connecting">Đang kết nối…</string>
@@ -128,6 +128,10 @@
     <string name="call_accept">Nghe</string>
     <string name="call_decline">Từ chối</string>
     <string name="call_hang_up">Kết thúc</string>
+    <string name="call_mute">Tắt tiếng</string>
+    <string name="call_loudspeaker">Loa ngoài</string>
+    <string name="call_going_on">Cuộc gọi thoại</string>
+    <string name="call_needs_microphone">Cuộc gọi cần micrô. Hãy cho phép zrust dùng micrô trong cài đặt Android.</string>
 
     <!-- Updates -->
     <string name="version">zrust %s</string>

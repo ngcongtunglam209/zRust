@@ -4,7 +4,7 @@ import android.content.Context
 
 fun createCore(): Core = RustCore
 
-/** Calls have no sound yet, so nobody may ring or be rung from the release build: turn it on there when they do. */
+/** The sound of a call was not heard yet, so nobody may ring or be rung from the release build until it was. */
 const val HAS_CALLS = false
 
 @Suppress("UNUSED_PARAMETER") // the debug build needs it
@@ -23,6 +23,7 @@ object RustCore : Core {
     external override fun restoreSession(): String?
     external override fun setVisible(visible: Boolean)
     external override fun setStayConnected(on: Boolean)
+    external override fun setInCall(on: Boolean)
     external override fun signIn(phone: String, password: String)
     external override fun toggleChoice(index: Int)
     external override fun answerQuestion(phone: String, password: String)
@@ -40,6 +41,8 @@ object RustCore : Core {
     external override fun acceptCall()
     external override fun hangUp()
     external override fun setTakesCalls(on: Boolean)
+    external override fun speak(frame: ShortArray): Boolean
+    external override fun listen(frame: ShortArray): Boolean
     external override fun loadMembers(groupId: Long): Boolean
     external override fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
     external override fun download(threadId: Long, id: Long, tsMs: Long): Boolean

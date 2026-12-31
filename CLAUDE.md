@@ -47,8 +47,9 @@ cargo test password_encryption      # APK password-padding vector
 - `src/store.rs`: platform-neutral private file I/O (mode 0600), used for the mobile advertising ID and `zalo-session.json` in the app's internal data directory.
 - `src/mobile.rs`: host-testable mobile protocol client. It handles ZAID Android device registration, request signing/encryption, the password cipher, native security questions, H5 friend verification, captcha parsing, response parsing, and the mobile chat REST inbox. Keep crypto/message-parser vectors in its tests.
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
+- `src/sound.rs`: host-testable sound of a voice call: Opus and the buffer for what arrives.
 - `src/media.rs`: host-testable photo, video and file sending: what leaves the phone, the upload over HTTP, and the message body.
-- `src/call.rs` + `src/relay.rs`: host-testable voice calls without sound. Only the debug build shows them, with made-up data.
+- `src/call.rs` + `src/relay.rs`: host-testable voice calls: the commands, and the relay with its encryption. Only the debug build shows them, with made-up data.
 - `src/app_core.rs`: host-testable state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. Any interface can drive it, so keep Android and Kotlin types out of it.
 - `src/bridge.rs` + `src/events.rs`: the JNI side of the core and the JSON of its events, for the interface in `android/`. `events.rs` is host-tested; the JSON carries names and messages, so never log it. Read `android/README.md` before adding a screen. In `android/`, `ChatState.kt` holds the drafts, the sending state and paging: a failed message goes back in front of its own conversation's draft and is never resent, and `chatRows` gives every message its own key, because several can have the ID 0 and two equal keys crash the list.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
@@ -180,15 +181,18 @@ Untried against Zalo. One request returns every friend. `open_friends` sends it 
 
 ### Voice calls (`src/call.rs` + `src/relay.rs` + `Line` in `src/app_core.rs`)
 
-Without sound. Outgoing calls worked on a real account (2027-01-01): ringing, cancelling, being answered and ending. Incoming calls are untried. `call.rs` builds and reads the commands and holds the state of one call. `Line` belongs to one run of `run_live`: it feeds the call with frames, the user's commands and its time limits, and starts `relay::join`, which signs in to the relay over UDP. Every change goes to the interface as `UiEvent::Call`; `Flags::call` is what it shows, and while it is set no other call starts. The screen is `Call.kt`. APK_ANALYSIS.md says what is proven.
+Outgoing calls worked on a real account before they had sound (2027-01-01): ringing, cancelling, being answered and ending. The sound and incoming calls are untried. `call.rs` builds and reads the commands and holds the state of one call. `Line` belongs to one run of `run_live`: it feeds the call with frames, the user's commands and its time limits, and starts `relay::join`, which signs in to the relay over UDP and carries the sound (`src/sound.rs`). Every change goes to the interface as `UiEvent::Call`; `Flags::call` is what it shows, and while it is set no other call starts. The screen is `Call.kt`, and `CallPhone.kt` has the microphone, the earpiece and the service. APK_ANALYSIS.md says what is proven.
 
-- `HAS_CALLS` in `RustCore.kt` keeps calls out of the release build. Turn it on only when they have sound.
+- `HAS_CALLS` in `RustCore.kt` keeps calls out of the release build. Turn it on only when the user has heard a real call.
 - Taking calls is off until `set_takes_calls`: the phone then answers a push by itself, and the caller hears it ring. While it is off, a pushed call does nothing.
 - A pushed call rings only with `ts` and `checkExpire`, not too old, and once per person and ID. zrust has no clock of Zalo's, so this and the ID of an outgoing call use the phone's.
-- Dropping `Line` ends the call and leaves the relay. That happens when the socket is lost, the user signs out or the screen closes, and the other phone is then told nothing. Before calls are released, a service must hold the socket, `back_after_long` must not end a call, and the inbox must reload during one.
+- Dropping `Line` ends the call and leaves the relay. That happens when the socket is lost or the user signs out, and the other phone is then told nothing. `CallService` holds the socket off screen through `set_in_call`, from the user's tap to the end of the call. A call that only rings has no service, so leaving the screen ends it unless `WaitService` runs.
+- Only `CallService` may call `set_in_call`: from the core or a test it would open the socket of every `Core` in the process.
 - Never repeat a call command.
 - Sound: call `Call::srtp` once, which its second answer of `None` enforces. Both directions can have the same key, so the SSRC must be random, and a packet with this phone's own SSRC must be dropped.
-
+- Sound that is late or too much is dropped, never kept for later: every queue in `sound.rs` has a limit. Never write sound to a file or the log.
+- While muted, the microphone is stopped and silence is sent. Do not send nothing: Zalo's app ends a call in which nothing arrives.
+- `start` and `accept` of `CallState` need the answer about the microphone, and nothing asks for it earlier. Every end must reach `CallPhone.end`.
 - A test call rings a real phone. Never make one without the user choosing the person.
 - Relay only. Never send command 432 or `p2p`, and keep `sP2P` 0: a direct connection shows the user's IP address to the other person. The caller writes the relay address of an incoming call, so `Call::incoming` uses it only if it is in Zalo's own `servers`.
 - End the call when there is no agreement on encryption; Zalo's app goes on without it. Never accept `srtpNoSeq`.

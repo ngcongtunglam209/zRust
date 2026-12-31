@@ -112,10 +112,10 @@
     <string name="locked">zrust is locked</string>
     <string name="unlock">Unlock</string>
 
-    <!-- Calls, only in the test build until they have sound -->
+    <!-- Calls, only in the test build until their sound was heard -->
     <string name="calls">Calls</string>
     <string name="call_take">Take calls</string>
-    <string name="call_take_note">Calls have no sound yet. While this is on, the caller hears your phone ring.</string>
+    <string name="call_take_note">While this is on, the caller hears your phone ring.</string>
     <string name="call_start">Call</string>
     <string name="calling">Calling…</string>
     <string name="call_connecting">Connecting…</string>
@@ -132,6 +132,10 @@
     <string name="call_accept">Accept</string>
     <string name="call_decline">Decline</string>
     <string name="call_hang_up">Hang up</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_loudspeaker">Speaker</string>
+    <string name="call_going_on">Voice call</string>
+    <string name="call_needs_microphone">A call needs the microphone. Allow it for zrust in Android\'s settings.</string>
 
     <!-- Updates -->
     <string name="version">zrust %s</string>

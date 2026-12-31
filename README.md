@@ -33,7 +33,7 @@ This comes from reading the decompiled Zalo for Android 26.12.02 (build 26120291
 | Location | Code that sends the position, cell tower and Wi-Fi access point without asking, every 6 hours by default, if the location permission is granted | No location permission |
 | Wi-Fi | Code that records the network's name and the names of nearby networks when the network changes | Not read |
 | Contacts | Uploads names and phone numbers | No contacts permission |
-| Permissions | 76 | Internet access, three for notifications and one to install its own updates |
+| Permissions | 76 | Internet access, three for notifications, one for the app lock, one to install its own updates, and three for voice calls, which the app does not offer yet: the microphone, using it while the app is not on screen, and changing the sound settings |
 
 Not found in Zalo's app: the Facebook SDK, AppsFlyer, Adjust and Sentry. Whether message text enters any of these logs was not checked.
 
@@ -193,7 +193,7 @@ zrust is a Rust library with a Kotlin interface, written with Jetpack Compose, o
 |---|---|
 | `src/mobile.rs` | Zalo's mobile protocol: device registration, request signing and encryption, sign-in and its checks, the chat requests |
 | `src/socket.rs` | The chat socket used for live updates and sending |
-| `src/call.rs`, `src/relay.rs` | Voice calls, which are being built: they have no sound, and the app does not offer them |
+| `src/call.rs`, `src/relay.rs`, `src/sound.rs` | Voice calls, which are being built: their sound was not tried with Zalo, and the app does not offer them |
 | `src/history.rs` | Messages kept on the phone |
 | `src/app_core.rs` | The state machine on top of the protocol code |
 | `src/bridge.rs`, `src/events.rs` | What the Kotlin interface calls, and the events it gets back |

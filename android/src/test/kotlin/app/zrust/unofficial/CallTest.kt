@@ -2,35 +2,55 @@ package app.zrust.unofficial
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallTest {
     private val asked = mutableListOf<String>()
     private var connected = true
-    private val state = AppState(object : Core by FakeCore() {
+    private val phone = object : CallPhone {
+        override fun begin() {
+            asked.add("begin")
+        }
+        override fun talk() {
+            asked.add("talk")
+        }
+        override fun mute(on: Boolean) {
+            asked.add("mute $on")
+        }
+        override fun loudspeaker(on: Boolean) {
+            asked.add("loudspeaker $on")
+        }
+        override fun end() {
+            asked.add("end")
+        }
+    }
+    private val core = object : Core by FakeCore() {
         override fun startCall(peer: Long, isGroup: Boolean) = connected.also { asked.add("start $peer $isGroup") }
-        override fun hangUp() {
-            asked.add("hang up")
+        override fun acceptCall() {
+            asked.add("accept")
         }
         override fun setTakesCalls(on: Boolean) {
             asked.add("take $on")
         }
-    })
+    }
+    private val state = AppState(core, phone = phone)
     private val calls = state.calls
 
     private fun step(step: CallStep) = state.onEvent(Event.Call(7, outgoing = true, step))
 
     @Test
     fun leavingTheScreenNeverEndsACall() {
-        calls.start(7)
+        calls.start(7, allowed = true)
         assertNull(calls.call) // until the core says so
         for (step in listOf(CallStep.CONNECTING, CallStep.RINGING, CallStep.ACTIVE)) {
             step(step)
             calls.close()
             assertEquals(step, calls.call?.step)
         }
-        assertEquals(listOf("start 7 false"), asked)
+        assertEquals(listOf("start 7 false", "begin", "talk"), asked)
         step(CallStep.THEY_HUNG_UP)
         assertEquals(CallStep.THEY_HUNG_UP, calls.call?.step)
         calls.close()
@@ -43,7 +63,7 @@ class CallTest {
     @Test
     fun aRefusedCallSaysWhyAndSigningOutForgetsEverything() {
         connected = false
-        calls.start(7)
+        calls.start(7, allowed = true)
         assertEquals(Event.Call(7, outgoing = true, CallStep.DISCONNECTED), calls.call)
         calls.close()
         assertNull(calls.call)
@@ -55,5 +75,47 @@ class CallTest {
         state.onEvent(Event.SignedOut)
         assertNull(calls.call)
         assertFalse(calls.takesCalls)
+        assertEquals("end", asked.last())
+    }
+
+    @Test
+    fun withoutTheMicrophoneNobodyIsCalledAndNoCallIsAccepted() {
+        calls.start(7, allowed = false)
+        assertEquals(Event.Call(7, outgoing = true, CallStep.FAILED), calls.call)
+        assertTrue(calls.needsMicrophone)
+        calls.close()
+
+        step(CallStep.RINGING)
+        assertFalse(calls.needsMicrophone)
+        calls.accept(allowed = false)
+        assertTrue(calls.needsMicrophone)
+        assertEquals(CallStep.RINGING, calls.call?.step)
+        assertEquals(emptyList<String>(), asked)
+        // The user answered the question about the microphone after a call had come in.
+        calls.start(8, allowed = true)
+        assertEquals(7L, calls.call?.peer)
+        calls.accept(allowed = true)
+        assertFalse(calls.needsMicrophone)
+        assertEquals(listOf("begin", "accept"), asked)
+    }
+
+    @Test
+    fun everyEndReleasesThePhoneAndTheNextCallStartsAfresh() {
+        for (end in CallStep.entries.filter { it.isOver }) {
+            step(CallStep.ACTIVE)
+            val since = calls.activeSince
+            assertNotNull(since)
+            step(CallStep.ACTIVE) // said twice, connected once
+            assertEquals(since, calls.activeSince)
+            calls.mute(true)
+            calls.useLoudspeaker(true)
+            assertTrue(calls.muted && calls.loudspeaker)
+            step(end)
+            assertFalse(calls.muted || calls.loudspeaker)
+            assertNull(calls.activeSince)
+            assertEquals(listOf("talk", "mute true", "loudspeaker true", "end"), asked)
+            asked.clear()
+            calls.close()
+        }
     }
 }

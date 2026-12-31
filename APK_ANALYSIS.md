@@ -748,7 +748,7 @@ rang, one answered and then ended. Proven by them:
   and `securePolicy` not `required`. The other app agreed to that mode and to Opus at 16 kHz.
 - The answered call stayed connected for the 4 seconds it lasted.
 
-Sound, incoming calls and longer calls are untried. In the rest of this section, "Read" means it was followed in the
+The sound that zrust has since got, incoming calls and longer calls are untried. In the rest of this section, "Read" means it was followed in the
 code of version 261202911 (jadx output, and the disassembly of `libzrtc.so`, which has symbols).
 
 The desktop calls in `vendor/zalo-proto` use HTTP (`/api/voicecall/*`). The phone app does not: every
@@ -804,8 +804,9 @@ Relay (read: `ZRTPPacket`, `ZRTPConnector`; not the ZRTP of RFC 6189):
 - Command 3, sub-command 0, with the token and `u32` call, leaves the relay.
 - Sound goes out as `u8` 3, `u32` token, SRTP, and comes in as `u8` 4, SRTP.
 - An entry of `servers` has `rtp` or `rtpaddr`, and `rtcp` or `rtcpaddr`, each `ip:port`.
-- Command 2 is a ping. The one caller found sends it after the socket was opened anew. Whether a relay
-  drops a silent phone is not known.
+- Command 2 is a ping. Both callers found (`Peer::onResetSocket`, `updateAddressSocketWithCurServer`) send
+  it after the socket or its server changed. zrust keeps one socket and sends none. `pingInterval` in the
+  answer to 401 is stored by the app (`uot.M`), and no code was found that reads it.
 
 Encryption (read: `parseCallConfig`, `_parseExtendData`, `Peer::createAndInitSRTP`):
 
@@ -828,9 +829,23 @@ name its own computer there and learn the callee's IP address before the callee 
 
 Not needed for a call, and only reports to Zalo: 406 (call statistics) and 420 (rating).
 
-Not known, and needed for sound:
+Sound (read: `AudioRtpRtcp`, `AudioDevice`, `Peer`, `CallController` in `libzrtc.so`):
 
-- The clock of the RTP time: the encoder in `libzrtc.so` returns its own sample rate, so probably 16000
-  and not the 48000 of RFC 7587.
-- Whether the app needs RTP header extensions or RTCP from the other side.
+- The clock of the RTP time is 16000, not the 48000 of RFC 7587: the encoder counts in its own sample
+  rate, and `sendAudioData` compares the clock of the payload with 16000 for one channel.
+- The app adds a header extension with a transport sequence number (type and ID 5) only with its newer
+  congestion control, and a second one (13) in one mode. It reads packets without them. zrust sends none
+  and skips those that arrive.
+- RTCP goes out in the same packets as the sound (`u8` 3), so type 200 and up can arrive among them. It
+  feeds the statistics and the bit rate; no code was found that ends a call without it. zrust sends none
+  and drops what comes.
+- When muted, the app encodes a buffer of zeros in place of the microphone's, so packets go on.
+- `_isShouldAutoHangup` counts how often in a row neither sound nor video came in, and ends the call at a
+  limit from `autoHangupTime`. That is why a muted phone must go on sending.
+- The app limits the delay of its sound to 200 ms (`JITTER_AUDIO_DELAY_MAX_MS`), and so does zrust.
+- Packets can hold more than 20 ms, because the app can change that during a call. zrust reads up to 120.
+
+Not known:
+
+- Whether the other app hears zrust, and zrust it. Whether a relay drops a phone after some time.
 - Whether a relay that refuses a sign-in would accept a later one. zrust does not ask it again.

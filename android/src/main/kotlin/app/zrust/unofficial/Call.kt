@@ -1,6 +1,10 @@
 package app.zrust.unofficial
 
+import android.Manifest
+import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 /** What a call is doing, in words for an outgoing and an incoming one. The names are those in `src/events.rs`. */
 enum class CallStep(@StringRes val outgoing: Int, @StringRes val incoming: Int = outgoing) {
@@ -57,8 +64,8 @@ enum class CallStep(@StringRes val outgoing: Int, @StringRes val incoming: Int =
     val isOver get() = this > ACTIVE
 }
 
-/** The one voice call there can be. It has no sound yet, so only the debug build uses it: see `HAS_CALLS`. */
-class CallState(private val core: Core) {
+/** The one voice call there can be. Only the debug build uses it: see `HAS_CALLS`. */
+class CallState(private val core: Core, private val phone: CallPhone?) {
     /** Stays after its end, to say why, until the user closes it. */
     var call by mutableStateOf<Event.Call?>(null)
         private set
@@ -67,13 +74,52 @@ class CallState(private val core: Core) {
     var takesCalls by mutableStateOf(false)
         private set
 
+    var muted by mutableStateOf(false)
+        private set
+    var loudspeaker by mutableStateOf(false)
+        private set
+
+    /** The user did not allow the microphone, and there is no call without it. */
+    var needsMicrophone by mutableStateOf(false)
+        private set
+
+    /** The `System.nanoTime()` at which the two were connected. */
+    var activeSince by mutableStateOf<Long?>(null)
+        private set
+
     fun takeCalls(on: Boolean) {
         takesCalls = on
         core.setTakesCalls(on)
     }
 
-    fun start(peer: Long) {
-        if (!core.startCall(peer, isGroup = false)) call = Event.Call(peer, outgoing = true, CallStep.DISCONNECTED)
+    /** `allowed` is the answer about the microphone, during which a call can have come in. */
+    fun start(peer: Long, allowed: Boolean) {
+        if (call != null) return
+        needsMicrophone = !allowed
+        when {
+            !allowed -> call = Event.Call(peer, outgoing = true, CallStep.FAILED)
+            core.startCall(peer, isGroup = false) -> phone?.begin()
+            else -> call = Event.Call(peer, outgoing = true, CallStep.DISCONNECTED)
+        }
+    }
+
+    /** The phone goes on ringing if the microphone is not allowed. */
+    fun accept(allowed: Boolean) {
+        if (call?.step != CallStep.RINGING) return
+        needsMicrophone = !allowed
+        if (!allowed) return
+        phone?.begin()
+        core.acceptCall()
+    }
+
+    fun mute(on: Boolean) {
+        muted = on
+        phone?.mute(on)
+    }
+
+    fun useLoudspeaker(on: Boolean) {
+        loudspeaker = on
+        phone?.loudspeaker(on)
     }
 
     /** Leaves the screen of a call that is over. One that is not over stays. */
@@ -83,15 +129,39 @@ class CallState(private val core: Core) {
 
     fun onEvent(event: Event) {
         when (event) {
-            // Whoever hangs up knows why it ended.
-            is Event.Call -> call = event.takeUnless { it.step == CallStep.HUNG_UP }
+            is Event.Call -> {
+                // Whoever hangs up knows why it ended.
+                call = event.takeUnless { it.step == CallStep.HUNG_UP }
+                needsMicrophone = false
+                if (event.step.isOver) {
+                    release()
+                } else if (event.step == CallStep.ACTIVE && activeSince == null) {
+                    activeSince = System.nanoTime()
+                    phone?.talk()
+                }
+            }
             Event.SignedOut -> {
                 call = null
                 takesCalls = false
+                release()
             }
             else -> {}
         }
     }
+
+    private fun release() {
+        muted = false
+        loudspeaker = false
+        activeSince = null
+        phone?.end()
+    }
+}
+
+/** Asks for the microphone if Android has to. `onAnswer` gets whether zrust may use it. */
+@Composable
+fun askMicrophone(onAnswer: (Boolean) -> Unit): () -> Unit {
+    val ask = rememberLauncherForActivityResult(RequestPermission(), onAnswer)
+    return { ask.launch(Manifest.permission.RECORD_AUDIO) }
 }
 
 /** Covers every other screen during a call. */
@@ -129,6 +199,15 @@ fun CallScreen(state: AppState, call: Event.Call) {
                 fontSize = 17.sp,
                 textAlign = TextAlign.Center,
             )
+            calls.activeSince?.let { Elapsed(it) }
+            if (calls.needsMicrophone) {
+                Text(
+                    stringResource(R.string.call_needs_microphone),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             val red = MaterialTheme.colorScheme.error
@@ -139,23 +218,52 @@ fun CallScreen(state: AppState, call: Event.Call) {
                     CallButton(Symbols.close, stringResource(R.string.cancel), red, state.core::hangUp)
                 call.step == CallStep.RINGING -> {
                     CallButton(Symbols.close, stringResource(R.string.call_decline), red, state.core::hangUp)
-                    CallButton(Symbols.call, stringResource(R.string.call_accept), MaterialTheme.colorScheme.primary, state.core::acceptCall)
+                    CallButton(Symbols.call, stringResource(R.string.call_accept), MaterialTheme.colorScheme.primary, askMicrophone(calls::accept))
                 }
-                else -> CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, state.core::hangUp)
+                call.step < CallStep.ACTIVE -> CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, state.core::hangUp)
+                else -> {
+                    val microphone = if (calls.muted) Symbols.microphoneOff else Symbols.microphone
+                    CallSwitch(microphone, stringResource(R.string.call_mute), calls.muted, calls::mute)
+                    CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, state.core::hangUp)
+                    CallSwitch(Symbols.loudspeaker, stringResource(R.string.call_loudspeaker), calls.loudspeaker, calls::useLoudspeaker)
+                }
             }
         }
     }
 }
 
+/** How long the call has lasted. No live region, or TalkBack would read every second. */
+@Composable
+private fun Elapsed(since: Long) {
+    fun seconds() = (System.nanoTime() - since) / 1_000_000_000
+    val seconds by produceState(seconds(), since) {
+        while (true) {
+            delay(1000)
+            value = seconds()
+        }
+    }
+    Text(DateUtils.formatElapsedTime(seconds), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 17.sp)
+}
+
+@Composable
+private fun CallButton(icon: ImageVector, name: String, color: Color, onClick: () -> Unit) = Named(name) {
+    FilledIconButton(
+        onClick,
+        Modifier.size(64.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(color, MaterialTheme.colorScheme.surface),
+    ) { Icon(icon, name) }
+}
+
+@Composable
+private fun CallSwitch(icon: ImageVector, name: String, on: Boolean, onChange: (Boolean) -> Unit) = Named(name) {
+    FilledIconToggleButton(on, onChange, Modifier.size(64.dp)) { Icon(icon, name) }
+}
+
 /** The text below names the button, so TalkBack reads it only there. */
 @Composable
-private fun CallButton(icon: ImageVector, name: String, color: Color, onClick: () -> Unit) {
+private fun Named(name: String, button: @Composable () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledIconButton(
-            onClick,
-            Modifier.size(64.dp),
-            colors = IconButtonDefaults.filledIconButtonColors(color, MaterialTheme.colorScheme.surface),
-        ) { Icon(icon, name) }
+        button()
         Text(name, Modifier.clearAndSetSemantics {}, fontSize = 14.sp)
     }
 }
