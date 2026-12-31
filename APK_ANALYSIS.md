@@ -735,3 +735,85 @@ chats): info, key request, download, decryption and reading. Still unproven: a 6
   `libzalosqlite.so`): `ZDB4.0` or `ZDB4.1`, a file list, then one xz stream with a SQLite database per conversation (`ChatContent`). `TimeStamp` is stored as text.
 - `hidden_chat` is AES-256-GCM with the same key and the nonce first, then gzip, then JSON (`pyz.h`).
 - Attachment data seems to be in the `BinNet` column, which is not decoded yet.
+
+### Voice calls (read from the APK, 2026-12-31)
+
+Nothing here was tried: no call was made and no packet was sent. "Read" means it was followed in the
+code of version 261202911 (jadx output, and the disassembly of `libzrtc.so`, which has symbols).
+
+The desktop calls in `vendor/zalo-proto` use HTTP (`/api/voicecall/*`). The phone app does not: every
+step goes over the chat socket, and the sound over UDP to a relay of Zalo.
+
+Commands (read: `frt`, `uot`, `brt`, `d6e`, `nr30`). The header names no recipient, as in
+`ChatSocket::request(None, ..)`. All numbers are little-endian, and a text is a `u16` length and UTF-8.
+
+| Command | Sent as | Body |
+| --- | --- | --- |
+| 401, sub 4 | caller asks for a relay | `u8` 1 for audio, `u8` 4, `i32` callee, `i32` call, codecs, `i32` 0, text "", text with a cache of native settings (may be empty) |
+| 416, sub 2 | caller, once the relay let it in | `i32` callee, `i32` call, codecs, RTP address, RTCP address, session, "", "", terms, `i32` 0 |
+| 402, sub 3 | callee answers | `i32` caller, `u8` status, `i32` call, session, RTP address, "", codecs, terms |
+| 405 | caller cancels | `i32` callee, `i32` call, `i32` type, `i32` 0 for audio |
+| 407 | callee's phone rings | `i32` caller, `i32` call, `i32` 0, `i32` opened from a notification, text |
+| 408 | caller confirms the answer | `i32` callee, `i32` call, `i32` 0 |
+| 409 | either ends the call | `i32` other person, `u8` 0, `i32` call, session, RTP address, "", `i32` reason |
+
+- The call ID is Zalo's time in milliseconds, cut to 31 bits (`jpt.v`).
+- Outgoing: 401, its answer, relay sign-in, 416, push 415 or 407, push 403, 408. Incoming: push 402,
+  relay sign-in, 407, 402 when the user accepts, push 408. The body of a push is JSON under `data`,
+  the header names its sender, and the app ignores one whose sender and `id` do not both match.
+- The answer to 401 has `status` (0, 3 and 4 go on), `protocol` (must be 3), `sessId`, `servers`,
+  `zrtc_config`, `timeoutNotRingring` (default 20 s) and `timeoutRinging` (default 35 s).
+- Status in 402 and 403: 0 accepted, 3 declined, 5 the callee's relay sign-in failed. That 1 is busy and
+  6 is no answer is inferred from the sounds and texts that follow.
+- Type in 405 (`uot.y`): before the other phone was reached, 5 when the user cancels and 6 after the
+  time limit; after that, 4 and 2. The app sends no 405 before 416.
+- Codecs are a JSON list. zrust offers `opus/16000/1`, payload 112, 20 ms (320 samples, 20 kbit/s).
+- The terms (`extendData`) are JSON. Read: `callType` (1 is video), `srtpMode`, `srtpDirectionalKey`,
+  `srtcp`, `sP2P`. The app sends about twenty more, and which of them Zalo or the other app needs is
+  not known.
+
+Relay (read: `ZRTPPacket`, `ZRTPConnector`; not the ZRTP of RFC 6189):
+
+- A control packet has a header of 21 bytes: `u8` 1 request or 2 response, `u8` version 1, `u32` 0,
+  `u32` sequence, `u32` own user ID, `u32` token, `u16` command, `u8` sub-command.
+- Sign-in is command 11 for the caller and 12 for the callee, token 0, sub-command 1: `u32` call,
+  `u32` other person, session, and five bytes with their length in front. It goes to every server once a
+  second. The answer is `i32` code, and with code 0 `u32` call, `u32` token and a text.
+- The five bytes: `u16` 2, `serverRTCP`, a ping level, and a byte set from **`enableVoiceRecord`** in
+  Zalo's settings (1, or 2 with a key for each direction). It looks like Zalo telling the relay to
+  record the call; what the relay does with it is not known. zrust always sends 0.
+- Command 3, sub-command 0, with the token and `u32` call, leaves the relay.
+- Sound goes out as `u8` 3, `u32` token, SRTP, and comes in as `u8` 4, SRTP.
+- An entry of `servers` has `rtp` or `rtpaddr`, and `rtcp` or `rtcpaddr`, each `ip:port`.
+- Command 2 is a ping. The one caller found sends it after the socket was opened anew. Whether a relay
+  drops a silent phone is not known.
+
+Encryption (read: `parseCallConfig`, `_parseExtendData`, `Peer::createAndInitSRTP`):
+
+- The sound is SRTP with a key from `zrtc_config.srtpKey` in the answer to 401 and in push 402. When
+  it is empty, the key is the first 30 characters of the session ID. **Zalo hands out the key, so a
+  call is not end-to-end encrypted**: Zalo could listen, as could whoever gets that JSON.
+- `srtpMode`: 1 and 2 are AES-CM with an HMAC-SHA1 tag of 80 and 32 bits, 3 has no tag, 7 and 8 are
+  AES-GCM. Anything else, and two sides that do not name the same mode, means **no encryption**, and the
+  app goes on unless `securePolicy` is `required`.
+- With `srtpDirectionalKey` on both sides, each direction has its own key: HKDF-Expand with SHA-1 and the
+  labels `zrtc-srtp-client-aud` (the caller sends) and `zrtc-srtp-server-aud`.
+- With `srtpNoSeq` the app sets the packet number to 0 before it encrypts, so every packet of a
+  sender gets the same keystream. Two packets are then enough to learn about the sound.
+- Not known: which mode Zalo chooses for a phone, and whether the key is ever empty.
+
+Direct connections: the app can leave the relay (`sP2P`, `p2p` in the terms, command 432, ICE), and each
+side then sees the other's IP address. A side that sends no candidates cannot be reached that way, as
+far as the code shows. The address of the relay in 416 is written by the caller. A changed app could
+name its own computer there and learn the callee's IP address before the callee answers.
+
+Not needed for a call, and only reports to Zalo: 406 (call statistics) and 420 (rating).
+
+Not known, and needed before a call can work:
+
+- Whether Zalo accepts a 401 without the settings cache and a 416 with only the terms above.
+- The clock of the RTP time: the encoder in `libzrtc.so` returns its own sample rate, so probably 16000
+  and not the 48000 of RFC 7587.
+- Whether the app needs RTP header extensions or RTCP from the other side.
+- When a pushed call is too old to ring. The push has `ts` and `checkExpire`.
+- What a second call gets while one is active.

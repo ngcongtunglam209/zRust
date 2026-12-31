@@ -48,6 +48,7 @@ cargo test password_encryption      # APK password-padding vector
 - `src/mobile.rs`: host-testable mobile protocol client. It handles ZAID Android device registration, request signing/encryption, the password cipher, native security questions, H5 friend verification, captcha parsing, response parsing, and the mobile chat REST inbox. Keep crypto/message-parser vectors in its tests.
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
 - `src/media.rs`: host-testable photo, video and file sending: what leaves the phone, the upload over HTTP, and the message body.
+- `src/call.rs` + `src/relay.rs`: host-testable voice calls, not connected to anything yet.
 - `src/app_core.rs`: host-testable state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. Any interface can drive it, so keep Android and Kotlin types out of it.
 - `src/bridge.rs` + `src/events.rs`: the JNI side of the core and the JSON of its events, for the interface in `android/`. `events.rs` is host-tested; the JSON carries names and messages, so never log it. Read `android/README.md` before adding a screen. In `android/`, `ChatState.kt` holds the drafts, the sending state and paging: a failed message goes back in front of its own conversation's draft and is never resent, and `chatRows` gives every message its own key, because several can have the ID 0 and two equal keys crash the list.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
@@ -175,6 +176,18 @@ Untried against Zalo. One request returns every friend, sent only when the user 
 - The list stays in memory. Only the name of a friend whose chat was started is saved, in `History.names`.
 - `start_chat` sends nothing. Do not ask for a profile per friend.
 - Only `friend.api.zaloapp.com`: the APK's other host, `friend.talk.zing.vn`, must not get the session key.
+
+### Voice calls (`src/call.rs` + `src/relay.rs`)
+
+Untried against Zalo, and nothing starts a call yet. `call.rs` builds and reads the commands and holds the state of one call; `relay.rs` has the relay packets and SRTP. Neither opens a connection. APK_ANALYSIS.md says what is proven.
+
+- A test call rings a real phone. Never make one without the user choosing the person.
+- Relay only. Never send command 432 or `p2p`, and keep `sP2P` 0: a direct connection shows the user's IP address to the other person. The caller writes the relay address of an incoming call, so `Call::incoming` uses it only if it is in Zalo's own `servers`.
+- End the call when there is no agreement on encryption; Zalo's app goes on without it. Never accept `srtpNoSeq`.
+- Zalo hands out the key, so never call a call end-to-end encrypted.
+- Keep the last byte of `SIGN_IN_EXTRA` 0: it comes from `enableVoiceRecord`.
+- Never send 406 (statistics) or 420 (rating).
+- Log no key, session, token, address or person.
 
 ### Older messages (`src/history.rs` + `load_older` in `src/app_core.rs`)
 
