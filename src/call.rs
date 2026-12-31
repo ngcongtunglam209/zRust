@@ -1,11 +1,8 @@
 //! One-to-one voice calls: the commands on the chat socket and the state of one call.
 //!
 //! Read from the APK and never tried against Zalo; APK_ANALYSIS.md says what is proven. Nothing here
-//! opens a connection. Whoever drives a `Call` sends the bodies it returns, signs in to the relay while
-//! it is `SigningIn`, and carries sound while it is `Active`.
-
-// Nothing starts a call yet.
-#![allow(dead_code)]
+//! opens a connection. `Line` in `app_core.rs` drives a `Call`: it sends the bodies the call returns and
+//! signs in to the relay while it is `SigningIn`. Sound for an `Active` call is still missing.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -30,6 +27,7 @@ const CMD_REACHED: u16 = 415;
 const CMD_OFFER: u16 = 416;
 
 const ANSWER_ACCEPT: u8 = 0;
+const ANSWER_BUSY: u8 = 1;
 const ANSWER_DECLINE: u8 = 3;
 const ANSWER_NO_RELAY: u8 = 5;
 
@@ -74,6 +72,8 @@ pub enum End {
     Unusable(&'static str),
     /// Zalo's own code.
     Refused(i64),
+    /// The chat socket closed.
+    Disconnected,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,12 +102,13 @@ struct Setup {
 pub struct Call {
     pub state: State,
     pub peer: i64,
+    pub is_outgoing: bool,
     id: i32,
-    is_outgoing: bool,
     setup: Option<Setup>,
     relay: Option<Relay>,
     directional: bool,
-    deadline: Option<Instant>,
+    /// When to call `check_time`.
+    pub deadline: Option<Instant>,
 }
 
 /// JSON that Zalo sends either as it is or as text.
@@ -165,10 +166,20 @@ impl Security {
 
 impl Setup {
     fn from_data(data: &Value) -> Result<Self, End> {
+        let config = nested(data, "zrtc_config");
+        log::info!(
+            "Call setup: protocol={:?}, srtpMode={:?}, srtpNoSeq={:?}, directional={}, required={}, own key={}",
+            i64_field(data, &["protocol"]),
+            i64_field(&config, &["srtpMode"]),
+            i64_field(&config, &["srtpNoSeq"]),
+            is_on(&config, "srtpDirectionalKey"),
+            text(&config, "securePolicy") == "required",
+            !text(&config, "srtpKey").is_empty(),
+        );
         if i64_field(data, &["protocol"]) != Some(PROTOCOL) {
             return Err(End::Unusable("protocol"));
         }
-        let mut security = Security::from_config(&nested(data, "zrtc_config"))?;
+        let mut security = Security::from_config(&config)?;
         let session = text(data, "sessId");
         if session.is_empty() || session.len() > 1000 {
             return Err(End::Unusable("session"));
@@ -223,6 +234,24 @@ impl Setup {
     }
 }
 
+pub fn is_call_command(cmd: u16) -> bool {
+    matches!(cmd, CMD_REQUEST..=CMD_END | CMD_REACHED | CMD_OFFER)
+}
+
+/// The ID of the call if the frame is a new one.
+pub fn new_call_id(frame: &Frame) -> Option<i32> {
+    let is_new = frame.cmd == CMD_ANSWER && !frame.is_answer;
+    is_new.then(|| i64_field(&frame.body["data"], &["id"])?.try_into().ok()).flatten()
+}
+
+/// Whether a pushed call may still ring. Zalo's app also takes one without `checkExpire`; zrust does not.
+// shortcut: `now_ms` is this phone's clock, so a wrong one stops every call; keep Zalo's time if that happens.
+pub fn is_recent(frame: &Frame, now_ms: i64) -> bool {
+    let field = |key| i64_field(&frame.body["data"], &[key]);
+    let (Some(sent_at), Some(limit)) = (field("ts"), field("checkExpire")) else { return false };
+    limit > 0 && now_ms.abs_diff(sent_at) <= limit as u64
+}
+
 fn is_about(frame: &Frame, peer: i64, id: i32) -> bool {
     frame.from == peer && i64_field(&frame.body["data"], &["id"]) == Some(id.into())
 }
@@ -250,32 +279,35 @@ impl Call {
         (call, OutgoingBody { cmd: CMD_REQUEST, sub_cmd: 4, body })
     }
 
-    /// `None` if the frame is not a new call. An error is a call zrust cannot take; nothing is sent
-    /// for it, so it keeps ringing for the caller.
-    pub fn incoming(frame: &Frame, now: Instant) -> Option<Result<Self, End>> {
-        if frame.cmd != CMD_ANSWER || frame.is_answer {
-            return None;
-        }
+    /// Reads a new call. An error is one zrust cannot take; nothing is sent for it, so it keeps
+    /// ringing for the caller.
+    pub fn incoming(frame: &Frame, now: Instant) -> Result<Self, End> {
+        let id = new_call_id(frame).ok_or(End::Unusable("call"))?;
         let data = &frame.body["data"];
-        let id = i64_field(data, &["id"]).and_then(|id| i32::try_from(id).ok())?;
-        Some(Setup::from_data(data).and_then(|setup| {
-            let directional = setup.agree(data)?;
-            // The caller writes this address. Only Zalo's own list shows that it is a relay and not
-            // a computer that would learn this phone's IP address.
-            let address = text(data, "rtpIP").parse().ok();
-            let relay = setup.relays.iter().find(|relay| Some(relay.rtp) == address).copied();
-            let relay = relay.ok_or(End::Unusable("relay"))?;
-            Ok(Self {
-                state: State::SigningIn,
-                peer: frame.from,
-                id,
-                is_outgoing: false,
-                setup: Some(setup),
-                relay: Some(relay),
-                directional,
-                deadline: Some(now + STEP_LIMIT),
-            })
-        }))
+        let setup = Setup::from_data(data)?;
+        let directional = setup.agree(data)?;
+        // The caller writes this address. Only Zalo's own list shows that it is a relay and not
+        // a computer that would learn this phone's IP address.
+        let address = text(data, "rtpIP").parse().ok();
+        let relay = setup.relays.iter().find(|relay| Some(relay.rtp) == address).copied();
+        Ok(Self {
+            state: State::SigningIn,
+            peer: frame.from,
+            id,
+            is_outgoing: false,
+            relay: Some(relay.ok_or(End::Unusable("relay"))?),
+            setup: Some(setup),
+            directional,
+            deadline: Some(now + STEP_LIMIT),
+        })
+    }
+
+    /// The answer to a call that comes during another one.
+    pub fn busy(&self, with_same_person: bool) -> OutgoingBody {
+        let mut body = self.with_status(ANSWER_BUSY);
+        push_text(&mut body, "");
+        push_text(&mut body, &json!({ "reason": if with_same_person { 4 } else { 3 } }).to_string());
+        OutgoingBody { cmd: CMD_ANSWER, sub_cmd: 3, body }
     }
 
     /// Where to sign in: an outgoing call may use any of them, and the first that accepts is taken.
@@ -295,14 +327,20 @@ impl Call {
         self.setup.as_ref().map_or("", |setup| &setup.session)
     }
 
-    /// The keys for sending and for receiving, once the call is active.
-    pub fn srtp(&self) -> Option<(Srtp, Srtp)> {
-        let security = &self.setup.as_ref().filter(|_| self.state == State::Active)?.security;
+    /// The keys for sending and for receiving, once the call is active. Only the first call returns
+    /// them: a second `Srtp` would number its packets from the start and repeat the keystream.
+    #[allow(dead_code)] // until there is sound
+    pub fn srtp(&mut self) -> Option<(Srtp, Srtp)> {
+        let security = &mut self.setup.as_mut().filter(|_| self.state == State::Active)?.security;
+        let secret = std::mem::take(&mut security.key);
+        if secret.is_empty() {
+            return None;
+        }
         let key = |label: &str| {
             let master = if self.directional {
-                expand_key(security.key.as_bytes(), label.as_bytes())
+                expand_key(secret.as_bytes(), label.as_bytes())
             } else {
-                security.key.as_bytes().try_into().ok()?
+                secret.as_bytes().try_into().ok()?
             };
             Some(Srtp::new(&master, security.tag_len()))
         };
@@ -310,11 +348,12 @@ impl Call {
         Some(if self.is_outgoing { (caller, callee) } else { (callee, caller) })
     }
 
-    /// The relay let this phone in.
-    pub fn relay_ready(&mut self, relay: Relay, now: Instant) -> Option<OutgoingBody> {
-        if self.state != State::SigningIn || !self.relays().contains(&relay) {
+    /// The relay at `rtp` let this phone in.
+    pub fn relay_ready(&mut self, rtp: SocketAddr, now: Instant) -> Option<OutgoingBody> {
+        if self.state != State::SigningIn {
             return None;
         }
+        let relay = *self.relays().iter().find(|relay| relay.rtp == rtp)?;
         self.relay = Some(relay);
         if !self.is_outgoing {
             self.wait(State::Ringing, now + INCOMING_LIMIT);
@@ -553,7 +592,7 @@ mod tests {
     fn offered(now: Instant) -> Call {
         let mut call = requested(config(), now);
         let relay = call.relays()[0];
-        assert_eq!(call.relay_ready(relay, now).unwrap().cmd, CMD_OFFER);
+        assert_eq!(call.relay_ready(relay.rtp, now).unwrap().cmd, CMD_OFFER);
         call
     }
 
@@ -574,14 +613,14 @@ mod tests {
         let mut alice = requested(config(), now);
         assert_eq!((alice.state, alice.relays().len()), (State::SigningIn, 2));
         let relay = alice.relays()[0];
-        let offer = alice.relay_ready(relay, now).unwrap();
+        let offer = alice.relay_ready(relay.rtp, now).unwrap();
         assert_eq!((offer.cmd, offer.sub_cmd), (416, 2));
         let terms = terms_of(&offer, 4);
 
-        let mut bob = Call::incoming(&frame(402, ALICE, push(config(), &terms)), now).unwrap().ok().unwrap();
+        let mut bob = Call::incoming(&frame(402, ALICE, push(config(), &terms)), now).ok().unwrap();
         assert_eq!(bob.relays(), [relay]);
         assert!(bob.accept(now).is_none());
-        assert_eq!(bob.relay_ready(relay, now).unwrap().cmd, 407);
+        assert_eq!(bob.relay_ready(relay.rtp, now).unwrap().cmd, 407);
         alice.on_frame(&frame(407, BOB, json!({"id": ID})), now);
         assert_eq!((alice.state, bob.state), (State::Ringing, State::Ringing));
 
@@ -595,6 +634,7 @@ mod tests {
         assert!(alice.check_time(now + INCOMING_LIMIT * 100).is_none());
 
         let ((mut a_out, mut a_in), (mut b_out, mut b_in)) = (alice.srtp().unwrap(), bob.srtp().unwrap());
+        assert!(alice.srtp().is_none());
         let packet = crate::relay::opus_packet(1, 320, 7, b"sound");
         let sealed = a_out.protect(packet.clone()).unwrap();
         assert!(a_in.unprotect(sealed.clone()).is_none());
@@ -628,11 +668,13 @@ mod tests {
         assert_eq!(ringing.state, State::Ended(End::NoAnswer));
 
         let terms = offered(now).setup.unwrap().terms();
-        let bob = || Call::incoming(&frame(402, ALICE, push(config(), &terms)), now).unwrap().ok().unwrap();
+        let bob = || Call::incoming(&frame(402, ALICE, push(config(), &terms)), now).ok().unwrap();
         assert_eq!(bob().hang_up().unwrap().body[4], ANSWER_DECLINE);
+        let busy = bob().busy(false).body;
+        assert_eq!((busy[4], &busy[busy.len() - 14..]), (ANSWER_BUSY, &b"\x0c\0{\"reason\":3}"[..]));
         assert_eq!(bob().check_time(now + STEP_LIMIT).unwrap().body[4], ANSWER_NO_RELAY);
         let mut unanswered = bob();
-        unanswered.relay_ready(unanswered.relays()[0], now);
+        unanswered.relay_ready(unanswered.relays()[0].rtp, now);
         assert!(unanswered.check_time(now + INCOMING_LIMIT).is_none());
         assert_eq!(unanswered.state, State::Ended(End::NoAnswer));
     }
@@ -650,7 +692,23 @@ mod tests {
             call.on_frame(&frame(403, BOB, json!({"id": ID, "status": status})), now);
             assert_eq!(call.state, State::Ended(end));
         }
-        assert!(Call::incoming(&frame(403, ALICE, setup(config())), now).is_none());
+        assert!(new_call_id(&frame(403, ALICE, setup(config()))).is_none());
+    }
+
+    #[test]
+    fn only_a_recent_call_rings() {
+        let recent = |data: Value| is_recent(&frame(402, ALICE, data), 1_900_000_000_000);
+        assert!(recent(json!({"ts": 1_899_999_970_000i64, "checkExpire": 30_000})));
+        assert!(recent(json!({"ts": "1900000000900", "checkExpire": "30000"})));
+        for data in [
+            json!({"ts": 1_899_999_969_999i64, "checkExpire": 30_000}),
+            json!({"ts": 1_900_000_000_000i64}),
+            json!({"ts": 1_900_000_000_000i64, "checkExpire": 0}),
+            json!({"checkExpire": 30_000}),
+            json!({"ts": i64::MIN, "checkExpire": i64::MAX}),
+        ] {
+            assert!(!recent(data));
+        }
     }
 
     #[test]
@@ -680,7 +738,7 @@ mod tests {
         let terms = offered(now).setup.unwrap().terms();
         let mut data = push(config(), &terms);
         data["rtpIP"] = "203.0.113.9:3478".into();
-        assert!(Call::incoming(&frame(402, ALICE, data), now).unwrap().err() == Some(End::Unusable("relay")));
+        assert!(Call::incoming(&frame(402, ALICE, data), now).err() == Some(End::Unusable("relay")));
         assert!(!terms.contains("p2p") && terms.contains(r#""sP2P":0"#));
     }
 }

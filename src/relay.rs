@@ -1,18 +1,24 @@
-//! The packets of a voice call: Zalo's relay framing, and the SRTP that carries the sound.
+//! The relay of a voice call: signing in to it, its packets, and the SRTP that carries the sound.
 //!
 //! Read from the APK and never tried against Zalo. Only the relay is supported: a direct connection
 //! would show this phone's IP address to the other person.
 
-// Nothing starts a call yet.
-#![allow(dead_code)]
-
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    net::{Ipv4Addr, SocketAddr},
+    time::Duration,
+};
 
 use aws_lc_rs::{
     cipher::{AES_128, EncryptingKey, EncryptionContext, UnboundCipherKey},
     constant_time::verify_slices_are_equal,
     hmac,
     iv::FixedLength,
+};
+use tokio::{
+    net::UdpSocket,
+    sync::oneshot,
+    time::{interval, sleep},
 };
 
 const REQUEST: u8 = 1;
@@ -27,6 +33,8 @@ const HEADER_LEN: usize = 21;
 /// Version 2, no relay statistics, ping level 0 and, last, no recording: `enableVoiceRecord` sets that
 /// byte in Zalo's app, and zrust never does.
 const SIGN_IN_EXTRA: [u8; 5] = [2, 0, 0, 0, 0];
+
+const SIGN_IN_GAP: Duration = Duration::from_secs(1);
 
 const RTP_HEADER_LEN: usize = 12;
 const OPUS_PAYLOAD: u8 = 112;
@@ -48,7 +56,8 @@ pub struct Party {
 pub enum FromRelay<'a> {
     SignedIn { call_id: i32, token: u32 },
     Refused(i32),
-    /// One SRTP packet.
+    /// One SRTP packet. With one key for both directions, drop one that has this phone's own SSRC.
+    #[allow(dead_code)] // until there is sound
     Audio(&'a [u8]),
 }
 
@@ -88,6 +97,7 @@ pub fn end_packet(party: &Party, token: u32, seq: u32) -> Vec<u8> {
     packet
 }
 
+#[allow(dead_code)] // until there is sound
 pub fn audio_packet(token: u32, srtp: &[u8]) -> Vec<u8> {
     let mut packet = vec![AUDIO_OUT];
     packet.extend(token.to_le_bytes());
@@ -117,7 +127,63 @@ pub fn parse_packet(packet: &[u8]) -> Option<FromRelay<'_>> {
     }
 }
 
-/// `timestamp` counts samples.
+/// Signs in to the first of `relays` that accepts, reports its address, and stays until `leave` is
+/// dropped. It drops `joined` if none of them lets this phone in.
+pub async fn join(
+    party: Party,
+    session: String,
+    mut relays: Vec<SocketAddr>,
+    joined: oneshot::Sender<SocketAddr>,
+    mut leave: oneshot::Receiver<()>,
+) {
+    // shortcut: IPv4 only, open a second socket if Zalo is seen to offer an IPv6 relay.
+    let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await else { return };
+    let mut again = interval(SIGN_IN_GAP);
+    let mut buffer = [0; 1500];
+    let mut seq = 0;
+    let (relay, token) = loop {
+        if relays.is_empty() {
+            return;
+        }
+        let received = tokio::select! {
+            _ = &mut leave => return,
+            _ = again.tick() => {
+                seq += 1;
+                let packet = sign_in_packet(&party, &session, seq);
+                for relay in &relays {
+                    let _ = socket.send_to(&packet, relay).await;
+                }
+                continue;
+            }
+            received = socket.recv_from(&mut buffer) => received,
+        };
+        let Ok((len, from)) = received else {
+            // Windows reports a closed port here. Without a pause, a lasting error would spin.
+            sleep(SIGN_IN_GAP / 10).await;
+            continue;
+        };
+        if !relays.contains(&from) {
+            continue;
+        }
+        match parse_packet(&buffer[..len]) {
+            Some(FromRelay::SignedIn { call_id, token }) if call_id == party.call_id => break (from, token),
+            Some(FromRelay::Refused(code)) => {
+                log::warn!("A relay refused the call: code={code}");
+                relays.retain(|relay| *relay != from);
+            }
+            _ => {}
+        }
+    };
+    log::info!("A relay let this phone in after {seq} tries");
+    let _ = joined.send(relay);
+    // Sound will go through `socket` here.
+    let _ = leave.await;
+    let _ = socket.send_to(&end_packet(&party, token, seq + 1), relay).await;
+}
+
+/// `timestamp` counts samples. `ssrc` must be random: both directions can have the same key, and two
+/// equal SSRCs then repeat the keystream.
+#[allow(dead_code)] // until there is sound
 pub fn opus_packet(sequence: u16, timestamp: u32, ssrc: u32, opus: &[u8]) -> Vec<u8> {
     let mut packet = vec![0x80, OPUS_PAYLOAD];
     packet.extend(sequence.to_be_bytes());
@@ -195,6 +261,7 @@ impl Srtp {
     }
 
     /// `None` if `packet` is not RTP, or if its number was used before: that would repeat the keystream.
+    #[allow(dead_code)] // until there is sound
     pub fn protect(&mut self, mut packet: Vec<u8>) -> Option<Vec<u8>> {
         let header = rtp_header_len(&packet)?;
         let (ssrc, index) = self.fresh_index(&packet)?;
@@ -206,6 +273,7 @@ impl Srtp {
     }
 
     /// `None` if the packet is damaged, forged or repeated.
+    #[allow(dead_code)] // until there is sound
     pub fn unprotect(&mut self, mut packet: Vec<u8>) -> Option<Vec<u8>> {
         let tag = packet.split_off(packet.len().checked_sub(self.tag_len)?);
         let header = rtp_header_len(&packet)?;
@@ -341,6 +409,55 @@ mod tests {
         assert_eq!(audio_packet(8, &[1, 2]), [3, 8, 0, 0, 0, 1, 2]);
         let callee = Party { is_caller: false, ..party };
         assert_eq!(sign_in_packet(&callee, "ab", 9)[18], 12);
+    }
+
+    #[tokio::test]
+    async fn the_first_relay_that_accepts_is_used_and_told_when_the_call_ends() {
+        let listen = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
+        let (refusing, relay, stranger) = (listen().await.unwrap(), listen().await.unwrap(), listen().await.unwrap());
+        let party = Party { own_id: 1, partner_id: 5, call_id: 6, is_caller: true };
+        let relays = vec![refusing.local_addr().unwrap(), relay.local_addr().unwrap()];
+        let (sender, mut joined) = oneshot::channel();
+        let (leave, left) = oneshot::channel();
+        let task = tokio::spawn(join(party, "ab".to_string(), relays, sender, left));
+
+        let answer = |code: i32, call: u32, token: u32| {
+            let mut answer = request(CMD_SIGN_IN_CALLER, 1, 1, 0);
+            answer[0] = RESPONSE;
+            answer.push(1);
+            answer.extend(code.to_le_bytes());
+            answer.extend(call.to_le_bytes());
+            answer.extend(token.to_le_bytes());
+            answer
+        };
+        let mut buffer = [0; 1500];
+        let (_, phone) = refusing.recv_from(&mut buffer).await.unwrap();
+        refusing.send_to(&answer(-5, 6, 0), phone).await.unwrap();
+        let (len, _) = relay.recv_from(&mut buffer).await.unwrap();
+        assert_eq!((buffer[0], buffer[18], len), (REQUEST, 11, 40));
+        // Neither someone else nor an answer for another call lets the phone in.
+        stranger.send_to(&answer(0, 6, 66), phone).await.unwrap();
+        relay.send_to(&answer(0, 7, 66), phone).await.unwrap();
+        let (len, _) = relay.recv_from(&mut buffer).await.unwrap();
+        assert_eq!((buffer[6], len), (2, 40)); // the second try
+        assert!(joined.try_recv().is_err());
+        relay.send_to(&answer(0, 6, 77), phone).await.unwrap();
+        assert_eq!(joined.await.unwrap(), relay.local_addr().unwrap());
+
+        drop(leave);
+        task.await.unwrap();
+        let (len, _) = relay.recv_from(&mut buffer).await.unwrap();
+        assert_eq!((buffer[14], buffer[18], len), (77, 3, 25));
+        assert!(refusing.try_recv_from(&mut buffer).is_err()); // not asked again
+
+        // Without a relay left, the sender is dropped.
+        let (sender, joined) = oneshot::channel();
+        let (_leave, left) = oneshot::channel();
+        let party = Party { own_id: 1, partner_id: 5, call_id: 6, is_caller: true };
+        tokio::spawn(join(party, "ab".to_string(), vec![refusing.local_addr().unwrap()], sender, left));
+        let (_, phone) = refusing.recv_from(&mut buffer).await.unwrap();
+        refusing.send_to(&answer(-5, 6, 0), phone).await.unwrap();
+        assert!(joined.await.is_err());
     }
 
     #[test]
