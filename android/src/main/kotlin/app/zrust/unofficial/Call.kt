@@ -202,9 +202,10 @@ fun CallScreen(state: AppState, call: Event.Call) {
                 textAlign = TextAlign.Center,
             )
             calls.activeSince?.let { Elapsed(it) }
-            if (calls.needsMicrophone) {
+            val problem = if (calls.needsMicrophone) stringResource(R.string.call_needs_microphone) else call.refusal
+            if (problem.isNotEmpty()) {
                 Text(
-                    stringResource(R.string.call_needs_microphone),
+                    problem,
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center,

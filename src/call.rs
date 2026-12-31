@@ -109,6 +109,8 @@ pub struct Call {
     directional: bool,
     /// When to call `check_time`.
     pub deadline: Option<Instant>,
+    /// Zalo's own words to the user when it refuses the call. It can name a person: never log it.
+    pub refusal: String,
 }
 
 /// JSON that Zalo sends either as it is or as text.
@@ -275,6 +277,7 @@ impl Call {
             relay: None,
             directional: false,
             deadline: Some(now + STEP_LIMIT),
+            refusal: String::new(),
         };
         (call, OutgoingBody { cmd: CMD_REQUEST, sub_cmd: 4, body })
     }
@@ -299,6 +302,7 @@ impl Call {
             setup: Some(setup),
             directional,
             deadline: Some(now + STEP_LIMIT),
+            refusal: String::new(),
         })
     }
 
@@ -423,7 +427,12 @@ impl Call {
                         self.setup = Some(setup);
                         self.wait(State::SigningIn, now + STEP_LIMIT);
                     }
-                    Err(end) => self.finish(end),
+                    Err(end) => {
+                        if matches!(end, End::Refused(_)) {
+                            self.refusal = text(data, "msg").trim().to_string();
+                        }
+                        self.finish(end);
+                    }
                 }
             }
             return None;
@@ -724,6 +733,12 @@ mod tests {
         }
         // Without a key of its own, the call uses the start of the session.
         assert_eq!(requested(json!({"srtpMode": 2}), now).setup.unwrap().security.key.len(), MASTER_LEN);
+
+        // Zalo can refuse a call and say why.
+        let (mut refused, _) = Call::start(BOB, ID, now);
+        let data = json!({"id": ID, "toId": BOB, "status": 1, "protocol": 3, "msg": " Not now "});
+        refused.on_frame(&Frame { is_answer: true, ..frame(CMD_REQUEST, 0, data) }, now);
+        assert!(refused.state == State::Ended(End::Refused(1)) && refused.refusal == "Not now");
 
         let mut call = offered(now);
         let answer = json!({"id": ID, "status": 0, "codec": CODECS, "extendData": "{\"srtpMode\":0}"});

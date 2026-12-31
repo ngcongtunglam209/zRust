@@ -373,12 +373,14 @@ pub struct Message {
     pub reactions: Vec<ReactionCount>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CallInfo {
     /// The other person.
     pub peer: i64,
     pub outgoing: bool,
     pub state: call::State,
+    /// Zalo's own words when it refused the call, or empty.
+    pub refusal: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -1029,7 +1031,7 @@ impl Core {
         if !send_call_command(CallCommand::Start(peer)) {
             return false;
         }
-        self.set_call(&mut flags, Some(CallInfo { peer, outgoing: true, state: call::State::Requested }));
+        self.set_call(&mut flags, Some(CallInfo { peer, outgoing: true, state: call::State::Requested, refusal: String::new() }));
         true
     }
 
@@ -1066,7 +1068,7 @@ impl Core {
 
     /// `None` leaves the interface as it is.
     fn set_call(self: &Arc<Self>, flags: &mut Flags, call: Option<CallInfo>) {
-        flags.call = call.filter(|call| !matches!(call.state, call::State::Ended(_)));
+        flags.call = call.clone().filter(|call| !matches!(call.state, call::State::Ended(_)));
         if let Some(call) = call {
             log::info!("Call: outgoing={}, state={:?}", call.outgoing, call.state);
             self.emit(UiEvent::Call(call));
@@ -1076,7 +1078,7 @@ impl Core {
     /// Shows what became of the call, unless signing out has taken it away.
     fn change_call(self: &Arc<Self>, call: CallInfo) {
         let mut flags = lock(&self.flags);
-        if flags.call.is_some_and(|shown| shown != call) {
+        if flags.call.as_ref().is_some_and(|shown| *shown != call) {
             self.set_call(&mut flags, Some(call));
         }
     }
@@ -1708,10 +1710,10 @@ impl<'a> Line<'a> {
                     return None;
                 }
             };
-            if let Some(current) = flags.call {
+            if let Some(current) = &flags.call {
                 return Some(call.busy(current.peer == call.peer));
             }
-            let info = CallInfo { peer: call.peer, outgoing: false, state: call.state };
+            let info = CallInfo { peer: call.peer, outgoing: false, state: call.state, refusal: String::new() };
             self.core.set_call(&mut flags, Some(info));
             self.call = Some(call);
         }
@@ -1759,7 +1761,12 @@ impl<'a> Line<'a> {
                 Err(error) => log::error!("The call has no sound: {error}"),
             }
         }
-        self.core.change_call(CallInfo { peer: call.peer, outgoing: call.is_outgoing, state: call.state });
+        self.core.change_call(CallInfo {
+            peer: call.peer,
+            outgoing: call.is_outgoing,
+            state: call.state,
+            refusal: call.refusal.clone(),
+        });
         match call.state {
             call::State::SigningIn if self.media.is_none() => {
                 let (sender, joined) = oneshot::channel();
@@ -1781,7 +1788,7 @@ impl<'a> Line<'a> {
 impl Drop for Line<'_> {
     fn drop(&mut self) {
         *lock(&self.core.sound) = None;
-        let shown = lock(&self.core.flags).call;
+        let shown = lock(&self.core.flags).call.clone();
         if let Some(call) = shown {
             self.core.change_call(CallInfo { state: call::State::Ended(call::End::Disconnected), ..call });
         }
@@ -3771,15 +3778,20 @@ mod tests {
         // There is no socket.
         assert!(!core.start_call(462_000_456, false) && events.try_recv().is_err());
 
-        let info = CallInfo { peer: 462_000_456, outgoing: true, state: call::State::Requested };
+        let info = CallInfo {
+            peer: 462_000_456,
+            outgoing: true,
+            state: call::State::Requested,
+            refusal: String::new(),
+        };
         let mut line = Line::new(&core, 1);
-        core.set_call(&mut lock(&core.flags), Some(info));
+        core.set_call(&mut lock(&core.flags), Some(info.clone()));
         assert_eq!(line.on_command(CallCommand::Start(info.peer)).unwrap().cmd, 401);
         assert!(line.on_command(CallCommand::HangUp).is_none()); // nobody was called yet
         let states: Vec<_> = events.try_iter().filter_map(call_state).collect();
         assert!(states == [call::State::Requested, call::State::Ended(call::End::HungUp)]);
 
-        core.set_call(&mut lock(&core.flags), Some(info));
+        core.set_call(&mut lock(&core.flags), Some(info.clone()));
         line.on_command(CallCommand::Start(info.peer));
         core.set_takes_calls(true);
         core.leave_account(String::new(), false);

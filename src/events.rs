@@ -121,7 +121,7 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
                 State::Ended(End::Unusable(_) | End::Refused(_)) => "FAILED",
                 State::Ended(End::Disconnected) => "DISCONNECTED",
             };
-            json!({ "type": "Call", "peer": call.peer, "outgoing": call.outgoing, "state": state })
+            json!({ "type": "Call", "peer": call.peer, "outgoing": call.outgoing, "state": state, "refusal": call.refusal })
         }
         UiEvent::StickerPacks { packs, error } => {
             json!({ "type": "StickerPacks", "packs": packs, "error": error })
@@ -287,8 +287,18 @@ mod tests {
                 error: None,
             },
             UiEvent::Friends { friends: Vec::new(), error: Some("No".to_string()) },
-            UiEvent::Call(CallInfo { peer: 9_007_199_254_740_993, outgoing: true, state: State::Ringing }),
-            UiEvent::Call(CallInfo { peer: 7, outgoing: false, state: State::Ended(End::Refused(-1)) }),
+            UiEvent::Call(CallInfo {
+                peer: 9_007_199_254_740_993,
+                outgoing: true,
+                state: State::Ringing,
+                refusal: String::new(),
+            }),
+            UiEvent::Call(CallInfo {
+                peer: 7,
+                outgoing: false,
+                state: State::Ended(End::Refused(-1)),
+                refusal: "No".to_string(),
+            }),
         ];
         let mut lines = String::new();
         let mut sizes = Vec::new();

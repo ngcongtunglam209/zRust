@@ -772,6 +772,9 @@ Commands (read: `frt`, `uot`, `brt`, `d6e`, `nr30`). The header names no recipie
 - Outgoing: 401, its answer, relay sign-in, 416, push 415 or 407, push 403, 408. Incoming: push 402,
   relay sign-in, 407, 402 when the user accepts, push 408. The body of a push is JSON under `data`,
   the header names its sender, and the app ignores one whose sender and `id` do not both match.
+- Any other `status` in the answer to 401 refuses the call. For 1, 5 to 7, 9, 11, 12, 14 and 15 the app shows
+  Zalo's own text in `msg`, and for 2 that the person is not online. Status 1 was seen on a real account
+  (2027-01-01), but not its text.
 - The answer to 401 has `status` (0, 3 and 4 go on), `protocol` (must be 3), `sessId`, `servers`,
   `zrtc_config`, `timeoutNotRingring` (default 20 s) and `timeoutRinging` (default 35 s).
 - Status in 402 and 403: 0 accepted, 1 busy (read, `uot.s2`), 3 declined, 5 the callee's relay sign-in

@@ -36,5 +36,5 @@
 {"error":"No","id":6,"name":null,"path":null,"thread_id":7,"ts_ms":8,"type":"DownloadDone"}
 {"error":null,"friends":[{"avatar":"https://example.com/a.jpg","id":9007199254740993,"name":"Bạn Thử"}],"type":"Friends"}
 {"error":"No","friends":[],"type":"Friends"}
-{"outgoing":true,"peer":9007199254740993,"state":"RINGING","type":"Call"}
-{"outgoing":false,"peer":7,"state":"FAILED","type":"Call"}
+{"outgoing":true,"peer":9007199254740993,"refusal":"","state":"RINGING","type":"Call"}
+{"outgoing":false,"peer":7,"refusal":"No","state":"FAILED","type":"Call"}

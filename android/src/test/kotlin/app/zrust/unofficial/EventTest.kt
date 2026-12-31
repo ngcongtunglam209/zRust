@@ -93,7 +93,7 @@ class EventTest {
         val friend = Friend(9_007_199_254_740_993, "Bạn Thử", "https://example.com/a.jpg")
         assertEquals(listOf(Event.Friends(listOf(friend), null), Event.Friends(emptyList(), "No")), all<Event.Friends>())
         assertEquals(
-            listOf(Event.Call(9_007_199_254_740_993, true, CallStep.RINGING), Event.Call(7, false, CallStep.FAILED)),
+            listOf(Event.Call(9_007_199_254_740_993, true, CallStep.RINGING), Event.Call(7, false, CallStep.FAILED, "No")),
             all<Event.Call>(),
         )
         val (loaded, failed) = all<Event.Picture>()
