@@ -158,6 +158,15 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 - Signing out and app start empty the folder. No `DownloadDone` follows a cancel.
 - Log the status, host and sizes only.
 
+### Friends list (`mobile::parse_friends` + `load_friends` and `start_chat` in `src/app_core.rs`)
+
+Untried against Zalo. One request returns every friend, sent only when the user opens the list or taps Retry.
+
+- Zalo's entries also hold phone numbers, birthdays and last activity. `parse_friends` reads only `userId`, `displayName` and `avatar`; add nothing to `Friend`.
+- The list stays in memory. Only the name of a friend whose chat was started is saved, in `History.names`.
+- `start_chat` sends nothing. Do not ask for a profile per friend.
+- Only `friend.api.zaloapp.com`: the APK's other host, `friend.talk.zing.vn`, must not get the session key.
+
 ### Older messages (`src/history.rs` + `load_older` in `src/app_core.rs`)
 
 Near the top of a group or My Cloud thread, the thread view calls `load-older`, which fetches one page (`mfetch` for groups, `femc` for My Cloud) and adds it to `HISTORY`. `HISTORY` is saved as `messages.json` and deleted by "Log out and delete saved messages".
