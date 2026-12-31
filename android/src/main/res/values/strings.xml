@@ -51,6 +51,21 @@
     <string name="owner">Owner</string>
     <string name="admin">Admin</string>
 
+    <!-- Profile -->
+    <string name="profile">Profile</string>
+    <string name="my_profile">My profile</string>
+    <string name="see_profile">See profile</string>
+    <string name="loading_profile">Loading profile…</string>
+    <string name="cover_photo">Cover photo</string>
+    <string name="profile_photo">Profile photo</string>
+    <string name="official_account">Official account</string>
+    <string name="business_account">Business account</string>
+    <string name="gender">Gender</string>
+    <string name="male">Male</string>
+    <string name="female">Female</string>
+    <string name="birthday">Birthday</string>
+    <string name="nothing_shared">No gender or birthday is shared here.</string>
+
     <!-- Account -->
     <string name="restore_backup">Restore Zalo backup</string>
     <string name="cancel_restore">Cancel restore</string>

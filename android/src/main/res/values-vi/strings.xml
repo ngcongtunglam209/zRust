@@ -49,6 +49,21 @@
     <string name="owner">Trưởng nhóm</string>
     <string name="admin">Phó nhóm</string>
 
+    <!-- Profile -->
+    <string name="profile">Hồ sơ</string>
+    <string name="my_profile">Hồ sơ của tôi</string>
+    <string name="see_profile">Xem hồ sơ</string>
+    <string name="loading_profile">Đang tải hồ sơ…</string>
+    <string name="cover_photo">Ảnh bìa</string>
+    <string name="profile_photo">Ảnh đại diện</string>
+    <string name="official_account">Tài khoản chính thức</string>
+    <string name="business_account">Tài khoản doanh nghiệp</string>
+    <string name="gender">Giới tính</string>
+    <string name="male">Nam</string>
+    <string name="female">Nữ</string>
+    <string name="birthday">Ngày sinh</string>
+    <string name="nothing_shared">Giới tính và ngày sinh không được chia sẻ ở đây.</string>
+
     <!-- Account -->
     <string name="restore_backup">Khôi phục bản sao lưu Zalo</string>
     <string name="cancel_restore">Hủy khôi phục</string>

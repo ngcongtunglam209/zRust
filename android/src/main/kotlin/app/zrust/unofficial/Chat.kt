@@ -123,7 +123,7 @@ private fun ChatTitle(state: AppState, thread: Conversation) {
     val focus = LocalFocusManager.current
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         BackButton(state::back)
-        if (!thread.isGroup) {
+        if (!thread.isGroup && thread.loadsOlder) { // My Cloud, which is no person
             Title(thread.title, Modifier.weight(1f))
             return@Row
         }
@@ -131,9 +131,11 @@ private fun ChatTitle(state: AppState, thread: Conversation) {
             Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(!state.busy, role = Role.Button) {
+                .clickable(!thread.isGroup || !state.busy, role = Role.Button) {
                     focus.clearFocus()
-                    if (state.core.loadMembers(thread.id)) {
+                    if (!thread.isGroup) {
+                        state.openProfile(thread.id, thread.title)
+                    } else if (state.core.loadMembers(thread.id)) {
                         state.members.loading()
                         state.open(Screen.MEMBERS)
                     }
@@ -143,7 +145,11 @@ private fun ChatTitle(state: AppState, thread: Conversation) {
             verticalArrangement = Arrangement.Center,
         ) {
             Title(thread.title)
-            Text(stringResource(R.string.see_members), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+            Text(
+                stringResource(if (thread.isGroup) R.string.see_members else R.string.see_profile),
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 14.sp,
+            )
         }
     }
 }

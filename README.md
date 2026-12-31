@@ -118,6 +118,8 @@ Install it on a phone with USB debugging turned on:
 
 `android/` holds a new interface for zrust, written in Kotlin with Jetpack Compose on top of the same Rust core. So far it has every screen of the Slint interface, and can also send photos, videos, files and stickers, but it has not been tried on a phone or with Zalo yet. The build above still makes the app with the Slint interface.
 
+It also shows profiles: your own from the Account screen, and another person's from the title of a one-to-one chat or the member list of a group. They have the photo, cover photo, username, introduction, gender and birthday, as far as Zalo sends them. A phone number is shown only on your own profile, even if Zalo sends another person's. Profiles cannot be changed here, and this has not been tried with Zalo yet.
+
 It can also notify you of new messages. This is off until you turn it on in the Account screen, because zrust then stays connected to Zalo all the time:
 
 - It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.

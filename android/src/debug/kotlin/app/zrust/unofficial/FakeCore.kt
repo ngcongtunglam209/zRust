@@ -15,6 +15,7 @@ const val FAKE_ACCOUNT = "a made-up account"
  * Refresh. The first sticker pack that is not built in fails once. With notifications on, a message
  * comes a few seconds after the app leaves the screen, each time in another conversation. Every fourth
  * one is for a muted group and must stay silent. One message is sent at a time, as by the real core.
+ * The profile of chat 2 shares nothing, and that of chat 5 fails every other time.
  */
 class FakeCore : Core {
     private val thread by lazy { Handler(HandlerThread("fake core").apply { start() }.looper) }
@@ -26,6 +27,7 @@ class FakeCore : Core {
     private var stayConnected = false
     private var arrived = 0
     private var sending = false
+    private var profileFailed = false
 
     private fun later(run: () -> Unit) {
         thread.postDelayed(run, 700)
@@ -138,6 +140,12 @@ class FakeCore : Core {
 
     private fun change(threadId: Long, change: (Conversation) -> Conversation) {
         conversations = conversations.map { if (it.id == threadId) change(it) else it }
+    }
+
+    override fun loadProfile(id: Long) = later {
+        profileFailed = id == 5L && !profileFailed
+        val profile = madeUpProfile(id).takeUnless { profileFailed }
+        emit(Event.Profile(id, profile, if (profileFailed) "Zalo did not send this profile. Try again later." else null))
     }
 
     override fun loadMembers(groupId: Long): Boolean {

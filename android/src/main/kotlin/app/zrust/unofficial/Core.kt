@@ -1,5 +1,7 @@
 package app.zrust.unofficial
 
+const val OWN_PROFILE = 0L
+
 /**
  * The commands of the Rust core, see `src/app_core.rs`. They return at once; what happens then comes
  * back as events. The release build uses `RustCore`, the debug build the made-up `FakeCore`.
@@ -31,6 +33,9 @@ interface Core {
     fun backupNeedsCode(): Boolean
     fun restoreBackup(code: String)
     fun markOpened(threadId: Long)
+
+    /** Answered by an `Event.Profile` with the same ID. `OWN_PROFILE` is the user's own. */
+    fun loadProfile(id: Long)
 
     // `false` means refused, and then no event follows.
     fun loadMembers(groupId: Long): Boolean

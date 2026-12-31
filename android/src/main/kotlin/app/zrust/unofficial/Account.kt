@@ -103,6 +103,7 @@ fun AccountScreen(state: AppState) {
             if (state.status.isNotEmpty()) {
                 StatusText(state, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
+            WideButton(stringResource(R.string.my_profile), { state.openProfile(OWN_PROFILE, state.account.orEmpty()) })
             NotifySettings(state)
             if (account.restoreOpen) Restore(state)
             WideButton(

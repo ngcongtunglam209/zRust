@@ -66,6 +66,14 @@ class EventTest {
             listOf(Event.Members(listOf(Member(3, "Lê Giả Định", "Owner")), 1, 30, true)),
             all<Event.Members>(),
         )
+        val profile = Profile(
+            "Bạn Thử", "banthu", "Dòng 1\nDòng 2", "Female", "12/08", "0000",
+            "https://example.com/a.jpg", "https://example.com/c.jpg", official = true, business = false,
+        )
+        assertEquals(
+            listOf(Event.Profile(9_007_199_254_740_993, profile, null), Event.Profile(0, null, "No")),
+            all<Event.Profile>(),
+        )
         val (loaded, failed) = all<Event.Picture>()
         assertEquals(listOf(1, 2, 640), listOf(loaded.picture!!.width, loaded.picture.height, loaded.maxSize))
         assertNull(failed.picture)

@@ -120,6 +120,25 @@ pub struct GroupMember {
     pub role: &'static str,
 }
 
+/// A person's profile. Text that is not shared is empty.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Profile {
+    pub name: String,
+    pub username: String,
+    pub bio: String,
+    /// "Male", "Female" or empty.
+    pub gender: &'static str,
+    /// As Zalo writes it, sometimes without the year.
+    pub birthday: String,
+    /// Only the user's own number: Zalo's app hides those of people outside the phone's contacts.
+    pub phone: String,
+    /// Addresses on Zalo's hosts.
+    pub avatar: String,
+    pub cover: String,
+    pub official: bool,
+    pub business: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct GroupMembers {
     /// Owner first, then admins, then everyone else.
@@ -700,15 +719,29 @@ impl MobileClient {
         chat: &ChatSession,
         uid: i64,
     ) -> Result<String, String> {
+        Ok(profile_name(&self.chat_profile_data(chat, uid, "120").await?))
+    }
+
+    pub async fn chat_profile(&self, chat: &ChatSession, uid: i64) -> Result<Profile, String> {
+        let data = self.chat_profile_data(chat, uid, "240").await?;
+        let is_self = uid == chat.uid;
+        log::info!("{}", profile_shape(&data, is_self));
+        parse_profile(&data, is_self)
+            .ok_or_else(|| "Zalo did not send this profile. Try again later.".to_string())
+    }
+
+    async fn chat_profile_data(
+        &self,
+        chat: &ChatSession,
+        uid: i64,
+        avatar_size: &str,
+    ) -> Result<Value, String> {
         let mut params = Map::new();
         params.insert("session_key".into(), json!(chat.session_key));
         params.insert("id".into(), json!(uid.to_string()));
-        params.insert("avatarSize".into(), json!("120"));
+        params.insert("avatarSize".into(), json!(avatar_size));
         params.insert("method".into(), json!("getProfile"));
-        let data = self
-            .chat_plain_get(chat, HOST_TAPI, "/api/contact/getProfile", params, None)
-            .await?;
-        Ok(profile_name(&data))
+        self.chat_plain_get(chat, HOST_TAPI, "/api/contact/getProfile", params, None).await
     }
 
     /// Describes the message backup the official app last uploaded. Read-only.
@@ -1452,6 +1485,62 @@ fn zdk_signature(params: &[(&str, &str)]) -> String {
 fn profile_name(data: &Value) -> String {
     let profile = data.get("profile").unwrap_or(data);
     text_field(profile, &["dpn", "displayName", "zaloName", "name"]).unwrap_or_default()
+}
+
+fn is_phone_number(text: &str) -> bool {
+    text.bytes().filter(u8::is_ascii_digit).count() >= 8
+        && text.bytes().all(|byte| byte.is_ascii_digit() || b"+-. ()".contains(&byte))
+}
+
+/// `None` without a name, as every account has one.
+fn parse_profile(data: &Value, is_self: bool) -> Option<Profile> {
+    let profile = data.get("profile").unwrap_or(data);
+    // Numbers in the text fields are flags, not text.
+    let text = |key: &str| {
+        let text = profile.get(key).and_then(Value::as_str).unwrap_or_default().trim();
+        if text.eq_ignore_ascii_case("null") { String::new() } else { text.to_string() }
+    };
+    let first = |keys: [&str; 2]| keys.map(text).into_iter().find(|text| !text.is_empty());
+    let picture = |key: &str| {
+        Some(text(key).replacen("http://", "https://", 1))
+            .filter(|link| reqwest::Url::parse(link).is_ok_and(|url| is_zalo_url(&url)))
+            .unwrap_or_default()
+    };
+    let number = |key: &str| i64_field(profile, &[key]);
+    Some(Profile {
+        name: Some(profile_name(data).trim().to_string()).filter(|name| !name.is_empty())?,
+        // A phone number can be a username, and those of others must not show.
+        username: first(["uname", "usr"])
+            .filter(|name| is_self || !is_phone_number(name))
+            .unwrap_or_default(),
+        bio: text("stt"),
+        gender: match number("ged") {
+            Some(0) => "Male",
+            Some(1) => "Female",
+            _ => "",
+        },
+        birthday: text("sdob"),
+        phone: text_field(profile, &["phone"])
+            .filter(|phone| is_self && is_phone_number(phone))
+            .unwrap_or_default(),
+        avatar: ["avt_full", "avt"].map(picture).into_iter().find(|link| !link.is_empty()).unwrap_or_default(),
+        cover: picture("cover"),
+        official: number("type").is_some_and(|flags| flags & 1 == 1),
+        business: number("account_type") == Some(2),
+    })
+}
+
+/// For the log: which fields came, and whether a phone number did, but no values.
+fn profile_shape(data: &Value, is_self: bool) -> String {
+    let profile = data.get("profile").unwrap_or(data);
+    let keys: Vec<_> = profile.as_object().into_iter().flat_map(|profile| profile.keys()).collect();
+    let phone = match text_field(profile, &["phone"]) {
+        Some(phone) if is_phone_number(&phone) => "sent",
+        Some(_) => "not a number",
+        None => "empty",
+    };
+    let status = i64_field(profile, &["phone_status"]);
+    format!("Profile answer: own={is_self} phone={phone} phone_status={status:?} keys={keys:?}")
 }
 
 fn backup_key_answer(
@@ -2890,6 +2979,48 @@ mod tests {
         let encrypted = encrypt_params(&params, &zcid).unwrap();
         let decoded = decode_chat_data(Value::String(encrypted), &zcid).unwrap();
         assert_eq!(decoded.pointer("/msg/0/hello").and_then(Value::as_str), Some("world"));
+    }
+
+    #[test]
+    fn a_profile_shows_only_what_is_shared() {
+        let mut answer = json!({
+            "uid": 7, "dpn": " Bạn Thử ", "usr": "banthu", "stt": "Xin chào", "ged": "1", "sdob": "12/08",
+            "avt": "http://s240-ava-talk.zadn.vn/a.jpg", "cover": "https://cover-talk.zadn.vn/c.jpg",
+            "phone": "84900000000", "phone_status": 1, "type": 9, "account_type": 2,
+        });
+        let own = parse_profile(&json!({ "profile": answer }), true).unwrap();
+        let expected = Profile {
+            name: "Bạn Thử".to_string(),
+            username: "banthu".to_string(),
+            bio: "Xin chào".to_string(),
+            gender: "Female",
+            birthday: "12/08".to_string(),
+            phone: "84900000000".to_string(),
+            avatar: "https://s240-ava-talk.zadn.vn/a.jpg".to_string(),
+            cover: "https://cover-talk.zadn.vn/c.jpg".to_string(),
+            official: true,
+            business: true,
+        };
+        assert_eq!(own, expected);
+        // Another person's number never leaves the parser, nor the log line for anyone.
+        assert_eq!(parse_profile(&answer, false), Some(Profile { phone: String::new(), ..expected }));
+        answer["usr"] = json!("+84 900 000 000");
+        assert_eq!(parse_profile(&answer, false).unwrap().username, "");
+        let shape = profile_shape(&answer, false);
+        assert!(shape.contains("own=false phone=sent phone_status=Some(1) keys=[\"account_type\""), "{shape}");
+        assert!(!shape.contains("8490") && !shape.contains("Thử"), "{shape}");
+
+        let bare = json!({
+            "dpn": "A", "usr": "null", "stt": 1, "sdob": 0, "phone": "", "cover": "https://example.com/c.jpg",
+        });
+        let bare_profile = parse_profile(&bare, true).unwrap();
+        let shared = [bare_profile.username, bare_profile.bio, bare_profile.birthday, bare_profile.cover];
+        assert_eq!(shared.concat() + bare_profile.gender + &bare_profile.phone, "");
+        assert!(!bare_profile.official && profile_shape(&bare, true).contains("phone=empty"));
+        for (ged, gender) in [(json!(0), "Male"), (json!(2), ""), (Value::Null, "")] {
+            assert_eq!(parse_profile(&json!({ "dpn": "A", "ged": ged }), false).unwrap().gender, gender);
+        }
+        assert_eq!(parse_profile(&json!({ "error": 1 }), true), None);
     }
 
     #[test]

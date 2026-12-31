@@ -52,6 +52,8 @@ sealed interface Event {
         val hidden: Boolean,
     ) : Event
     data class MembersFailed(val error: String) : Event
+    /** Either `profile` or `error` is null. */
+    data class Profile(val id: Long, val profile: app.zrust.unofficial.Profile?, val error: String?) : Event
     /** With an `error` there is only the built-in pack. */
     data class StickerPacks(val packs: List<Int>, val error: String?) : Event
     data class StickerPack(
@@ -72,6 +74,22 @@ data class Sticker(val id: Int, val pack: Int, val kind: Int, val picture: Strin
 
 /** `role` is "Owner", "Admin" or empty. */
 data class Member(val id: Long, val name: String, val role: String)
+
+/** What a person shares; the rest is empty. */
+data class Profile(
+    val name: String,
+    val username: String = "",
+    val bio: String = "",
+    /** "Male", "Female" or empty. */
+    val gender: String = "",
+    val birthday: String = "",
+    /** Only the user's own. */
+    val phone: String = "",
+    val avatar: String = "",
+    val cover: String = "",
+    val official: Boolean = false,
+    val business: Boolean = false,
+)
 
 data class Conversation(
     val id: Long,
@@ -158,6 +176,23 @@ fun readEvent(json: String, pixels: ByteArray): Event {
             hidden = event.getBoolean("hidden"),
         )
         "MembersFailed" -> Event.MembersFailed(event.getString("error"))
+        "Profile" -> {
+            val profile = event.optJSONObject("profile")?.run {
+                Profile(
+                    name = getString("name"),
+                    username = getString("username"),
+                    bio = getString("bio"),
+                    gender = getString("gender"),
+                    birthday = getString("birthday"),
+                    phone = getString("phone"),
+                    avatar = getString("avatar"),
+                    cover = getString("cover"),
+                    official = getBoolean("official"),
+                    business = getBoolean("business"),
+                )
+            }
+            Event.Profile(event.getLong("id"), profile, event.text("error"))
+        }
         "StickerPacks" -> {
             val packs = event.getJSONArray("packs")
             Event.StickerPacks(List(packs.length()) { packs.getInt(it) }, event.text("error"))

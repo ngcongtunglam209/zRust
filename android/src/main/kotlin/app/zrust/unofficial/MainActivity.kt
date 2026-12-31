@@ -69,10 +69,12 @@ fun App(state: AppState) {
                         Screen.THREAD -> ChatScreen(state)
                         Screen.MEMBERS -> MembersScreen(state)
                         Screen.ACCOUNT -> AccountScreen(state)
+                        Screen.PROFILE -> ProfileScreen(state)
                     }
                 }
-                // A conversation starts at its newest message each time it is opened.
+                // A conversation starts at its newest message each time it is opened, and a profile at its top.
                 LaunchedEffect(state.screen) {
+                    if (state.screen != Screen.PROFILE) places.removeState(Screen.PROFILE)
                     if (state.screen == Screen.INBOX) places.removeState(Screen.THREAD)
                 }
             }

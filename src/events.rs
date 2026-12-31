@@ -74,6 +74,10 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
             })
         }
         UiEvent::Members(Err(error)) => json!({ "type": "MembersFailed", "error": error }),
+        UiEvent::Profile { id, result } => {
+            let error = result.as_ref().err();
+            json!({ "type": "Profile", "id": id, "profile": result.as_ref().ok(), "error": error })
+        }
         UiEvent::StickerPacks { packs, error } => {
             json!({ "type": "StickerPacks", "packs": packs, "error": error })
         }
@@ -111,7 +115,7 @@ mod tests {
     use super::*;
     use crate::{
         app_core::{Conversation, Message},
-        mobile::{Choice, GroupMember, GroupMembers, Sticker},
+        mobile::{Choice, GroupMember, GroupMembers, Profile, Sticker},
     };
 
     fn message(id: i64, text: &str) -> Message {
@@ -153,6 +157,18 @@ mod tests {
             total: 30,
             hidden: true,
         };
+        let profile = Profile {
+            name: "Bạn Thử".to_string(),
+            username: "banthu".to_string(),
+            bio: "Dòng 1\nDòng 2".to_string(),
+            gender: "Female",
+            birthday: "12/08".to_string(),
+            phone: "0000".to_string(),
+            avatar: "https://example.com/a.jpg".to_string(),
+            cover: "https://example.com/c.jpg".to_string(),
+            official: true,
+            business: false,
+        };
         let picture = image::RgbaImage::from_pixel(1, 2, image::Rgba([1, 2, 3, 255]));
         let url = "https://example.com/p.jpg".to_string();
         let events = [
@@ -192,6 +208,8 @@ mod tests {
             UiEvent::StickerPack { pack: 50, result: Err("No".to_string()) },
             UiEvent::Picture { url: url.clone(), max_size: 640, picture: Some(picture) },
             UiEvent::Picture { url, max_size: 640, picture: None },
+            UiEvent::Profile { id: 9_007_199_254_740_993, result: Ok(profile) },
+            UiEvent::Profile { id: 0, result: Err("No".to_string()) },
             UiEvent::Failed { message: "No".to_string() },
         ];
         let mut lines = String::new();

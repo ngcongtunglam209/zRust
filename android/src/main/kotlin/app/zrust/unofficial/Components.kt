@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -111,23 +112,23 @@ fun WideButton(text: String, onClick: () -> Unit, primary: Boolean = false, enab
 
 /** The picture, the symbol, or else the first letter of the name. Decoration: the name beside it says the same. */
 @Composable
-fun Avatar(name: String, symbol: ImageVector? = null, picture: ImageBitmap? = null) {
+fun Avatar(name: String, symbol: ImageVector? = null, picture: ImageBitmap? = null, size: Dp = 40.dp) {
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant),
+        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant),
         contentAlignment = Alignment.Center,
     ) {
         val trimmed = name.trim()
         if (picture != null) {
             Image(picture, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else if (symbol != null || trimmed.isEmpty() || trimmed == UNKNOWN_CONTACT) {
-            Icon(symbol ?: Symbols.person, contentDescription = null)
+            Icon(symbol ?: Symbols.person, contentDescription = null, Modifier.size(size * 0.6f))
         } else {
             // The circle does not grow with the phone's text size, so the letter must not either.
-            val size = with(LocalDensity.current) { 19.dp.toSp() }
+            val letter = with(LocalDensity.current) { (size * 0.475f).toSp() }
             Text(
                 trimmed.substring(0, trimmed.offsetByCodePoints(0, 1)).uppercase(),
-                fontSize = size,
-                lineHeight = size,
+                fontSize = letter,
+                lineHeight = letter,
                 fontWeight = FontWeight.SemiBold,
             )
         }
