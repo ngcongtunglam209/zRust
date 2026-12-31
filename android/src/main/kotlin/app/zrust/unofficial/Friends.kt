@@ -4,14 +4,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -86,10 +81,15 @@ fun FriendsScreen(state: AppState) {
     val list = rememberLazyListState()
     val shown = remember(all, search) { all.filter { titleMatches(it.name, search) } }
     Column(
-        Modifier.screenPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp),
+        Modifier.screenPadding().padding(start = 16.dp, top = 8.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TitleBar(stringResource(R.string.new_chat), state::back)
+        if (all.isNotEmpty()) {
+            SearchField(search, stringResource(R.string.search_friends)) {
+                search = it
+                list.requestScrollToItem(0)
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when {
@@ -106,16 +106,7 @@ fun FriendsScreen(state: AppState) {
                 Text(stringResource(if (error != null) R.string.load_again else R.string.refresh))
             }
         }
-        if (all.isNotEmpty()) {
-            SearchField(search, stringResource(R.string.search_friends)) {
-                search = it
-                list.requestScrollToItem(0)
-            }
-        }
-        LazyColumn(
-            state = list,
-            contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues(),
-        ) {
+        LazyColumn(state = list) {
             items(shown, key = { it.id }) { friend ->
                 FriendRow(friend, state.pictures) { state.openFriend(friend) }
             }

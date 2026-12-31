@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="messages">Tin nhắn</string>
-    <string name="signed_in_as">Đang đăng nhập: %s</string>
     <string name="search">Tìm cuộc trò chuyện</string>
     <string name="no_match">Không có cuộc trò chuyện nào có tên này.</string>
     <string name="loading">Đang tải cuộc trò chuyện</string>
     <string name="unread">chưa đọc</string>
+    <plurals name="unread_count">
+        <item quantity="other">%d cuộc trò chuyện chưa đọc</item>
+    </plurals>
+    <string name="tab_contacts">Danh bạ</string>
+    <string name="tab_me">Cá nhân</string>
     <string name="muted">đã tắt thông báo</string>
     <string name="yesterday">Hôm qua</string>
     <string name="settings">Cài đặt</string>
@@ -40,7 +44,6 @@
     <string name="continue_check">Tiếp tục kiểm tra</string>
 
     <!-- Friends -->
-    <string name="new_chat">Trò chuyện mới</string>
     <string name="open_chat">Mở cuộc trò chuyện</string>
     <string name="search_friends">Tìm bạn bè</string>
     <string name="loading_friends">Đang tải bạn bè…</string>

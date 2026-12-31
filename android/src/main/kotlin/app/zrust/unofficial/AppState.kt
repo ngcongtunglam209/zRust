@@ -110,8 +110,11 @@ class AppState(
     }
 
     fun open(next: Screen) {
+        settings.openRestore(false) // forgets a typed access code
         screen = next
     }
+
+    fun openTab(tab: Tab) = if (tab == Tab.CONTACTS) openFriends() else open(tab.screen)
 
     /** `title` is shown until the name is there. */
     fun openProfile(id: Long, title: String) {

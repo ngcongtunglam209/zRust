@@ -7,7 +7,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -50,6 +60,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun App(state: AppState) {
     Surface(Modifier.fillMaxSize()) {
@@ -64,20 +75,29 @@ fun App(state: AppState) {
                 // Keeps the place in a list while another screen covers it.
                 val places = rememberSaveableStateHolder()
                 BackHandler(state.screen != Screen.INBOX, state::back)
-                places.SaveableStateProvider(state.screen) {
-                    when (state.screen) {
-                        Screen.INBOX -> InboxScreen(state)
-                        Screen.THREAD -> ChatScreen(state)
-                        Screen.MEMBERS -> MembersScreen(state)
-                        Screen.SETTINGS -> SettingsScreen(state)
-                        Screen.PROFILE -> ProfileScreen(state)
-                        Screen.FRIENDS -> FriendsScreen(state)
+                val hasTabs = Tab.entries.any { it.screen == state.screen }
+                Column(if (hasTabs) Modifier.imePadding() else Modifier) {
+                    // The bar already keeps clear of Android's own.
+                    Box(Modifier.weight(1f).then(if (hasTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier)) {
+                        places.SaveableStateProvider(state.screen) {
+                            when (state.screen) {
+                                Screen.INBOX -> InboxScreen(state)
+                                Screen.THREAD -> ChatScreen(state)
+                                Screen.MEMBERS -> MembersScreen(state)
+                                Screen.SETTINGS -> SettingsScreen(state)
+                                Screen.PROFILE -> ProfileScreen(state)
+                                Screen.FRIENDS -> FriendsScreen(state)
+                            }
+                        }
                     }
+                    if (hasTabs && !WindowInsets.isImeVisible) TabBar(state)
                 }
-                // A conversation starts at its newest message each time it is opened, and a profile or the friends at the top.
+                // A conversation starts at its newest message each time it is opened, and a profile or the settings at the top.
                 LaunchedEffect(state.screen) {
                     if (state.screen != Screen.PROFILE) places.removeState(Screen.PROFILE)
-                    if (state.screen == Screen.INBOX) listOf(Screen.THREAD, Screen.FRIENDS).forEach(places::removeState)
+                    if (state.screen == Screen.INBOX) places.removeState(Screen.THREAD)
+                    // Not after a profile, which leads back to the same place.
+                    if (state.screen == Screen.INBOX || state.screen == Screen.FRIENDS) places.removeState(Screen.SETTINGS)
                 }
             }
         }

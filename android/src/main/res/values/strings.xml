@@ -2,11 +2,16 @@
 <resources>
     <string name="app_name" translatable="false">zrust</string>
     <string name="messages">Messages</string>
-    <string name="signed_in_as">Signed in as %s</string>
     <string name="search">Search conversations</string>
     <string name="no_match">No conversation has this name.</string>
     <string name="loading">Loading conversations</string>
     <string name="unread">unread</string>
+    <plurals name="unread_count">
+        <item quantity="one">%d unread conversation</item>
+        <item quantity="other">%d unread conversations</item>
+    </plurals>
+    <string name="tab_contacts">Contacts</string>
+    <string name="tab_me">Me</string>
     <string name="muted">muted</string>
     <string name="yesterday">Yesterday</string>
     <string name="settings">Settings</string>
@@ -41,7 +46,6 @@
     <string name="continue_check">Continue the check</string>
 
     <!-- Friends -->
-    <string name="new_chat">New chat</string>
     <string name="open_chat">Open the chat</string>
     <string name="search_friends">Search friends</string>
     <string name="loading_friends">Loading friends…</string>

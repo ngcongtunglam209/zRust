@@ -2,8 +2,10 @@ package app.zrust.unofficial
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -24,9 +27,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -80,7 +86,6 @@ fun SettingsScreen(state: AppState) {
     }
     BackHandler(onBack = back)
     Column(Modifier.screenPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
-        TitleBar(stringResource(R.string.settings), back)
         // Above the list, because it answers buttons in more than one part of it.
         if (state.status.isNotEmpty() && !confirmLogOut) {
             StatusText(state, Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
@@ -103,17 +108,8 @@ fun SettingsScreen(state: AppState) {
                 WideButton(stringResource(R.string.stay_signed_in), { confirmLogOut = false })
                 return@Column
             }
-            Section(R.string.account)
-            Text(
-                stringResource(R.string.signed_in_as, state.account.orEmpty()),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            WideButton(stringResource(R.string.my_profile), { state.openProfile(OWN_PROFILE, state.account.orEmpty()) })
-            WideButton(
-                stringResource(if (settings.loggingOut) R.string.logging_out else R.string.log_out),
-                { confirmLogOut = true },
-                enabled = !settings.loggingOut,
-            )
+            OwnProfile(state)
+            Title(stringResource(R.string.settings))
             Section(R.string.notifications)
             NotifySettings(state)
             // A switch for "seen" receipts would be a section here; it is not decided.
@@ -130,6 +126,32 @@ fun SettingsScreen(state: AppState) {
             UpdateSettings(state.update)
             Section(R.string.about)
             for (text in listOf(R.string.no_trackers, R.string.contacts, R.string.account_warning)) Text(stringResource(text))
+            Section(R.string.account)
+            WideButton(
+                stringResource(if (settings.loggingOut) R.string.logging_out else R.string.log_out),
+                { confirmLogOut = true },
+                enabled = !settings.loggingOut,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OwnProfile(state: AppState) {
+    val name = state.account.orEmpty()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button) { state.openProfile(OWN_PROFILE, name) }
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(name, size = 56.dp)
+        Column {
+            Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.my_profile), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
         }
     }
 }

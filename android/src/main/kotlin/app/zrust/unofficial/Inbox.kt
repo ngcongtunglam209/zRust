@@ -7,14 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,7 +17,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -38,8 +32,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -104,23 +96,12 @@ fun InboxScreen(state: AppState) {
     val now = remember(inbox.conversations) { ZonedDateTime.now() }
 
     Column(
-        Modifier.screenPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp),
+        Modifier.screenPadding().padding(start = 16.dp, top = 8.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(R.string.messages),
-                Modifier.weight(1f).semantics { heading() },
-                fontSize = 32.sp,
-                lineHeight = 40.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            IconButton(state::openFriends, Modifier.size(48.dp)) {
-                Icon(Symbols.newChat, stringResource(R.string.new_chat))
-            }
-            IconButton({ state.open(Screen.SETTINGS) }, Modifier.size(48.dp)) {
-                Icon(Symbols.settings, stringResource(R.string.settings))
-            }
+        SearchField(search, stringResource(R.string.search)) {
+            search = it
+            list.requestScrollToItem(0)
         }
         val canRefresh = inbox.liveDown || inbox.loadFailed
         if (state.status.isNotEmpty() || canRefresh) {
@@ -137,10 +118,6 @@ fun InboxScreen(state: AppState) {
             }
         }
         SendFailureText(state)
-        SearchField(search, stringResource(R.string.search)) {
-            search = it
-            list.requestScrollToItem(0)
-        }
         if (state.busy && inbox.conversations.isEmpty()) {
             LoadingRows()
             return@Column
@@ -151,11 +128,7 @@ fun InboxScreen(state: AppState) {
         if (shown.isEmpty() && inbox.conversations.isNotEmpty()) {
             Text(stringResource(R.string.no_match))
         }
-        LazyColumn(
-            state = list,
-            // Rows pass behind the navigation bar, and the last one stops above it or the keyboard.
-            contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues(),
-        ) {
+        LazyColumn(state = list) {
             items(shown, key = { "${it.isGroup} ${it.id}" }) {
                 ConversationRow(it, now, state)
             }

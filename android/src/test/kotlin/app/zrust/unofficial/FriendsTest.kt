@@ -36,6 +36,19 @@ class FriendsTest {
     }
 
     @Test
+    fun aTabOpensItsScreenAndLeavingTheSettingsForgetsTheAccessCode() {
+        for (tab in Tab.entries) {
+            state.openTab(tab)
+            assertEquals(tab.screen, state.screen)
+        }
+        assertEquals(listOf("load"), calls)
+        state.settings.openRestore(true)
+        state.settings.code = "123456"
+        state.openTab(Tab.MESSAGES)
+        assertTrue(!state.settings.restoreOpen && state.settings.code.isEmpty())
+    }
+
+    @Test
     fun theListIsAskedForOnlyByTheUserAndSurvivesAFailure() {
         val friends = state.friends
         assertEquals(emptyList<String>(), calls)
