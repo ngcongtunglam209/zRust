@@ -169,7 +169,7 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 
 ### Friends list (`mobile::parse_friends` + `load_friends` and `start_chat` in `src/app_core.rs`)
 
-Untried against Zalo. One request returns every friend, sent only when the user opens the list or taps Retry.
+Untried against Zalo. One request returns every friend, sent only when the user opens the list with none held, or taps its button. The screen is `Friends.kt`.
 
 - Zalo's entries also hold phone numbers, birthdays and last activity. `parse_friends` reads only `userId`, `displayName` and `avatar`; add nothing to `Friend`.
 - The list stays in memory. Only the name of a friend whose chat was started is saved, in `History.names`.
