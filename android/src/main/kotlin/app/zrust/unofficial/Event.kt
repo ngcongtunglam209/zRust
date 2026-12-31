@@ -78,6 +78,8 @@ sealed interface Event {
     data class MembersFailed(val error: String) : Event
     /** Either `profile` or `error` is null. */
     data class Profile(val id: Long, val profile: app.zrust.unofficial.Profile?, val error: String?) : Event
+    /** By name. With an `error` it is the list from before, if there was one. */
+    data class Friends(val friends: List<Friend>, val error: String?) : Event
     /** With an `error` there is only the built-in pack. */
     data class StickerPacks(val packs: List<Int>, val error: String?) : Event
     data class StickerPack(
@@ -98,6 +100,9 @@ data class Sticker(val id: Int, val pack: Int, val kind: Int, val picture: Strin
 
 /** `role` is "Owner", "Admin" or empty. */
 data class Member(val id: Long, val name: String, val role: String)
+
+/** `name` can be "Unknown contact", and `avatar` empty. */
+data class Friend(val id: Long, val name: String, val avatar: String)
 
 /** What a person shares; the rest is empty. */
 data class Profile(
@@ -247,6 +252,12 @@ fun readEvent(json: String, pixels: ByteArray): Event {
             }
             Event.Profile(event.getLong("id"), profile, event.text("error"))
         }
+        "Friends" -> Event.Friends(
+            friends = event.getJSONArray("friends").objects {
+                Friend(it.getLong("id"), it.getString("name"), it.getString("avatar"))
+            },
+            error = event.text("error"),
+        )
         "StickerPacks" -> {
             val packs = event.getJSONArray("packs")
             Event.StickerPacks(List(packs.length()) { packs.getInt(it) }, event.text("error"))

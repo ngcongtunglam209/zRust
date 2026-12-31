@@ -102,6 +102,9 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
             let error = result.as_ref().err();
             json!({ "type": "Profile", "id": id, "profile": result.as_ref().ok(), "error": error })
         }
+        UiEvent::Friends { friends, error } => {
+            json!({ "type": "Friends", "friends": friends, "error": error })
+        }
         UiEvent::StickerPacks { packs, error } => {
             json!({ "type": "StickerPacks", "packs": packs, "error": error })
         }
@@ -139,7 +142,7 @@ mod tests {
     use super::*;
     use crate::{
         app_core::{Conversation, FileInfo, Message, QuoteInfo},
-        mobile::{Choice, GroupMember, GroupMembers, Profile, Sticker},
+        mobile::{Choice, Friend, GroupMember, GroupMembers, Profile, Sticker},
     };
 
     fn message(id: i64, text: &str) -> Message {
@@ -253,6 +256,15 @@ mod tests {
                 result: Ok(("/cache/downloads/1".into(), "Bản thảo.pdf".to_string())),
             },
             UiEvent::DownloadDone { thread_id: 7, id: 6, ts_ms: 8, result: Err("No".to_string()) },
+            UiEvent::Friends {
+                friends: vec![Friend {
+                    id: 9_007_199_254_740_993,
+                    name: "Bạn Thử".to_string(),
+                    avatar: "https://example.com/a.jpg".to_string(),
+                }],
+                error: None,
+            },
+            UiEvent::Friends { friends: Vec::new(), error: Some("No".to_string()) },
         ];
         let mut lines = String::new();
         let mut sizes = Vec::new();

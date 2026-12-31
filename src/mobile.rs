@@ -19,13 +19,17 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::socket::{Frame, OutgoingBody, SocketConfig};
+use crate::{
+    history::MY_CLOUD,
+    socket::{Frame, OutgoingBody, SocketConfig},
+};
 
 const HOST_REGISTER: &str = "https://register.zaloapp.com";
 const HOST_CENTRALIZED: &str = "https://centralized.zaloapp.com";
 const HOST_CHAT_FEMC: &str = "https://fe-mc.chat.zalo.me";
 const HOST_CHAT_PRELOAD: &str = "https://fe-gr-chat.zalo.me";
 const HOST_GROUP_API: &str = "https://group.api.zaloapp.com";
+const HOST_FRIEND: &str = "https://friend.api.zaloapp.com";
 const HOST_TAPI: &str = "https://tapi.api.zaloapp.com";
 const HOST_BACKUP: &str = "https://bkmsg-talk.zaloapp.com";
 const HOST_CLOUD: &str = "https://zcld.chat.zalo.me";
@@ -126,6 +130,14 @@ pub struct GroupMember {
 }
 
 /// A person's profile. Text that is not shared is empty.
+/// Zalo's list also has phone numbers, birthdays and when people were active. Never add those here.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Friend {
+    pub id: i64,
+    pub name: String,
+    pub avatar: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Profile {
     pub name: String,
@@ -814,7 +826,21 @@ impl MobileClient {
         chat: &ChatSession,
         uid: i64,
     ) -> Result<String, String> {
-        Ok(profile_name(&self.chat_profile_data(chat, uid, "120").await?))
+        let name = profile_name(&self.chat_profile_data(chat, uid, "120").await?);
+        Ok(if is_phone_number(name.trim()) { String::new() } else { name })
+    }
+
+    /// All friends, by name. Zalo sends them in one answer.
+    pub async fn chat_friends(&self, chat: &ChatSession) -> Result<Vec<Friend>, String> {
+        let path = "/api/friend/loginfriend";
+        let mut params = Map::new();
+        params.insert("session_key".into(), json!(chat.session_key));
+        params.insert("avatarSize".into(), json!("160"));
+        params.insert("actiontime".into(), json!("1"));
+        params.insert("isSorted".into(), json!("1"));
+        let data = self.chat_plain_get(chat, HOST_FRIEND, path, params, None).await?;
+        log::info!("{}", friends_shape(&data));
+        parse_friends(&data, chat.uid).ok_or_else(|| bad_answer(path, "no list of friends"))
     }
 
     pub async fn chat_profile(&self, chat: &ChatSession, uid: i64) -> Result<Profile, String> {
@@ -1596,6 +1622,51 @@ fn is_phone_number(text: &str) -> bool {
         && text.bytes().all(|byte| byte.is_ascii_digit() || b"+-. ()".contains(&byte))
 }
 
+/// The link, or empty if the picture is not on a Zalo server.
+fn zalo_picture(link: &str) -> String {
+    Some(link.trim().replacen("http://", "https://", 1))
+        .filter(|link| reqwest::Url::parse(link).is_ok_and(|url| is_zalo_url(&url)))
+        .unwrap_or_default()
+}
+
+fn friend_entries(data: &Value) -> Option<&Vec<Value>> {
+    data.get("friends").unwrap_or(data).as_array()
+}
+
+/// `None` if the answer has no list. The user and My Cloud are left out.
+pub fn parse_friends(data: &Value, own_id: i64) -> Option<Vec<Friend>> {
+    let mut seen = HashSet::from([own_id, MY_CLOUD]);
+    let mut friends: Vec<_> = friend_entries(data)?
+        .iter()
+        .filter_map(|entry| {
+            let id = i64_field(entry, &["userId"]).filter(|id| *id > 0 && seen.insert(*id))?;
+            let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or_default().trim();
+            let name = Some(text("displayName")).filter(|name| !name.is_empty() && !is_phone_number(name));
+            Some(Friend {
+                id,
+                name: name.unwrap_or(UNKNOWN_CONTACT).to_string(),
+                avatar: zalo_picture(text("avatar")),
+            })
+        })
+        .collect();
+    friends.sort_by_cached_key(|friend| friend.name.to_lowercase());
+    Some(friends)
+}
+
+/// For the log: how many friends, and the fields of the first one, but no values.
+fn friends_shape(data: &Value) -> String {
+    let entries = friend_entries(data);
+    let first = entries.map_or(Some(data), |entries| entries.first());
+    // A key that is a number could be an ID.
+    let keys: Vec<_> = first
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|first| first.keys())
+        .filter(|key| key.parse::<i64>().is_err())
+        .collect();
+    format!("Friends answer: count={:?} keys={keys:?}", entries.map(Vec::len))
+}
+
 /// `None` without a name, as every account has one.
 fn parse_profile(data: &Value, is_self: bool) -> Option<Profile> {
     let profile = data.get("profile").unwrap_or(data);
@@ -1605,11 +1676,7 @@ fn parse_profile(data: &Value, is_self: bool) -> Option<Profile> {
         if text.eq_ignore_ascii_case("null") { String::new() } else { text.to_string() }
     };
     let first = |keys: [&str; 2]| keys.map(text).into_iter().find(|text| !text.is_empty());
-    let picture = |key: &str| {
-        Some(text(key).replacen("http://", "https://", 1))
-            .filter(|link| reqwest::Url::parse(link).is_ok_and(|url| is_zalo_url(&url)))
-            .unwrap_or_default()
-    };
+    let picture = |key: &str| zalo_picture(&text(key));
     let number = |key: &str| i64_field(profile, &[key]);
     Some(Profile {
         name: Some(profile_name(data).trim().to_string()).filter(|name| !name.is_empty())?,
@@ -3638,6 +3705,56 @@ mod tests {
         let encrypted = encrypt_params(&params, &zcid).unwrap();
         let decoded = decode_chat_data(Value::String(encrypted), &zcid).unwrap();
         assert_eq!(decoded.pointer("/msg/0/hello").and_then(Value::as_str), Some("world"));
+    }
+
+    #[test]
+    fn friends_keep_only_their_name_and_picture() {
+        let personal = json!({
+            "userId": "7", "displayName": " Bạn Thử ", "avatar": "http://s160-ava-talk.zadn.vn/a.jpg",
+            "phoneNumber": "84900000001", "username": "84900000002", "uname": "madeup", "dob": 946684800,
+            "sdob": "01/02/2000", "gender": 1, "lastActionTime": 1900000000123i64, "isActive": 1,
+            "globalId": "MADEUPGLOBAL",
+        });
+        let list = json!([
+            personal,
+            { "userId": 8, "displayName": "+84 900 000 003", "avatar": "https://example.com/b.jpg" },
+            { "userId": 9, "displayName": "an ví dụ" },
+            { "userId": 9, "displayName": "Twice" },
+            { "userId": 1, "displayName": "The user" },
+            { "userId": MY_CLOUD, "displayName": "My Cloud" },
+            { "displayName": "No ID" },
+        ]);
+        let friend = |id, name: &str, avatar: &str| Friend { id, name: name.to_string(), avatar: avatar.to_string() };
+        let expected = vec![
+            friend(9, "an ví dụ", ""),
+            friend(7, "Bạn Thử", "https://s160-ava-talk.zadn.vn/a.jpg"),
+            friend(8, UNKNOWN_CONTACT, ""),
+        ];
+        let friends = parse_friends(&list, 1).unwrap();
+        assert_eq!(friends, expected);
+        assert_eq!(parse_friends(&json!({ "friends": list }), 1), Some(expected));
+        assert_eq!(parse_friends(&json!([]), 1), Some(Vec::new()));
+        assert_eq!(parse_friends(&json!({ "7": {} }), 1), None);
+
+        // Nor does anything else reach the interface, the disk or the log.
+        let event = crate::events::encode(crate::app_core::UiEvent::Friends { friends: friends.clone(), error: None }).0;
+        let mut history = crate::history::History::default();
+        for friend in &friends {
+            history.keep_name(friend);
+        }
+        let saved = serde_json::to_string(&history).unwrap();
+        let shape = friends_shape(&list);
+        assert!(event.contains("Bạn Thử") && saved.contains("Bạn Thử") && !shape.contains("Bạn Thử"), "{shape}");
+        for (key, value) in personal.as_object().unwrap() {
+            if !["userId", "displayName", "avatar", "gender", "isActive"].contains(&key.as_str()) {
+                let value = value_to_string(value).unwrap();
+                assert!(![&event, &saved, &shape].iter().any(|text| text.contains(&value)), "{key}");
+            }
+            assert!(shape.contains(key.as_str()), "{key}");
+            assert!(key == "avatar" || !event.contains(&format!("\"{key}\"")) && !saved.contains(&format!("\"{key}\"")), "{key}");
+        }
+        assert!(!saved.contains("zadn.vn") && !saved.contains(UNKNOWN_CONTACT) && !saved.contains("0000003"));
+        assert_eq!(friends_shape(&json!({ "7": {}, "code": 1 })), "Friends answer: count=None keys=[\"code\"]");
     }
 
     #[test]

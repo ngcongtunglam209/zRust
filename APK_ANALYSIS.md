@@ -629,6 +629,67 @@ The hosts of other people's files are not known. The user's own files were on
 `f2001-zfcloud.zdn.vn` and, when uploaded as a video, on `f2000-zvc.dlmd.me`, so videos from other
 people are probably on `*.dlmd.me`. ZolaKit names `*.dlmd.me` for voice messages too.
 
+### Friends list and the first message to a friend (read from the APK, 2026-12-31)
+
+Nothing here has been tried. zrust sends the request to `friend.api.zaloapp.com` only, when the user
+opens the list, and `parse_friends` reads `userId`, `displayName` and `avatar`. The log line
+`Friends answer:` tells the number of friends and the fields of the first one, without values.
+
+The request (`oxv.G1`, called by `alw.f`):
+
+- `GET /api/friend/loginfriend` with `avatarSize` 160, `actiontime` 1 and `isSorted` 1. There is no
+  page, count or "changed since" field: one answer holds every friend.
+- The server address built into the APK is `https://friend.talk.zing.vn`, but the app prefers one from
+  its `service_map` table. ZolaKit takes `https://friend.api.zaloapp.com` from the iOS app and sends
+  the same request there, with `avtSize` and `type` added. That host passes `is_zalo_url`; the other
+  does not, so it must not get the session key.
+- ZolaKit encrypts the request like zrust's other chat requests and decrypts the answer with `zcid`.
+  `data` is the array itself in the APK; ZolaKit also accepts it under `friends`.
+- The app asks at most once a day. Every eighth time it loads the whole list this way. The other times
+  it asks the socket for the IDs only (command 392, sub-command 1, no body), then for the profiles it
+  lacks (394, sub-command 1). zrust does not need these.
+
+What an entry carries (`alw.z`, and `alw.A` for command 394):
+
+| Field | What it is | Personal beyond name and picture |
+| --- | --- | --- |
+| `userId` | account ID, the same as in chats | no |
+| `displayName` | name | no |
+| `avatar`, `avt_version` | picture address | no |
+| `phoneNumber` | phone number; the app counts how many entries have one | **yes, never leaves the parser** |
+| `username`, `uname` | user name; it can be a phone number, as in profiles | **yes, treat as a phone number** |
+| `lastActionTime`, `isActive` | when they were last active | **yes** |
+| `dob`, `sdob` | birthday | **yes** |
+| `gender` | gender | **yes** |
+| `globalId` | another ID of the account | **yes** |
+| `lastUpdateTime`, `profile_stt` | time of the last change, a state; the app can leave out friends with state 2, meaning not known | not needed |
+| `account_type`, `business_account`, `zstyle` | business details, profile decoration | not needed |
+
+`isFr` and `isValid` are only checked in the answer to 394. A `displayName` could also be a phone number.
+
+The first message:
+
+- The user ID is enough, as far as the code shows. The header of command 113 holds the recipient's ID,
+  and the body (`oxv.B3`) has no field for a new conversation. ZolaKit builds a first message the same
+  way. No command that creates a one-to-one conversation was found. The code that calls `B3` was not
+  readable, so this is not proven.
+- The app has a friend check (command 378), but the callers seen are on other screens, such as inviting
+  people to a group.
+- It shows a warning above an empty chat with someone who is not a friend, and has texts about a limit
+  on replies to strangers. A friend who has removed the user may count as one. The error code for a
+  refused message is not known.
+
+What it reveals:
+
+- To Zalo: that this session loaded its friend list, which the official app does by itself. The request
+  names no friend. `actiontime` 1 probably asks for the times of last activity; whether Zalo accepts the
+  request without it is not known.
+- To friends: nothing was found that would tell them. The request has no field for being online or for
+  viewing a profile.
+- Do not ask for a profile per friend to fill the list. The app's own profile request (command 151)
+  carries where the profile was opened from. The list already has the names and pictures.
+- A picture loads from Zalo's picture servers, which then see which one was asked for, as with chats.
+
 ### Backup of the official app (read from the APK, 2026-12-31)
 
 A restore of a real backup worked on the phone (`encrypted_version` 1, `encrypt_type` 4, no hidden

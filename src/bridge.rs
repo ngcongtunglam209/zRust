@@ -184,6 +184,8 @@ commands! {
         core => core.load_members(group_id)
     }
     Java_app_zrust_unofficial_RustCore_loadProfile(id: long) { core => core.load_profile(id) }
+    Java_app_zrust_unofficial_RustCore_loadFriends() { core => core.load_friends() }
+    Java_app_zrust_unofficial_RustCore_startChat(id: long) -> jboolean { core => core.start_chat(id) }
     Java_app_zrust_unofficial_RustCore_loadOlder(thread_id: long, is_group: flag) -> jboolean {
         core => core.load_older(thread_id, is_group)
     }

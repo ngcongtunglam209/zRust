@@ -89,6 +89,8 @@ class EventTest {
             listOf(Event.Profile(9_007_199_254_740_993, profile, null), Event.Profile(0, null, "No")),
             all<Event.Profile>(),
         )
+        val friend = Friend(9_007_199_254_740_993, "Bạn Thử", "https://example.com/a.jpg")
+        assertEquals(listOf(Event.Friends(listOf(friend), null), Event.Friends(emptyList(), "No")), all<Event.Friends>())
         val (loaded, failed) = all<Event.Picture>()
         assertEquals(listOf(1, 2, 640), listOf(loaded.picture!!.width, loaded.picture.height, loaded.maxSize))
         assertNull(failed.picture)

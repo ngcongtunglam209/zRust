@@ -34,3 +34,5 @@
 {"id":6,"received":262144,"thread_id":7,"total":5000000000,"ts_ms":8,"type":"DownloadProgress"}
 {"error":null,"id":6,"name":"Bản thảo.pdf","path":"/cache/downloads/1","thread_id":7,"ts_ms":8,"type":"DownloadDone"}
 {"error":"No","id":6,"name":null,"path":null,"thread_id":7,"ts_ms":8,"type":"DownloadDone"}
+{"error":null,"friends":[{"avatar":"https://example.com/a.jpg","id":9007199254740993,"name":"Bạn Thử"}],"type":"Friends"}
+{"error":"No","friends":[],"type":"Friends"}

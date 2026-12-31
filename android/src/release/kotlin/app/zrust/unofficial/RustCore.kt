@@ -31,6 +31,8 @@ object RustCore : Core {
     external override fun restoreBackup(code: String)
     external override fun markOpened(threadId: Long)
     external override fun loadProfile(id: Long)
+    external override fun loadFriends()
+    external override fun startChat(id: Long): Boolean
     external override fun loadMembers(groupId: Long): Boolean
     external override fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
     external override fun download(threadId: Long, id: Long, tsMs: Long): Boolean

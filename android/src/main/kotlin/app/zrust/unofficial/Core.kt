@@ -37,6 +37,15 @@ interface Core {
     /** Answered by an `Event.Profile` with the same ID. `OWN_PROFILE` is the user's own. */
     fun loadProfile(id: Long)
 
+    /** Answered by an `Event.Friends`. Only when the user opens the list or tries again. */
+    fun loadFriends()
+
+    /**
+     * Call before opening a conversation with someone from the last `Event.Friends` who has none yet, so
+     * that it gets a title. It sends nothing. `false` for anyone else.
+     */
+    fun startChat(id: Long): Boolean
+
     // `false` means refused, and then no event follows.
     fun loadMembers(groupId: Long): Boolean
     fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
