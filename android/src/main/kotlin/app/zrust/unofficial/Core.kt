@@ -40,7 +40,9 @@ interface Core {
     // `false` means refused, and then no event follows.
     fun loadMembers(groupId: Long): Boolean
     fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
-    fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean
+
+    /** `replyTo` is the ID of a message with `canReply`, or 0. */
+    fun sendText(threadId: Long, isGroup: Boolean, text: String, replyTo: Long = 0): Boolean
 
     /** For a message with a `file`. One at a time; `Event.DownloadDone` follows unless it is cancelled. */
     fun download(threadId: Long, id: Long, tsMs: Long): Boolean

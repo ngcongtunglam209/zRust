@@ -114,6 +114,7 @@ fun ChatScreen(state: AppState) {
         SaveQuestion(state.downloads)
         SendFailureText(state)
         Attachment(state, thread)
+        ReplyStrip(state.chat, thread)
         MessageBox(state, thread.id)
         if (state.stickers.open) StickerPanel(state)
     }
@@ -292,20 +293,23 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
         copy(context, message.text)
         copied = true
     }
+    val hasMenu = message.canReply || message.canRecall
     // Without the menu there is only one thing to do.
-    val onHold: (() -> Unit)? = if (message.canRecall) ({ menu = true }) else copyText.takeUnless { onlyPicture }
+    val onHold: (() -> Unit)? = if (hasMenu) ({ menu = true }) else copyText.takeUnless { onlyPicture }
     val copyOrOpen = if (onHold == null) {
         Modifier
     } else {
         Modifier.combinedClickable(
-            onLongClickLabel = stringResource(if (message.canRecall) R.string.message_options else R.string.copy),
+            onLongClickLabel = stringResource(if (hasMenu) R.string.message_options else R.string.copy),
             onLongClick = onHold,
             onClickLabel = if (message.link.isEmpty()) null else stringResource(R.string.show_link),
             onClick = { if (message.link.isNotEmpty()) onLink(message.link) },
         )
     }
+    val quote = message.quote
+    val quoted = quote?.let { stringResource(R.string.reply_to, quoteSender(it), it.text) }.orEmpty()
     // TalkBack users cannot see on which side a message is. A picture or file keeps its own description.
-    val spoken = listOf(message.sender, spoken(message, message.text), time).filter { it.isNotEmpty() }.joinToString()
+    val spoken = listOf(message.sender, spoken(message, message.text), quoted, time).filter { it.isNotEmpty() }.joinToString()
     val asOne = if (message.picture.isEmpty() && message.file == null) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
     Box(modifier) {
         Column(
@@ -328,6 +332,13 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (quote != null) {
+                QuoteText(
+                    quoteSender(quote),
+                    quote.text,
+                    Modifier.background(colors.surface, RoundedCornerShape(8.dp)).padding(8.dp),
+                )
+            }
             if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures, onHold)
             if (message.file != null) FileRow(message, message.file, state)
             val textColor = if (message.fromMe) colors.onSecondaryContainer else colors.onSurface
@@ -348,17 +359,26 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
             }
         }
         // A notice from Zalo can recall the message while one of these is open.
-        DropdownMenu(menu && message.canRecall, { menu = false }) {
+        DropdownMenu(menu && hasMenu, { menu = false }) {
+            if (message.canReply) {
+                DropdownMenuItem({ Text(stringResource(R.string.reply)) }, {
+                    menu = false
+                    state.stickers.close()
+                    state.chat.reply(message)
+                })
+            }
             if (!onlyPicture) {
                 DropdownMenuItem({ Text(stringResource(R.string.copy)) }, {
                     menu = false
                     copyText()
                 })
             }
-            DropdownMenuItem({ Text(stringResource(R.string.recall)) }, {
-                menu = false
-                asking = true
-            }, enabled = !state.chat.isBusy)
+            if (message.canRecall) {
+                DropdownMenuItem({ Text(stringResource(R.string.recall)) }, {
+                    menu = false
+                    asking = true
+                }, enabled = !state.chat.isBusy)
+            }
         }
     }
     if (asking && message.canRecall) {
@@ -366,6 +386,39 @@ private fun Bubble(message: Message, state: AppState, onLink: (String) -> Unit, 
             asking = false
             state.chat.recall(message)
         }
+    }
+}
+
+@Composable
+private fun quoteSender(quote: Quote) = if (quote.fromMe) stringResource(R.string.you) else quote.sender
+
+@Composable
+private fun QuoteText(sender: String, text: String, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier) {
+        if (sender.isNotEmpty()) {
+            Text(
+                sender,
+                color = colors.primary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(text, color = colors.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The message that the draft replies to. */
+@Composable
+private fun ReplyStrip(chat: ChatState, thread: Conversation) {
+    val message = chat.replyTo ?: return
+    val sender = if (message.fromMe) stringResource(R.string.you) else message.sender.ifEmpty { thread.title }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        QuoteText(stringResource(R.string.replying_to, sender), message.text, Modifier.weight(1f).padding(horizontal = 4.dp))
+        IconButton({ chat.reply(null) }, Modifier.size(48.dp)) { Icon(Symbols.close, stringResource(R.string.cancel_reply)) }
     }
 }
 
@@ -427,8 +480,8 @@ private fun MessageBox(state: AppState, threadId: Long) {
     val focus = LocalFocusManager.current
     val draft = chat.draft(threadId)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-        // Text needs the width, and only one message is sent at a time.
-        if (draft.text.isBlank() && !chat.isBusy) {
+        // Text needs the width, only one message is sent at a time, and only text can be a reply.
+        if (draft.text.isBlank() && !chat.isBusy && chat.replyTo == null) {
             Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 AttachButton(state.attach) {
                     focus.clearFocus()

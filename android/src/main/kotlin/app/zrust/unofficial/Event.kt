@@ -147,7 +147,13 @@ data class Message(
     val file: FileInfo? = null,
     /** The user's own, and of a kind that Zalo can take back. */
     val canRecall: Boolean = false,
+    val canReply: Boolean = false,
+    /** What this message replies to. */
+    val quote: Quote? = null,
 )
+
+/** `sender` can be empty. `text` is short, and for anything but text only its kind. */
+data class Quote(val sender: String, val text: String, val fromMe: Boolean)
 
 /** The sender chose all of it. `size` is in bytes, 0 if unknown. */
 data class FileInfo(val name: String, val size: Long, val video: Boolean)
@@ -289,6 +295,8 @@ private fun message(json: JSONObject) = Message(
     sending = json.getBoolean("sending"),
     file = json.optJSONObject("file")?.run { FileInfo(getString("name"), getLong("size"), getBoolean("video")) },
     canRecall = json.getBoolean("can_recall"),
+    canReply = json.getBoolean("can_reply"),
+    quote = json.optJSONObject("quote")?.run { Quote(getString("sender"), getString("text"), getBoolean("from_me")) },
 )
 
 private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)

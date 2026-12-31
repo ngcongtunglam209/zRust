@@ -35,7 +35,7 @@ object RustCore : Core {
     external override fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
     external override fun download(threadId: Long, id: Long, tsMs: Long): Boolean
     external override fun cancelDownload()
-    external override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean
+    external override fun sendText(threadId: Long, isGroup: Boolean, text: String, replyTo: Long): Boolean
     external override fun sendPhoto(threadId: Long, isGroup: Boolean, path: String): Boolean
     external override fun sendFile(threadId: Long, isGroup: Boolean, path: String, name: String): Boolean
     external override fun sendVideo(

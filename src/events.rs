@@ -138,7 +138,7 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
 mod tests {
     use super::*;
     use crate::{
-        app_core::{Conversation, FileInfo, Message},
+        app_core::{Conversation, FileInfo, Message, QuoteInfo},
         mobile::{Choice, GroupMember, GroupMembers, Profile, Sticker},
     };
 
@@ -154,6 +154,8 @@ mod tests {
             from_me: false,
             sending: id == 0,
             can_recall: id == 5,
+            can_reply: id == 5,
+            quote: None,
         }
     }
 
@@ -167,7 +169,8 @@ mod tests {
             avatar_url: "https://example.com/1.jpg".to_string(),
         };
         let file = FileInfo { name: "Bản thảo.pdf".to_string(), size: 5_000_000_000, video: false };
-        let with_file = Message { file: Some(file), ..message(6, "[File]") };
+        let quote = QuoteInfo { sender: "An Ví Dụ".to_string(), text: "[Photo]".to_string(), from_me: true };
+        let with_file = Message { file: Some(file), quote: Some(quote), ..message(6, "[File]") };
         let conversation = Conversation {
             id: 9_007_199_254_740_993, // does not fit a double
             is_group: true,

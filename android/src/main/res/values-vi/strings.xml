@@ -129,6 +129,9 @@
     <string name="copy">Sao chép</string>
     <string name="copied">Đã sao chép</string>
     <string name="message_options">hiện lựa chọn</string>
+    <string name="reply_to">trả lời %1$s: %2$s</string>
+    <string name="replying_to">Đang trả lời %s</string>
+    <string name="cancel_reply">Không trả lời tin nhắn này nữa</string>
     <string name="recall">Thu hồi</string>
     <string name="recalling">Đang thu hồi…</string>
     <string name="recall_question">Thu hồi tin nhắn này?</string>

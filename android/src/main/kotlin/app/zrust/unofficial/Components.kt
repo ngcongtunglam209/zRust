@@ -54,6 +54,7 @@ object Symbols {
     val sticker = symbol("M 12 21 A 9 9 0 1 0 12 3 A 9 9 0 1 0 12 21 M 9 9 L 9 11 M 15 9 L 15 11 M 8 14.5 A 4.6 4.6 0 0 0 16 14.5")
     val file = symbol("M 6 3 L 14 3 L 19 8 L 19 21 L 6 21 Z M 14 3 L 14 8 L 19 8")
     val video = symbol("M 3 6 L 15 6 L 15 18 L 3 18 Z M 15 11 L 21 7.5 L 21 16.5 L 15 13")
+    val close = symbol("M 6 6 L 18 18 M 18 6 L 6 18")
     val back = symbol("M 20 12 L 5 12 M 11 6 L 5 12 L 11 18")
 
     fun symbol(path: String) = ImageVector.Builder(

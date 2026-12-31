@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -41,6 +42,12 @@ class ChatState(private val core: Core) {
     /** Unsent text by conversation, in memory only. */
     private val drafts = HashMap<Long, TextFieldState>()
 
+    /** The ID of the message that the draft replies to, by conversation. */
+    private val replies = mutableStateMapOf<Long, Long>()
+
+    /** The one that the text being sent replies to. */
+    private var replying: Long? = null
+
     fun draft(threadId: Long) = drafts.getOrPut(threadId) { TextFieldState() }
 
     fun open(conversation: Conversation) {
@@ -48,6 +55,14 @@ class ChatState(private val core: Core) {
         olderFailed = false
         olderDone = false
         if (failure?.threadId != conversation.id) failure = null
+    }
+
+    /** What the draft of the open conversation replies to. Null as well once that is recalled. */
+    val replyTo get() = open?.run { messages.find { it.id == replies[id] && it.canReply } }
+
+    fun reply(message: Message?) {
+        val thread = open ?: return
+        if (message == null) replies.remove(thread.id) else replies[thread.id] = message.id
     }
 
     fun loadOlder() {
@@ -62,8 +77,11 @@ class ChatState(private val core: Core) {
     fun send() {
         val thread = open ?: return
         val draft = draft(thread.id)
-        if (core.sendText(thread.id, thread.isGroup, draft.text.toString())) {
+        val original = replyTo?.id
+        if (core.sendText(thread.id, thread.isGroup, draft.text.toString(), original ?: 0)) {
             draft.clearText()
+            replies.remove(thread.id)
+            replying = original
             failure = null
         }
     }
@@ -117,6 +135,9 @@ class ChatState(private val core: Core) {
             is Event.SendDone -> {
                 sending = false
                 uploaded = null
+                // Unless the user chose another message meanwhile.
+                if (event.error != null) replying?.let { replies.putIfAbsent(event.threadId, it) }
+                replying = null
                 notSent(event, conversations.find { it.id == event.threadId }?.title.orEmpty())
             }
             is Event.RecallDone -> {
@@ -143,6 +164,8 @@ class ChatState(private val core: Core) {
                 uploaded = null
                 failure = null
                 drafts.clear()
+                replies.clear()
+                replying = null
             }
             else -> {}
         }

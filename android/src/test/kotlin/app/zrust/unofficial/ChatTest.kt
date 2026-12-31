@@ -12,8 +12,8 @@ class ChatTest {
     private val calls = mutableListOf<String>()
     private var refuses = false
     private val core = object : Core by FakeCore() {
-        override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean {
-            calls.add("send $threadId $text")
+        override fun sendText(threadId: Long, isGroup: Boolean, text: String, replyTo: Long): Boolean {
+            calls.add("send $threadId $text" + if (replyTo == 0L) "" else " to $replyTo")
             return !refuses
         }
         override fun loadOlder(threadId: Long, isGroup: Boolean) = calls.add("older $threadId")
@@ -92,6 +92,36 @@ class ChatTest {
         reply("ba")
         assertEquals("", chat.draft(2).text.toString())
         assertEquals(listOf("send 2 một", "send 2 hai"), calls) // never again by itself
+    }
+
+    @Test
+    fun aReplyKeepsItsTargetUntilItIsSentOrTheTargetIsRecalled() {
+        fun show(vararg shown: Message) = state.onEvent(Event.Inbox(listOf(thread(1).copy(messages = shown.toList()), thread(2))))
+        val first = message(5).copy(canReply = true)
+        val second = message(6).copy(canReply = true)
+        show(first, second)
+        chat.reply(first)
+        send()
+        assertNull(chat.replyTo)
+        state.onEvent(Event.SendDone(1, "Chào", "No"))
+        assertEquals(first, chat.replyTo)
+        state.openThread(state.inbox.conversations[1])
+        assertNull(chat.replyTo)
+        state.openThread(state.inbox.conversations[0])
+
+        send()
+        chat.reply(second)
+        state.onEvent(Event.SendDone(1, "Chào", "No"))
+        assertEquals(second, chat.replyTo) // chosen meanwhile
+        show(first, message(6).copy(text = "Message recalled"))
+        assertNull(chat.replyTo)
+        send()
+        state.onEvent(Event.SendDone(1, "Chào", null))
+        assertNull(chat.replyTo)
+        chat.reply(first)
+        chat.reply(null)
+        assertNull(chat.replyTo)
+        assertEquals(listOf("send 1 Chào to 5", "send 1 Chào to 5", "send 1 Chào"), calls)
     }
 
     @Test
