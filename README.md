@@ -49,7 +49,7 @@ Display:
 
 ## What does not work
 
-- Notifications, or anything else while the app is in the background.
+- Notifications, or anything else while the app is in the background. The [Kotlin interface](#kotlin-interface-in-progress) can do this, but it has not been tried with Zalo.
 - Sending voice.
 - Sending photos, videos, files and stickers. Only the [Kotlin interface](#kotlin-interface-in-progress) has buttons for these, and none of it has been tried with Zalo.
 - Opening links, files, voice and video.
@@ -98,6 +98,14 @@ Install it on a phone with USB debugging turned on:
 ### Kotlin interface (in progress)
 
 `android/` holds a new interface for zrust, written in Kotlin with Jetpack Compose on top of the same Rust core. So far it has every screen of the Slint interface, and can also send photos, videos, files and stickers, but it has not been tried on a phone or with Zalo yet. The build above still makes the app with the Slint interface.
+
+It can also notify you of new messages. This is off until you turn it on in the Account screen, because zrust then stays connected to Zalo all the time:
+
+- It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
+- A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
+- There is no Google push service. After a restart of the phone, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
+- Conversations muted in Zalo still notify here, and with Zalo's own app on the same phone each message is announced twice.
+- No receipts are sent, and a tap opens zrust, not the conversation.
 
 It needs the same tools and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
 

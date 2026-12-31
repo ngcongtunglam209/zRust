@@ -63,6 +63,17 @@
     <string name="log_out_and_delete">Đăng xuất và xóa tin nhắn đã lưu</string>
     <string name="stay_signed_in">Không đăng xuất</string>
 
+    <!-- Notifications -->
+    <string name="notify_on">Báo khi có tin nhắn mới</string>
+    <string name="notify_note">Khi bật, zrust giữ kết nối cả khi bạn không mở ứng dụng. Việc này tốn pin hơn, luôn hiện một thông báo cố định, và bạn bè có thể thấy bạn trực tuyến cả ngày.</string>
+    <string name="notify_blocked">Android đang chặn thông báo của zrust. Hãy cho phép trong phần cài đặt của điện thoại rồi quay lại đây.</string>
+    <string name="notify_hide">Ẩn người gửi và nội dung</string>
+    <string name="notify_hide_note">Khi bật, thông báo chỉ ghi \"Tin nhắn mới\". Nếu không, màn hình khóa cũng có thể hiện các nội dung này, tùy cài đặt của điện thoại.</string>
+    <string name="new_message">Tin nhắn mới</string>
+    <string name="waiting_channel">Kết nối nền</string>
+    <string name="waiting">Đang chờ tin nhắn mới</string>
+    <string name="waiting_offline">Chưa kết nối được với Zalo. Đang thử lại…</string>
+
     <!-- Conversation -->
     <string name="today">Hôm nay</string>
     <string name="see_members">Xem thành viên</string>

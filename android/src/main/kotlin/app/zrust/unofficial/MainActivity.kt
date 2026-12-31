@@ -20,10 +20,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 class ZrustApp : Application() {
+    val notifier by lazy { Notifier(this) }
     val state by lazy {
         val main = Handler(mainLooper)
         attachFolder(this).deleteRecursively() // left if the process ended while sending
-        AppState(createCore()).apply { start(filesDir.path) { main.post(it) } }
+        AppState(createCore(), notifier).apply { start(filesDir.path) { main.post(it) } }
     }
 }
 
@@ -38,13 +39,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        state.core.setVisible(true)
+        state.setVisible(true)
     }
 
     override fun onStop() {
         super.onStop()
-        // Turning the phone also stops the activity, and must not close the chat connection.
-        if (!isChangingConfigurations) state.core.setVisible(false)
+        // Turning the phone also stops the activity, and is not leaving the app.
+        if (!isChangingConfigurations) state.setVisible(false)
     }
 }
 

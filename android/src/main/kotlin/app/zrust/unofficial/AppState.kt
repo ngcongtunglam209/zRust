@@ -10,7 +10,7 @@ enum class Screen { INBOX, THREAD, MEMBERS, ACCOUNT }
  * What the screens show. It lives as long as the process, because the core cannot be asked for its
  * state again, and an activity can come and go. Use it on the main thread only.
  */
-class AppState(val core: Core) {
+class AppState(val core: Core, notifier: Notifier? = null) {
     /** The storage could not be used, so nothing else works. */
     var startFailed by mutableStateOf(false)
         private set
@@ -37,6 +37,8 @@ class AppState(val core: Core) {
     val pictures = PictureState(core)
     val attach = AttachState()
     val stickers = StickerState(core)
+    val notify = NotifyState(notifier)
+    private var visible = false
 
     /** `post` must run its argument later, on the main thread, in order. */
     fun start(dataDir: String, post: (() -> Unit) -> Unit) {
@@ -72,6 +74,20 @@ class AppState(val core: Core) {
         signIn.onEvent(event)
         members.onEvent(event)
         accountPage.onEvent(event)
+        notify.onEvent(event, ::isOnScreen)
+    }
+
+    fun setVisible(on: Boolean) {
+        visible = on
+        core.setVisible(on)
+        if (on) notify.refresh(account != null)
+    }
+
+    /** The user sees new messages of this conversation without a notification. */
+    private fun isOnScreen(id: Long) = visible && when (screen) {
+        Screen.INBOX -> true
+        Screen.THREAD, Screen.MEMBERS -> chat.open?.id == id
+        Screen.ACCOUNT -> false
     }
 
     fun open(next: Screen) {
@@ -89,6 +105,7 @@ class AppState(val core: Core) {
     fun markOpened(id: Long) {
         inbox.change(id) { it.copy(unread = false) }
         core.markOpened(id)
+        notify.opened(id)
     }
 
     /** What the Back button does on every screen but the inbox. */

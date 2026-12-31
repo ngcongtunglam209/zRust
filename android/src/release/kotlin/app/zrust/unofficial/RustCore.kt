@@ -14,6 +14,7 @@ object RustCore : Core {
     private external fun startCore(dataDir: String, listener: CoreListener): String?
     external override fun restoreSession(): String?
     external override fun setVisible(visible: Boolean)
+    external override fun setStayConnected(on: Boolean)
     external override fun signIn(phone: String, password: String)
     external override fun toggleChoice(index: Int)
     external override fun answerQuestion(phone: String, password: String)

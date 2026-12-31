@@ -103,6 +103,7 @@ fun AccountScreen(state: AppState) {
             if (state.status.isNotEmpty()) {
                 StatusText(state, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
+            NotifySettings(state)
             if (account.restoreOpen) Restore(state)
             WideButton(
                 stringResource(if (account.restoreOpen) R.string.cancel_restore else R.string.restore_backup),

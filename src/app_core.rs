@@ -16,7 +16,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{
     runtime::Runtime,
@@ -56,11 +56,24 @@ struct Outgoing {
     reply: oneshot::Sender<Result<(), String>>,
 }
 
-/// The chat socket is open only while both are true.
+/// Most often that the inbox reloads while the app is not on screen, to spare the battery.
+const HIDDEN_RELOAD_GAP: Duration = Duration::from_secs(15);
+/// The app was away for so long that the chat socket may be dead without a sign of it.
+const LONG_AWAY: Duration = Duration::from_secs(60);
+
+/// Decides whether the chat socket is open.
 #[derive(Default)]
 struct Live {
     visible: bool,
+    /// Also while the app is not on screen, for notifications.
+    stay_connected: bool,
     signed_in: bool,
+}
+
+impl Live {
+    fn wanted(&self) -> bool {
+        self.signed_in && (self.visible || self.stay_connected)
+    }
 }
 
 #[derive(Clone)]
@@ -956,7 +969,7 @@ fn crashed(task: &str, error: &tokio::task::JoinError) -> String {
     "Something went wrong in zrust. Try again.".to_string()
 }
 
-/// Keeps the chat socket open while the app is on screen, reconnecting with growing delays.
+/// Keeps the chat socket open while `Live` wants it, reconnecting with growing delays.
 async fn keep_live(core: Arc<Core>) {
     // Two of these without "ended" between them mean two sockets, which Zalo does not allow.
     log::info!("Live updates task started");
@@ -973,6 +986,11 @@ async fn keep_live(core: Arc<Core>) {
             Err(error) = run_live(&core, failures) => error,
             _ = wait_live(&mut live, false) => {
                 log::info!("Live updates closed with the screen or the log-out");
+                failures = 0;
+                continue;
+            }
+            _ = back_after_long(LIVE.subscribe(), LONG_AWAY) => {
+                log::info!("Live updates start again with the screen");
                 failures = 0;
                 continue;
             }
@@ -997,6 +1015,7 @@ async fn keep_live(core: Arc<Core>) {
         tokio::select! {
             _ = sleep(Duration::from_secs(delay)) => {}
             _ = wait_live(&mut live, false) => failures = 0,
+            _ = back_after_long(LIVE.subscribe(), Duration::ZERO) => failures = 0,
         }
     }
 }
@@ -1006,10 +1025,39 @@ pub fn set_visible(visible: bool) {
     LIVE.send_modify(|live| live.visible = visible);
 }
 
+/// Whether the chat socket stays open when the app is not on screen.
+pub fn set_stay_connected(on: bool) {
+    LIVE.send_modify(|live| live.stay_connected = on);
+}
+
 async fn wait_live(live: &mut watch::Receiver<Live>, wanted: bool) {
-    let _ = live
-        .wait_for(|live| (live.visible && live.signed_in) == wanted)
-        .await;
+    let _ = live.wait_for(|live| live.wanted() == wanted).await;
+}
+
+/// Ends when the app comes back on screen after being away for at least `away`.
+async fn back_after_long(mut live: watch::Receiver<Live>, away: Duration) {
+    loop {
+        let _ = live.wait_for(|live| !live.visible).await;
+        // Not `Instant`, which stands still while the phone sleeps.
+        let left = SystemTime::now();
+        let _ = live.wait_for(|live| live.visible).await;
+        if !left.elapsed().is_ok_and(|gone| gone < away) {
+            return;
+        }
+    }
+}
+
+/// Ends when a reload planned for `at` is due. While the app is not on screen, that is no sooner than
+/// `HIDDEN_RELOAD_GAP` after the last one.
+async fn reload_due(mut live: watch::Receiver<Live>, at: Instant, last: Option<Instant>) {
+    let hidden_at = last.map_or(at, |last| at.max(last + HIDDEN_RELOAD_GAP));
+    tokio::select! {
+        _ = sleep_until(hidden_at) => {}
+        _ = async {
+            let _ = live.wait_for(|live| live.visible).await;
+            sleep_until(at).await;
+        } => {}
+    }
 }
 
 async fn run_live(
@@ -1035,6 +1083,7 @@ async fn run_live(
     let mut missed_after = 0;
     // The first reload catches anything that arrived while disconnected.
     let mut reload_at = Some(Instant::now());
+    let mut last_reload = None;
     let (sender, mut outbox) = mpsc::unbounded_channel();
     *lock(&OUTBOX) = Some(sender);
     let mut unconfirmed = HashMap::new();
@@ -1043,7 +1092,7 @@ async fn run_live(
         let wake = async {
             tokio::select! {
                 Some(outgoing) = outbox.recv() => Some(outgoing),
-                _ = sleep_until(reload_at.unwrap_or_else(Instant::now)), if reload_at.is_some() => None,
+                _ = reload_due(LIVE.subscribe(), reload_at.unwrap_or_else(Instant::now), last_reload), if reload_at.is_some() => None,
             }
         };
         let event = socket.next(wake).await?;
@@ -1139,6 +1188,7 @@ async fn run_live(
             continue;
         }
         // shortcut: every push reloads the whole inbox; show pushed messages directly if busy groups make this slow.
+        last_reload = Some(Instant::now());
         reload_at = match finish_load_messages(env.clone()).await {
             Ok((items, note, true)) => {
                 let items = conversations(items);
@@ -2373,6 +2423,36 @@ mod tests {
         }
         core.stop();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_socket_stays_for_notifications_and_is_renewed_after_a_long_absence() {
+        let (state, mut live) = watch::channel(Live { signed_in: true, ..Default::default() });
+        let soon = Duration::from_millis(100);
+        assert!(!live.borrow().wanted());
+        state.send_modify(|live| live.stay_connected = true);
+        assert!(live.borrow().wanted());
+
+        // Hidden: a message is announced at once, but the next reload waits, unless the user looks.
+        let now = Instant::now();
+        assert!(timeout(soon, reload_due(live.clone(), now, None)).await.is_ok());
+        assert!(timeout(soon, reload_due(live.clone(), now, Some(now))).await.is_err());
+        state.send_modify(|live| live.visible = true);
+        assert!(timeout(soon, reload_due(live.clone(), now, Some(now))).await.is_ok());
+
+        let back = tokio::spawn(back_after_long(live.clone(), Duration::ZERO));
+        let soon_back = tokio::spawn(back_after_long(live.clone(), LONG_AWAY));
+        sleep(soon).await;
+        assert!(!back.is_finished());
+        state.send_modify(|live| live.visible = false);
+        sleep(soon).await;
+        assert!(!back.is_finished());
+        state.send_modify(|live| live.visible = true);
+        assert!(timeout(soon, back).await.is_ok());
+        assert!(!soon_back.is_finished());
+
+        state.send_modify(|live| live.signed_in = false);
+        assert!(timeout(soon, wait_live(&mut live, false)).await.is_ok());
     }
 
     #[test]

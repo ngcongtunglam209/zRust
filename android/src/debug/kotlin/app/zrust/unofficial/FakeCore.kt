@@ -12,7 +12,8 @@ const val FAKE_ACCOUNT = "a made-up account"
  * Plays the core with made-up data, to try the screens without Zalo. It starts signed in. Log out to
  * reach the sign-in, where any phone number and password lead to a question, then a captcha.
  * A message or file name with "fail" in it is not sent, and "offline" ends the live updates until
- * Refresh. The first sticker pack that is not built in fails once.
+ * Refresh. The first sticker pack that is not built in fails once. With notifications on, a message
+ * comes a few seconds after the app leaves the screen, each time in another conversation.
  */
 class FakeCore : Core {
     private val thread by lazy { Handler(HandlerThread("fake core").apply { start() }.looper) }
@@ -21,6 +22,8 @@ class FakeCore : Core {
     private var selected = List(MADE_UP_CHOICES.size) { false }
     private var pages = 0
     private var packFailed = false
+    private var stayConnected = false
+    private var arrived = 0
 
     private fun later(run: () -> Unit) {
         thread.postDelayed(run, 700)
@@ -48,7 +51,25 @@ class FakeCore : Core {
         return FAKE_ACCOUNT
     }
 
-    override fun setVisible(visible: Boolean) {}
+    override fun setVisible(visible: Boolean) {
+        if (visible || !stayConnected) return
+        thread.postDelayed({
+            if (!stayConnected) return@postDelayed
+            val to = conversations.sortedBy { it.id }[arrived++ % 3]
+            val now = System.currentTimeMillis()
+            val sender = if (to.isGroup) "Test Contact" else ""
+            val message = Message(now, now, sender, "Tin nhắn thử $arrived", "", "", fromMe = false, sending = false)
+            change(to.id) {
+                it.copy(messages = it.messages + message, preview = message.text, lastTsMs = now, unread = true)
+            }
+            conversations = conversations.sortedByDescending { it.lastTsMs }
+            emit(Event.Inbox(conversations))
+        }, 4000)
+    }
+
+    override fun setStayConnected(on: Boolean) {
+        stayConnected = on
+    }
 
     override fun signIn(phone: String, password: String) {
         if (phone.isBlank() || password.isEmpty()) return status("Enter your phone number and password.", true)
