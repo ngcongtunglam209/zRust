@@ -13,7 +13,8 @@ const val FAKE_ACCOUNT = "a made-up account"
  * reach the sign-in, where any phone number and password lead to a question, then a captcha.
  * A message or file name with "fail" in it is not sent, and "offline" ends the live updates until
  * Refresh. The first sticker pack that is not built in fails once. With notifications on, a message
- * comes a few seconds after the app leaves the screen, each time in another conversation.
+ * comes a few seconds after the app leaves the screen, each time in another conversation. One message
+ * is sent at a time, as by the real core.
  */
 class FakeCore : Core {
     private val thread by lazy { Handler(HandlerThread("fake core").apply { start() }.looper) }
@@ -24,6 +25,7 @@ class FakeCore : Core {
     private var packFailed = false
     private var stayConnected = false
     private var arrived = 0
+    private var sending = false
 
     private fun later(run: () -> Unit) {
         thread.postDelayed(run, 700)
@@ -184,6 +186,8 @@ class FakeCore : Core {
     private fun send(
         threadId: Long, text: String, draft: String = "", picture: String = "", megabytes: Long = 0, fails: Boolean = false,
     ): Boolean {
+        if (sending) return false
+        sending = true
         val message = Message(0, System.currentTimeMillis(), "", text, "", "", fromMe = true, sending = true)
         emit(Event.Sending(threadId, message.copy(picture = if (megabytes == 0L) picture else "")))
         fun upload(done: Long) {
@@ -195,11 +199,12 @@ class FakeCore : Core {
                 return
             }
             later {
+                sending = false
                 emit(Event.SendDone(threadId, draft, if (fails) "Zalo did not confirm the message." else null))
                 if (fails) return@later
                 change(threadId) {
                     val sent = message.copy(id = System.nanoTime(), picture = picture, sending = false)
-                    it.copy(messages = it.messages + sent, preview = text, lastTsMs = message.tsMs)
+                    it.copy(messages = it.messages + sent, preview = text, lastTsMs = message.tsMs, unread = false)
                 }
                 conversations = conversations.sortedByDescending { it.lastTsMs }
                 emit(Event.Inbox(conversations))

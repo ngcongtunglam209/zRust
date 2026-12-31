@@ -10,8 +10,12 @@ import org.junit.Test
 
 class ChatTest {
     private val calls = mutableListOf<String>()
+    private var refuses = false
     private val core = object : Core by FakeCore() {
-        override fun sendText(threadId: Long, isGroup: Boolean, text: String) = calls.add("send $threadId $text")
+        override fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean {
+            calls.add("send $threadId $text")
+            return !refuses
+        }
         override fun loadOlder(threadId: Long, isGroup: Boolean) = calls.add("older $threadId")
         override fun sendFile(threadId: Long, isGroup: Boolean, path: String, name: String) = calls.add("file $threadId $name")
         override fun loadStickerPacks() {
@@ -64,6 +68,26 @@ class ChatTest {
         state.onEvent(Event.SignedOut)
         assertEquals("", chat.draft(1).text.toString())
         assertNull(chat.failure)
+    }
+
+    @Test
+    fun aReplyThatIsNotSentIsKeptInItsOwnDraft() {
+        fun reply(text: String) = state.reply(2, true, "Nhóm 2", text, refusal = "Busy")
+        chat.draft(2).edit { append("nháp") }
+        reply("một")
+        assertEquals("nháp", chat.draft(2).text.toString())
+        refuses = true
+        reply("hai")
+        assertEquals("hai nháp", chat.draft(2).text.toString())
+        assertEquals(SendFailure(2, "Nhóm 2", "Busy"), chat.failure)
+        state.onEvent(Event.SendDone(2, "một", "No"))
+        assertEquals("một hai nháp", chat.draft(2).text.toString())
+        assertEquals("No", chat.failure?.error)
+        assertEquals("", chat.draft(1).text.toString()) // the open conversation
+        state.onEvent(Event.SignedOut)
+        reply("ba")
+        assertEquals("", chat.draft(2).text.toString())
+        assertEquals(listOf("send 2 một", "send 2 hai"), calls) // never again by itself
     }
 
     @Test

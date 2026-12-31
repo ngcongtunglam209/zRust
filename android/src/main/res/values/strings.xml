@@ -72,6 +72,12 @@
     <string name="notify_hide">Hide sender and message</string>
     <string name="notify_hide_note">Notifications then only say \"New message\". Otherwise the lock screen may show them too, as set in the phone\'s settings.</string>
     <string name="new_message">New message</string>
+    <string name="reply">Reply</string>
+    <string name="reply_sent">Reply sent</string>
+    <string name="reply_not_sent">Reply not sent</string>
+    <string name="reply_not_sent_to">Reply to %s not sent</string>
+    <string name="reply_refused">zrust could not send this now. Another message may still be on its way.</string>
+    <string name="kept_as_draft">Kept as a draft: %s</string>
     <string name="waiting_channel">Background connection</string>
     <string name="waiting">Waiting for new messages</string>
     <string name="waiting_offline">Not connected to Zalo. Trying again…</string>

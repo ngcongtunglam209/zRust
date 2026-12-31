@@ -70,6 +70,12 @@
     <string name="notify_hide">Ẩn người gửi và nội dung</string>
     <string name="notify_hide_note">Khi bật, thông báo chỉ ghi \"Tin nhắn mới\". Nếu không, màn hình khóa cũng có thể hiện các nội dung này, tùy cài đặt của điện thoại.</string>
     <string name="new_message">Tin nhắn mới</string>
+    <string name="reply">Trả lời</string>
+    <string name="reply_sent">Đã gửi trả lời</string>
+    <string name="reply_not_sent">Chưa gửi được trả lời</string>
+    <string name="reply_not_sent_to">Chưa gửi được trả lời cho %s</string>
+    <string name="reply_refused">zrust chưa gửi được lúc này. Có thể một tin nhắn khác vẫn đang được gửi.</string>
+    <string name="kept_as_draft">Đã giữ làm bản nháp: %s</string>
     <string name="waiting_channel">Kết nối nền</string>
     <string name="waiting">Đang chờ tin nhắn mới</string>
     <string name="waiting_offline">Chưa kết nối được với Zalo. Đang thử lại…</string>

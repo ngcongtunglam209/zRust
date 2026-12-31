@@ -125,6 +125,7 @@ It can also notify you of new messages. This is off until you turn it on in the 
 - There is no Google push service. After a restart of the phone, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
 - Conversations muted in Zalo still notify here.
 - Signing in to zrust signs Zalo's own phone app out, so zrust is then the only app that can notify you on the phone.
+- You can reply in the notification, unless the sender is hidden. If the reply is not sent, a notification says so and the text is in the draft of that conversation; zrust never sends it again by itself. A draft is lost when zrust ends.
 - No receipts are sent, and a tap opens zrust, not the conversation.
 
 It needs the same tools and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:

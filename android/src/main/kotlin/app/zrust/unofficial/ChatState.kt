@@ -86,6 +86,14 @@ class ChatState(private val core: Core) {
         return taken
     }
 
+    /** Puts the text back in front of anything typed meanwhile, unless Zalo confirmed the message. */
+    fun notSent(event: Event.SendDone, title: String) {
+        if (event.error == null) return
+        val draft = draft(event.threadId)
+        if (event.text.isNotEmpty()) draft.setTextAndPlaceCursorAtEnd("${event.text} ${draft.text}".trimEnd())
+        failure = SendFailure(event.threadId, title, event.error)
+    }
+
     /** `conversations` already has what the event changed in them. */
     fun onEvent(event: Event, conversations: List<Conversation>) {
         open = conversations.find { it.id == open?.id } ?: open
@@ -96,15 +104,7 @@ class ChatState(private val core: Core) {
             is Event.SendDone -> {
                 sending = false
                 uploaded = null
-                if (event.error != null) {
-                    // Back in front of anything typed meanwhile.
-                    val draft = draft(event.threadId)
-                    if (event.text.isNotEmpty()) {
-                        draft.setTextAndPlaceCursorAtEnd("${event.text} ${draft.text}".trimEnd())
-                    }
-                    val title = conversations.find { it.id == event.threadId }?.title.orEmpty()
-                    failure = SendFailure(event.threadId, title, event.error)
-                }
+                notSent(event, conversations.find { it.id == event.threadId }?.title.orEmpty())
             }
             is Event.Older -> {
                 olderLoading = false

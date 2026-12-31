@@ -5,9 +5,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.Handler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 
-/** Notifications for new messages: the user's choices, and which messages are new. */
+/** How the end of a reply changes the notifications. */
+data class ReplyEnd(val title: String, val removesMessage: Boolean, val warns: Boolean)
+
+/** Notifications for new messages: the user's choices, which messages are new, and replies to them. */
 class NotifyState(private val notifier: Notifier?) {
     /** Off until the user turns it on, because friends may then see them as online. */
     var on by mutableStateOf(notifier?.on == true)
@@ -47,9 +55,19 @@ class NotifyState(private val notifier: Notifier?) {
     private var known: Map<Long, Long>? = null
     private var knownUpTo = 0L
 
+    /** The reply that is being sent. `covered` when a newer message has taken the place it was typed in. */
+    private class Reply(val id: Long, val title: String, var covered: Boolean = false)
+    private var reply: Reply? = null
+
+    /** Call before asking for the permission: Android can end the process then, and no answer comes. */
+    fun wantOn() {
+        notifier?.on = true
+    }
+
     fun turnOn(value: Boolean, signedIn: Boolean) {
         on = value
         notifier?.on = value
+        if (!value) notifier?.clear() // without the connection a reply cannot be sent
         refresh(signedIn)
     }
 
@@ -71,12 +89,19 @@ class NotifyState(private val notifier: Notifier?) {
             is Event.Inbox -> {
                 val new = news(event.conversations).filterNot { isOnScreen(it.id) }
                 notifier?.keepOnly(event.conversations.filter { it.unread }.map { it.id })
-                if (on) new.forEach { notifier?.show(it) }
+                if (on) {
+                    for (conversation in new) {
+                        reply?.let { if (it.id == conversation.id) it.covered = true }
+                        notifier?.show(conversation)
+                    }
+                }
             }
+            is Event.SendDone -> replyEnded(event, isOnScreen)?.let { show(it, event) }
             Event.Connected -> notifier?.connected(true)
             is Event.LiveDown -> notifier?.connected(!event.on)
             is Event.SignedIn, Event.SignedOut -> {
                 known = null
+                reply = null
                 notifier?.clear()
                 refresh(event is Event.SignedIn)
             }
@@ -86,6 +111,31 @@ class NotifyState(private val notifier: Notifier?) {
 
     fun opened(id: Long) {
         notifier?.cancel(id)
+    }
+
+    /** A reply can come in a new process. That has to stay, because the draft is only in memory. */
+    fun stayForReply() {
+        if (notifier?.isWaiting == false) refresh(true)
+    }
+
+    fun replying(id: Long, title: String) {
+        reply = Reply(id, title)
+    }
+
+    /** The core did not take the reply. */
+    fun refused(title: String, event: Event.SendDone, isOnScreen: (Long) -> Boolean) =
+        show(ReplyEnd(title, removesMessage = true, warns = !isOnScreen(event.threadId)), event)
+
+    /** Null if it was no reply. On screen the app itself says that a message was not sent. */
+    fun replyEnded(event: Event.SendDone, isOnScreen: (Long) -> Boolean): ReplyEnd? {
+        val ended = reply?.takeIf { it.id == event.threadId } ?: return null
+        reply = null
+        return ReplyEnd(ended.title, !ended.covered, event.error != null && !isOnScreen(event.threadId))
+    }
+
+    private fun show(end: ReplyEnd, event: Event.SendDone) {
+        if (end.removesMessage) notifier?.replied(event.threadId, event.error == null)
+        if (end.warns) notifier?.notSent(event.threadId, end.title, event.text, event.error.orEmpty())
     }
 
     /**
@@ -107,13 +157,22 @@ private const val MESSAGES = "messages"
 private const val WAITING = "waiting"
 private const val WAITING_ID = 1
 private const val MESSAGE_ID = 2 // with the conversation as its tag
+private const val NOT_SENT_ID = 3 // the same
+private const val REPLY = "reply"
+private const val IS_GROUP = "is_group"
+private const val TITLE = "title"
 
 /** Android's side of `NotifyState`. */
 class Notifier(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val settings = context.getSharedPreferences("notifications", Context.MODE_PRIVATE)
+    private val main = Handler(context.mainLooper)
     private var isConnected = true
-    private var isWaiting = false
+    var isWaiting = false
+        private set
+
+    /** Conversations whose notification only says how the reply ended, and goes in a moment. */
+    private val leaving = HashSet<Long>()
 
     var on
         get() = settings.getBoolean("on", false)
@@ -162,27 +221,79 @@ class Notifier(private val context: Context) {
             .setAutoCancel(true)
         val hidden = message().setContentTitle(context.getString(R.string.new_message)).build()
         val shown = if (hideText) hidden else {
-            val sender = conversation.messages.lastOrNull()?.sender.orEmpty()
+            val sender = conversation.messages.lastOrNull { !it.fromMe }?.sender.orEmpty()
             message()
                 .setContentTitle(conversation.title)
                 .setContentText(if (sender.isEmpty()) conversation.preview else "$sender: ${conversation.preview}")
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(hidden)
+                .addAction(replyTo(conversation)) // not to a hidden one: nobody could see who gets it
                 .build()
         }
+        leaving -= conversation.id
         manager.notify(conversation.id.toString(), MESSAGE_ID, shown)
     }
 
-    fun cancel(id: Long) = manager.cancel(id.toString(), MESSAGE_ID)
+    private fun replyTo(conversation: Conversation): Notification.Action {
+        val intent = Intent(context, ReplyReceiver::class.java)
+            .setAction(conversation.id.toString()) // extras alone would not keep two conversations apart
+            .putExtra(IS_GROUP, conversation.isGroup)
+            .putExtra(TITLE, conversation.title)
+        // Mutable, because Android puts the typed text into it.
+        val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val send = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+        val name = context.getString(R.string.reply)
+        return Notification.Action.Builder(null as Icon?, name, send)
+            .addRemoteInput(RemoteInput.Builder(REPLY).setLabel(name).build())
+            .setAllowGeneratedReplies(false)
+            .apply { if (Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) }
+            .build()
+    }
+
+    /** Android shows that a reply is being sent until the notification changes. */
+    fun replied(id: Long, sent: Boolean) {
+        val end = builder(MESSAGES, R.string.messages, NotificationManager.IMPORTANCE_HIGH)
+            .setContentTitle(context.getString(if (sent) R.string.reply_sent else R.string.reply_not_sent))
+            .setOnlyAlertOnce(true)
+            .build()
+        manager.notify(id.toString(), MESSAGE_ID, end)
+        leaving += id
+        // Android keeps a notification that is removed within half a second of the reply.
+        main.postDelayed({ if (leaving.remove(id)) manager.cancel(id.toString(), MESSAGE_ID) }, 1000)
+    }
+
+    fun notSent(id: Long, title: String, text: String, error: String) {
+        fun notice() = builder(MESSAGES, R.string.messages, NotificationManager.IMPORTANCE_HIGH).setAutoCancel(true)
+        val hidden = notice().setContentTitle(context.getString(R.string.reply_not_sent)).build()
+        val shown = if (hideText) hidden else {
+            val draft = context.getString(R.string.kept_as_draft, text)
+            notice()
+                .setContentTitle(context.getString(R.string.reply_not_sent_to, title))
+                .setContentText(error)
+                .setStyle(Notification.BigTextStyle().bigText("$error\n$draft"))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(hidden)
+                .build()
+        }
+        manager.notify(id.toString(), NOT_SENT_ID, shown)
+    }
+
+    fun cancel(id: Long) {
+        manager.cancel(id.toString(), MESSAGE_ID)
+        manager.cancel(id.toString(), NOT_SENT_ID)
+    }
 
     /** Asks Android what is there, because notifications outlive the process. */
     fun keepOnly(ids: List<Long>) {
         for (shown in manager.activeNotifications) {
-            if (shown.id == MESSAGE_ID && shown.tag?.toLongOrNull() !in ids) manager.cancel(shown.tag, MESSAGE_ID)
+            val id = shown.tag?.toLongOrNull()
+            if (shown.id == MESSAGE_ID && id !in ids && id !in leaving) manager.cancel(shown.tag, MESSAGE_ID)
         }
     }
 
-    fun clear() = keepOnly(emptyList())
+    fun clear() {
+        for (shown in manager.activeNotifications) shown.tag?.toLongOrNull()?.let(::cancel)
+    }
 
     private fun builder(channel: String, name: Int, importance: Int): Notification.Builder {
         manager.createNotificationChannel(NotificationChannel(channel, context.getString(name), importance))
@@ -226,6 +337,19 @@ class WaitService : Service() {
     }
 }
 
+/** Gets the text typed into a notification. */
+class ReplyReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.action?.toLongOrNull() ?: return
+        val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REPLY)?.toString() ?: return
+        val app = context.applicationContext as ZrustApp
+        app.state.reply(
+            id, intent.getBooleanExtra(IS_GROUP, false), intent.getStringExtra(TITLE).orEmpty(), text.trim(),
+            refusal = context.getString(R.string.reply_refused),
+        )
+    }
+}
+
 /** The part of the account screen about notifications. */
 @Composable
 fun NotifySettings(state: AppState) {
@@ -233,7 +357,12 @@ fun NotifySettings(state: AppState) {
     // Whatever the user answers, `turnOn` asks Android what is allowed now.
     val ask = rememberLauncherForActivityResult(RequestPermission()) { notify.turnOn(true, state.account != null) }
     Setting(stringResource(R.string.notify_on), stringResource(R.string.notify_note), notify.on) {
-        if (it) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else notify.turnOn(false, true)
+        if (it) {
+            notify.wantOn()
+            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            notify.turnOn(false, true)
+        }
     }
     if (notify.blocked) Text(stringResource(R.string.notify_blocked), color = MaterialTheme.colorScheme.error)
     if (notify.on) {
