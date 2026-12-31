@@ -4,7 +4,7 @@ import android.content.Context
 
 fun createCore(): Core = RustCore
 
-/** The sound of a call was not heard yet, so nobody may ring or be rung from the release build until it was. */
+/** Off until both people were heard in a real call and incoming calls work. */
 const val HAS_CALLS = false
 
 @Suppress("UNUSED_PARAMETER") // the debug build needs it

@@ -1,6 +1,6 @@
 //! The relay of a voice call: signing in to it, its packets, and the SRTP that carries the sound.
 //!
-//! Read from the APK. Only signing in was tried against Zalo, not the sound. Only the relay is supported: a direct connection
+//! Read from the APK. Outgoing calls were tried against Zalo, with sound. Only the relay is supported: a direct connection
 //! would show this phone's IP address to the other person.
 
 use std::{

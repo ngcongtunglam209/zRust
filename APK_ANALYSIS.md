@@ -749,7 +749,14 @@ rang, one answered and then ended. Proven by them:
   and `securePolicy` not `required`. The other app agreed to that mode and to Opus at 16 kHz.
 - The answered call stayed connected for the 4 seconds it lasted.
 
-The sound that zrust has since got, incoming calls and longer calls are untried. In the rest of this section, "Read" means it was followed in the
+Later calls with sound, the same day:
+
+- One lasted 36 seconds. zrust sent about 49 packets a second and got about 48, all of them readable Opus of
+  320 samples; none was refused, and none was RTCP or zrust's own. The caller heard the other person clearly.
+- 403 with status 3 came when the other person declined. 407 came between 0.4 and 4 seconds after 415, and
+  once not within 17 seconds.
+
+Whether the other person hears zrust was not confirmed. Incoming calls and longer calls are untried. In the rest of this section, "Read" means it was followed in the
 code of version 261202911 (jadx output, and the disassembly of `libzrtc.so`, which has symbols).
 
 The desktop calls in `vendor/zalo-proto` use HTTP (`/api/voicecall/*`). The phone app does not: every
@@ -851,5 +858,5 @@ Sound (read: `AudioRtpRtcp`, `AudioDevice`, `Peer`, `CallController` in `libzrtc
 
 Not known:
 
-- Whether the other app hears zrust, and zrust it. Whether a relay drops a phone after some time.
+- Whether the other app hears zrust. Whether a relay drops a phone after some time.
 - Whether a relay that refuses a sign-in would accept a later one. zrust does not ask it again.
