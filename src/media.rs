@@ -234,6 +234,7 @@ impl MobileClient {
         media.source.rewind().map_err(unreadable)?;
         let total = media.size.div_ceil(PIECE_BYTES);
         let mut sent = 0;
+        let mut last = Value::Null;
         for number in 1..=total {
             let piece = next_piece(&mut *media.source, media.size - sent)?;
             let request = self
@@ -255,7 +256,9 @@ impl MobileClient {
             if let Some(uploaded) = uploaded(&answer) {
                 return Ok(uploaded);
             }
+            last = answer;
         }
+        log::warn!("Upload answer without a usable address: {}", answer_shape(&last));
         Err(bad_answer("upload", "no file address on a Zalo server"))
     }
 }
@@ -377,6 +380,21 @@ fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = Crc::new();
     crc.update(bytes);
     crc.sum()
+}
+
+/// Keys only, and for a link its host: the rest of a link names the file.
+fn answer_shape(answer: &Value) -> String {
+    let field = |(key, value): (&String, &Value)| match value {
+        Value::String(text) => match reqwest::Url::parse(text) {
+            Ok(url) => format!("{key}=link on {}", url.host_str().unwrap_or("?")),
+            Err(_) => format!("{key}=str({})", text.len()),
+        },
+        Value::Object(_) | Value::Array(_) => format!("{key}=nested"),
+        _ => format!("{key}=value"),
+    };
+    answer.as_object().map_or("not an object".into(), |object| {
+        object.iter().map(field).collect::<Vec<_>>().join(", ")
+    })
 }
 
 /// `None` until Zalo has every piece.
@@ -595,6 +613,8 @@ mod tests {
         assert_eq!(no_thumb.thumb, no_thumb.url);
         assert_eq!(uploaded(&json!({"org": "https://example.com/a.jpg"})), None);
         assert_eq!(uploaded(&json!({"isFinish": 0})), None);
+        let shape = answer_shape(&json!({"fileUrl": "https://a.example.com/secret-name.pdf", "n": 1}));
+        assert_eq!(shape, "fileUrl=link on a.example.com, n=value");
     }
 
     #[test]
