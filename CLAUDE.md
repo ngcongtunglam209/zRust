@@ -110,6 +110,14 @@ Untried against Zalo; APK_ANALYSIS.md has the commands (114 and 204).
 - Every new way into `HISTORY` must call `hide_recalled`, and every new content field of `ChatMessage` must be cleared there.
 - Delete-for-me (118/205) is not implemented: one wrong field deletes for everyone or the whole conversation. The deletion of a whole conversation that Zalo pushes is ignored.
 
+### Replying (`mobile::quote_property` + `mobile::quote_of`)
+
+Untried against Zalo.
+
+- A quote never keeps or sends an address. `hide_recalled` must also clear the quotes of a recalled message.
+- Groups: 207 for a reply, 201 for plain text. The reply target is in `ChatState.kt`, in memory only.
+- `ChatMessage.sender_id` is only for a group reply: it stays in `messages.json` and never reaches an event or a log.
+
 ### Sending stickers (`sticker_packs`, `sticker_pack`, `send_sticker` in `src/app_core.rs`)
 
 Pack requests go over the chat socket through `ask`; a sticker goes through `deliver` like text. Their screen is `Stickers.kt`, `load_sticker_pack` refuses a pack that was not in Zalo's last list, and nothing has been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
