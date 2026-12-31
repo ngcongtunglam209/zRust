@@ -1,11 +1,13 @@
 use crate::{
     backup,
+    call::{self, Call},
     history::{self, History},
     media::{self, Kind, SendAs},
     mobile::{
         self, ChatMessage, ChatPreview, Choice, Friend, GroupMembers, MobileClient, MobileDevice, Profile, Question,
         Reaction, Recall, Sticker,
     },
+    relay,
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
     store::{read_text, write_private},
 };
@@ -14,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock},
     time::{Duration, SystemTime},
@@ -46,6 +49,14 @@ type BuildBody = Box<dyn FnOnce(&[u8]) -> Result<OutgoingBody, String> + Send>;
 enum ToSocket {
     Message(Outgoing),
     Request(Option<Recipient>, OutgoingBody, oneshot::Sender<Frame>),
+    Call(CallCommand),
+}
+
+/// What the user does with a call.
+enum CallCommand {
+    Start(i64),
+    Accept,
+    HangUp,
 }
 
 struct Outgoing {
@@ -277,6 +288,8 @@ pub enum UiEvent {
         friends: Vec<Friend>,
         error: Option<String>,
     },
+    /// The voice call changed. There is one at a time, and none after `call::State::Ended`.
+    Call(CallInfo),
     /// The user's packs. With an error only the built-in one, which needs nothing from Zalo.
     StickerPacks {
         packs: Vec<i32>,
@@ -343,6 +356,14 @@ pub struct Message {
     pub reactions: Vec<ReactionCount>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct CallInfo {
+    /// The other person.
+    pub peer: i64,
+    pub outgoing: bool,
+    pub state: call::State,
+}
+
 #[derive(Clone, Serialize)]
 pub struct ReactionCount {
     pub emoji: String,
@@ -400,6 +421,12 @@ struct Flags {
     friends: Vec<Friend>,
     /// From Zalo's last answer. No other pack may be asked for.
     sticker_packs: Vec<i32>,
+    /// As the interface shows it. No other call starts meanwhile.
+    call: Option<CallInfo>,
+    /// Off until the interface turns it on: a phone that takes a call rings for the caller.
+    takes_calls: bool,
+    /// The person and the call ID of every call that was pushed while `takes_calls` was on.
+    seen_calls: HashSet<(i64, i32)>,
     /// From `mobile::parse_mutes`. A failed request keeps the last list, and at first there is none.
     mutes: HashMap<(bool, i64), i64>,
 }
@@ -716,6 +743,8 @@ impl Core {
             task.abort(); // the next account must not get this list
         }
         flags.friends.clear();
+        self.set_call(&mut flags, None);
+        flags.takes_calls = false;
         flags.sticker_packs.clear();
         flags.mutes.clear();
         self.emit(UiEvent::SignedOut);
@@ -938,6 +967,49 @@ impl Core {
             }
         });
         true
+    }
+
+    /// Calls one person. `false` if it was refused, and then no `Call` event follows.
+    pub fn start_call(self: &Arc<Self>, peer: i64, is_group: bool) -> bool {
+        let mut flags = lock(&self.flags);
+        if !can_be_called(peer, is_group) || !flags.signed_in || flags.logging_out || flags.call.is_some() {
+            return false;
+        }
+        if !send_call_command(CallCommand::Start(peer)) {
+            return false;
+        }
+        self.set_call(&mut flags, Some(CallInfo { peer, outgoing: true, state: call::State::Requested }));
+        true
+    }
+
+    pub fn accept_call(&self) {
+        send_call_command(CallCommand::Accept);
+    }
+
+    /// Declines, cancels or ends the call.
+    pub fn hang_up(&self) {
+        send_call_command(CallCommand::HangUp);
+    }
+
+    pub fn set_takes_calls(&self, on: bool) {
+        lock(&self.flags).takes_calls = on;
+    }
+
+    /// `None` leaves the interface as it is.
+    fn set_call(self: &Arc<Self>, flags: &mut Flags, call: Option<CallInfo>) {
+        flags.call = call.filter(|call| !matches!(call.state, call::State::Ended(_)));
+        if let Some(call) = call {
+            log::info!("Call: outgoing={}, state={:?}", call.outgoing, call.state);
+            self.emit(UiEvent::Call(call));
+        }
+    }
+
+    /// Shows what became of the call, unless signing out has taken it away.
+    fn change_call(self: &Arc<Self>, call: CallInfo) {
+        let mut flags = lock(&self.flags);
+        if flags.call.is_some_and(|shown| shown != call) {
+            self.set_call(&mut flags, Some(call));
+        }
     }
 
     /// Loads the next older page of a group or My Cloud. `false` if it was refused, and then no
@@ -1483,6 +1555,136 @@ async fn reload_due(mut live: watch::Receiver<Live>, at: Instant, last: Option<I
     }
 }
 
+fn can_be_called(id: i64, is_group: bool) -> bool {
+    !is_group && id != history::MY_CLOUD && u32::try_from(id).is_ok_and(|id| id != 0)
+}
+
+/// The call on the open chat socket. Its methods return what to send. Dropping it ends the call and
+/// leaves the relay, so neither outlives the socket.
+// shortcut: the socket closes with the screen, and then the other phone is told nothing; hold it with a
+// service, as `WaitService` does, before calls are released.
+struct Line<'a> {
+    core: &'a Arc<Core>,
+    own_id: u32,
+    call: Option<Call>,
+    /// Which relay let this phone in, until that is known.
+    joined: Option<oneshot::Receiver<SocketAddr>>,
+    /// Dropping it leaves the relay.
+    leave: Option<oneshot::Sender<()>>,
+}
+
+impl<'a> Line<'a> {
+    fn new(core: &'a Arc<Core>, own_id: u32) -> Self {
+        Self { core, own_id, call: None, joined: None, leave: None }
+    }
+
+    fn on_command(&mut self, command: CallCommand) -> Option<OutgoingBody> {
+        match command {
+            CallCommand::Start(peer) => {
+                // shortcut: the ID should be Zalo's time, which zrust does not keep; use it if Zalo refuses an ID.
+                let id = (mobile::unix_ms() & 0x7fff_ffff) as i32;
+                let (call, request) = Call::start(peer, id, std::time::Instant::now());
+                self.call = Some(call);
+                Some(request)
+            }
+            CallCommand::Accept => self.step(Call::accept),
+            CallCommand::HangUp => self.step(|call, _| call.hang_up()),
+        }
+    }
+
+    fn on_frame(&mut self, frame: &Frame) -> Option<OutgoingBody> {
+        let Some(id) = call::new_call_id(frame) else {
+            return self.step(|call, now| call.on_frame(frame, now));
+        };
+        {
+            let mut flags = lock(&self.core.flags);
+            if !flags.signed_in || !flags.takes_calls {
+                return None;
+            }
+            let is_new = flags.seen_calls.insert((frame.from, id));
+            let is_recent = call::is_recent(frame, mobile::unix_ms() as i64);
+            if !is_new || !is_recent {
+                log::info!("A pushed call is not taken: new={is_new}, recent={is_recent}");
+                return None;
+            }
+            let call = match Call::incoming(frame, std::time::Instant::now()) {
+                Ok(call) => call,
+                Err(end) => {
+                    log::warn!("A pushed call is not taken: {end:?}");
+                    return None;
+                }
+            };
+            if let Some(current) = flags.call {
+                return Some(call.busy(current.peer == call.peer));
+            }
+            let info = CallInfo { peer: call.peer, outgoing: false, state: call.state };
+            self.core.set_call(&mut flags, Some(info));
+            self.call = Some(call);
+        }
+        self.step(|_, _| None)
+    }
+
+    /// The step that neither the user nor a frame brings: the relay's answer, or the end of a limit.
+    async fn next(&mut self) -> Option<OutgoingBody> {
+        let Some(deadline) = self.call.as_ref().and_then(|call| call.deadline) else {
+            return std::future::pending().await;
+        };
+        let joined = async {
+            match &mut self.joined {
+                Some(joined) => joined.await.ok(),
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            relay = joined => {
+                self.joined = None;
+                self.step(|call, now| match relay {
+                    Some(relay) => call.relay_ready(relay, now),
+                    None => call.relay_failed(),
+                })
+            }
+            _ = sleep_until(deadline.into()) => self.step(Call::check_time),
+        }
+    }
+
+    fn step(
+        &mut self,
+        step: impl FnOnce(&mut Call, std::time::Instant) -> Option<OutgoingBody>,
+    ) -> Option<OutgoingBody> {
+        let call = self.call.as_mut()?;
+        let message = step(call, std::time::Instant::now());
+        self.core.change_call(CallInfo { peer: call.peer, outgoing: call.is_outgoing, state: call.state });
+        match call.state {
+            call::State::SigningIn if self.leave.is_none() => {
+                let (sender, joined) = oneshot::channel();
+                let (leave, left) = oneshot::channel();
+                (self.joined, self.leave) = (Some(joined), Some(leave));
+                let relays = call.relays().iter().map(|relay| relay.rtp).collect();
+                tokio::spawn(relay::join(call.party(self.own_id), call.session().to_string(), relays, sender, left));
+            }
+            call::State::Ended(_) => (self.call, self.joined, self.leave) = (None, None, None),
+            _ => {}
+        }
+        message
+    }
+}
+
+impl Drop for Line<'_> {
+    fn drop(&mut self) {
+        let shown = lock(&self.core.flags).call;
+        if let Some(call) = shown {
+            self.core.change_call(CallInfo { state: call::State::Ended(call::End::Disconnected), ..call });
+        }
+    }
+}
+
+/// What the live loop has to do besides reading frames.
+enum Wake {
+    Send(ToSocket),
+    Call(Option<OutgoingBody>),
+    Reload,
+}
+
 async fn run_live(
     core: &Arc<Core>,
     attempt: usize,
@@ -1508,26 +1710,41 @@ async fn run_live(
     // The first reload catches anything that arrived while disconnected.
     let mut reload_at = Some(Instant::now());
     let mut last_reload = None;
+    // Before `outbox`, so that it is dropped after it: a call that was still queued ends too.
+    let mut line = Line::new(core, chat.uid as u32);
     let (sender, mut outbox) = mpsc::unbounded_channel();
     *lock(&OUTBOX) = Some(sender);
     let mut unconfirmed = HashMap::new();
     let mut unanswered = HashMap::new();
     loop {
+        // shortcut: a reload holds up this loop, so new messages show after the call, and a running one
+        // delays its first steps; let it run beside the loop before calls are released.
+        let reload_at_free = reload_at.filter(|_| line.call.is_none());
         let wake = async {
             tokio::select! {
-                Some(outgoing) = outbox.recv() => Some(outgoing),
-                _ = reload_due(LIVE.subscribe(), reload_at.unwrap_or_else(Instant::now), last_reload), if reload_at.is_some() => None,
+                Some(outgoing) = outbox.recv() => Wake::Send(outgoing),
+                message = line.next() => Wake::Call(message),
+                _ = reload_due(LIVE.subscribe(), reload_at_free.unwrap_or_else(Instant::now), last_reload), if reload_at_free.is_some() => Wake::Reload,
             }
         };
-        let event = socket.next(wake).await?;
-        if let Event::Woken(Some(ToSocket::Request(to, request, reply))) = event {
+        let event = match socket.next(wake).await? {
+            Event::Woken(Wake::Send(ToSocket::Call(command))) => Event::Woken(Wake::Call(line.on_command(command))),
+            event => event,
+        };
+        if let Event::Woken(Wake::Call(message)) = event {
+            if let Some(message) = message {
+                socket.request(None, &message).await?;
+            }
+            continue;
+        }
+        if let Event::Woken(Wake::Send(ToSocket::Request(to, request, reply))) = event {
             // After a long reload the user may already have been told that Zalo did not answer.
             if !reply.is_closed() {
                 unanswered.insert(socket.request(to, &request).await?, reply);
             }
             continue;
         }
-        if let Event::Woken(Some(ToSocket::Message(outgoing))) = event {
+        if let Event::Woken(Wake::Send(ToSocket::Message(outgoing))) = event {
             // The user was already told this one is unconfirmed, and may have sent it again.
             if outgoing.reply.is_closed() {
                 continue;
@@ -1605,6 +1822,19 @@ async fn run_live(
                 continue;
             }
             if frame.is_receipt {
+                continue;
+            }
+            if call::is_call_command(frame.cmd) {
+                log::info!(
+                    "Call frame: command={}, answer={}, code={}, body={}",
+                    frame.cmd,
+                    frame.is_answer,
+                    frame.code,
+                    describe_object(&frame.body)
+                );
+                if let Some(message) = line.on_frame(&frame) {
+                    socket.request(None, &message).await?;
+                }
                 continue;
             }
             if socket::is_read_command(frame.cmd) && !frame.is_answer {
@@ -1716,6 +1946,11 @@ async fn deliver(message: ChatMessage, body: BuildBody) -> Result<(), String> {
         Ok(Ok(result)) => result,
         _ => Err("Zalo did not confirm this message. Check the chat before sending it again.".to_string()),
     }
+}
+
+/// `false` if there is no chat socket, and then no call either.
+fn send_call_command(command: CallCommand) -> bool {
+    lock(&OUTBOX).as_ref().is_some_and(|outbox| outbox.send(ToSocket::Call(command)).is_ok())
 }
 
 /// Asks Zalo something over the open chat socket.
@@ -3283,6 +3518,111 @@ mod tests {
         // A refused or unreadable answer changes nothing.
         assert!(!core.keep_mutes(&answer(5, Value::Null)) && !core.keep_mutes(&answer(0, Value::Null)));
         assert_eq!(muted(), [true, false, true, false]);
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    fn call_state(event: UiEvent) -> Option<call::State> {
+        match event {
+            UiEvent::Call(call) => Some(call.state),
+            _ => None,
+        }
+    }
+
+    /// The push of a new call from `from`, through a relay on this computer.
+    fn pushed_call(from: i64, id: i32, age_ms: i64, relay: SocketAddr) -> Frame {
+        let body = serde_json::json!({ "data": {
+            "id": id, "ts": mobile::unix_ms() as i64 - age_ms, "checkExpire": 30_000,
+            "protocol": 3, "sessId": "an-invented-session-with-more-than-thirty-characters",
+            "servers": [{ "rtp": relay.to_string() }], "rtpIP": relay.to_string(),
+            "zrtc_config": { "srtpMode": 1 }, "codec": [{ "name": "opus/16000/1" }],
+            "extendData": { "srtpMode": 1 },
+        }});
+        Frame { cmd: 402, sub_cmd: 0, seq: 1, code: 0, is_answer: false, is_receipt: false, from, to: 0, id: 0, body }
+    }
+
+    /// Lets the phone in, and returns its address.
+    async fn let_in(relay: &tokio::net::UdpSocket, call_id: i32) -> SocketAddr {
+        let mut buffer = [0; 1500];
+        let (_, phone) = relay.recv_from(&mut buffer).await.unwrap();
+        // The header of the answer repeats the request's, with 2 for a response.
+        buffer[0] = 2;
+        let answer = [&buffer[..21], &[0; 4], &call_id.to_le_bytes(), &77u32.to_le_bytes()].concat();
+        relay.send_to(&answer, phone).await.unwrap();
+        phone
+    }
+
+    #[test]
+    fn a_pushed_call_rings_once_and_ends_with_the_socket() {
+        const ALICE: i64 = 462_000_123;
+        const BOB: i64 = 462_000_456;
+        let (core, events, dir) = start("pushed-call");
+        lock(&core.flags).signed_in = true;
+        while events.try_recv().is_ok() {}
+        RUNTIME.get().unwrap().block_on(async {
+            let relay = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let push = |from, id, age_ms| pushed_call(from, id, age_ms, relay.local_addr().unwrap());
+            let mut line = Line::new(&core, 1);
+            // Off at first, and an old one never rings.
+            assert!(line.on_frame(&push(ALICE, 5, 0)).is_none() && line.call.is_none());
+            core.set_takes_calls(true);
+            assert!(line.on_frame(&push(ALICE, 5, 40_000)).is_none());
+            assert!(line.on_frame(&push(ALICE, 5, 0)).is_none() && line.call.is_none());
+            assert!(events.try_recv().is_err());
+
+            assert!(line.on_frame(&push(ALICE, 6, 0)).is_none());
+            assert_eq!(call_state(events.try_recv().unwrap()), Some(call::State::SigningIn));
+            assert!(!core.start_call(BOB, false));
+            let_in(&relay, 6).await;
+            assert_eq!(line.next().await.unwrap().cmd, 407);
+            assert_eq!(call_state(events.try_recv().unwrap()), Some(call::State::Ringing));
+
+            // The same push again, and another call meanwhile.
+            assert!(line.on_frame(&push(ALICE, 6, 0)).is_none());
+            let busy = line.on_frame(&push(BOB, 7, 0)).unwrap();
+            assert_eq!((busy.cmd, busy.body[4]), (402, 1));
+            assert_eq!(line.call.as_ref().unwrap().peer, ALICE);
+
+            assert_eq!(line.on_command(CallCommand::Accept).unwrap().body[4], 0);
+            assert_eq!(call_state(events.try_recv().unwrap()), Some(call::State::Accepted));
+            drop(line);
+            assert_eq!(call_state(events.try_recv().unwrap()), Some(call::State::Ended(call::End::Disconnected)));
+            let mut buffer = [0; 1500];
+            relay.recv_from(&mut buffer).await.unwrap();
+            assert_eq!((buffer[14], buffer[18]), (77, 3)); // told that the phone leaves
+        });
+        assert!(lock(&core.flags).call.is_none());
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_call_is_refused_without_a_person_or_a_socket_and_signing_out_ends_it() {
+        assert!(can_be_called(462_000_456, false) && !can_be_called(462_000_456, true));
+        assert!(!can_be_called(history::MY_CLOUD, false) && !can_be_called(0, false) && !can_be_called(-1, false));
+
+        let (core, events, dir) = start("call");
+        assert!(!core.start_call(462_000_456, false));
+        lock(&core.flags).signed_in = true;
+        while events.try_recv().is_ok() {}
+        // There is no socket.
+        assert!(!core.start_call(462_000_456, false) && events.try_recv().is_err());
+
+        let info = CallInfo { peer: 462_000_456, outgoing: true, state: call::State::Requested };
+        let mut line = Line::new(&core, 1);
+        core.set_call(&mut lock(&core.flags), Some(info));
+        assert_eq!(line.on_command(CallCommand::Start(info.peer)).unwrap().cmd, 401);
+        assert!(line.on_command(CallCommand::HangUp).is_none()); // nobody was called yet
+        let states: Vec<_> = events.try_iter().filter_map(call_state).collect();
+        assert!(states == [call::State::Requested, call::State::Ended(call::End::HungUp)]);
+
+        core.set_call(&mut lock(&core.flags), Some(info));
+        line.on_command(CallCommand::Start(info.peer));
+        core.set_takes_calls(true);
+        core.leave_account(String::new(), false);
+        drop(line);
+        let events: Vec<_> = events.try_iter().collect();
+        let signed_out = events.iter().position(|event| matches!(event, UiEvent::SignedOut)).unwrap();
+        assert!(!events[signed_out..].iter().any(|event| matches!(event, UiEvent::Call(_))));
+        assert!(lock(&core.flags).call.is_none() && !lock(&core.flags).takes_calls);
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 

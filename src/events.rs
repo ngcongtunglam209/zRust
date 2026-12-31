@@ -1,7 +1,10 @@
 //! `UiEvent` as JSON for the Kotlin interface. It carries names and message texts: never log it.
 //! `Events.kt` reads it, and both sides are tested with `android/src/test/resources/events.jsonl`.
 
-use crate::app_core::UiEvent;
+use crate::{
+    app_core::UiEvent,
+    call::{End, State},
+};
 use serde_json::json;
 
 /// The event, and the RGBA bytes of its picture if it has one.
@@ -104,6 +107,21 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
         }
         UiEvent::Friends { friends, error } => {
             json!({ "type": "Friends", "friends": friends, "error": error })
+        }
+        UiEvent::Call(call) => {
+            let state = match call.state {
+                State::Requested | State::SigningIn | State::Offered | State::Accepted => "CONNECTING",
+                State::Ringing => "RINGING",
+                State::Active => "ACTIVE",
+                State::Ended(End::HungUp) => "HUNG_UP",
+                State::Ended(End::TheyHungUp) => "THEY_HUNG_UP",
+                State::Ended(End::Declined) => "DECLINED",
+                State::Ended(End::Busy) => "BUSY",
+                State::Ended(End::NoAnswer) => "NO_ANSWER",
+                State::Ended(End::Unusable(_) | End::Refused(_)) => "FAILED",
+                State::Ended(End::Disconnected) => "DISCONNECTED",
+            };
+            json!({ "type": "Call", "peer": call.peer, "outgoing": call.outgoing, "state": state })
         }
         UiEvent::StickerPacks { packs, error } => {
             json!({ "type": "StickerPacks", "packs": packs, "error": error })

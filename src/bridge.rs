@@ -186,6 +186,12 @@ commands! {
     Java_app_zrust_unofficial_RustCore_loadProfile(id: long) { core => core.load_profile(id) }
     Java_app_zrust_unofficial_RustCore_loadFriends() { core => core.load_friends() }
     Java_app_zrust_unofficial_RustCore_startChat(id: long) -> jboolean { core => core.start_chat(id) }
+    Java_app_zrust_unofficial_RustCore_startCall(peer: long, is_group: flag) -> jboolean {
+        core => core.start_call(peer, is_group)
+    }
+    Java_app_zrust_unofficial_RustCore_acceptCall() { core => core.accept_call() }
+    Java_app_zrust_unofficial_RustCore_hangUp() { core => core.hang_up() }
+    Java_app_zrust_unofficial_RustCore_setTakesCalls(on: flag) { core => core.set_takes_calls(on) }
     Java_app_zrust_unofficial_RustCore_loadOlder(thread_id: long, is_group: flag) -> jboolean {
         core => core.load_older(thread_id, is_group)
     }
