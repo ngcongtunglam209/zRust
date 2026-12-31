@@ -17,6 +17,9 @@ import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK
+import android.os.PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY
 import android.os.Process
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -64,6 +67,10 @@ class AndroidPhone(private val context: Context, private val core: Core, private
     private var tone: ToneGenerator? = null
     private val vibrator = context.getSystemService(Vibrator::class.java)
     private var isAnnounced = false
+    private val ear = context.getSystemService(PowerManager::class.java).run {
+        if (!isWakeLockLevelSupported(PROXIMITY_SCREEN_OFF_WAKE_LOCK)) null
+        else newWakeLock(PROXIMITY_SCREEN_OFF_WAKE_LOCK, "zrust:ear").apply { setReferenceCounted(false) }
+    }
     private var ringtone: Ringtone? = null
 
     override var takesCalls
@@ -139,6 +146,12 @@ class AndroidPhone(private val context: Context, private val core: Core, private
         stopRinging()
         // The made-up core has no sound, and then nothing here is touched.
         if (sound == null && core.speak(ShortArray(FRAME))) sound = CallSound(context, core)
+        atEar(true)
+    }
+
+    /** While `on`, the screen is off when something is close to it, so that a cheek presses nothing. */
+    private fun atEar(on: Boolean) {
+        if (on) ear?.acquire() else ear?.release(RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
     }
 
     override fun mute(on: Boolean) {
@@ -147,10 +160,12 @@ class AndroidPhone(private val context: Context, private val core: Core, private
 
     override fun loudspeaker(on: Boolean) {
         sound?.loudspeaker(on)
+        atEar(!on)
     }
 
     override fun end() {
         stopRinging()
+        atEar(false)
         sound?.end()
         sound = null
         context.stopService(service)

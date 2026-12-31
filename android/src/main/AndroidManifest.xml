@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- An incoming call lights up a locked phone. From Android 14 the user can take this back, and then it is a normal notification. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Turns the screen off while the phone is at the ear in a call. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- The app lock, only after the user turns it on. Android does the check and tells zrust only the result. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Updates from GitHub, only when the user asks for one. Android asks again before it installs. -->
