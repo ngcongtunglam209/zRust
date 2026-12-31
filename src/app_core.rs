@@ -859,7 +859,8 @@ impl Core {
                 let env = core.env.clone();
                 let result = tokio::spawn(async move {
                     let chat = read_chat_session(&env)?;
-                    MobileClient::new()?.chat_profile(&chat, if id == 0 { chat.uid } else { id }).await
+                    let profile = MobileClient::new()?.chat_profile(&chat, if id == 0 { chat.uid } else { id }).await?;
+                    Ok((chat, profile))
                 })
                 .await
                 .unwrap_or_else(|error| Err(crashed("Profile", &error)));
@@ -867,9 +868,18 @@ impl Core {
                     log::warn!("Could not load a profile: {error}");
                 }
                 let flags = lock(&core.flags);
-                if flags.signed_in {
-                    core.emit(UiEvent::Profile { id, result });
+                if !flags.signed_in {
+                    return;
                 }
+                if id == 0 && let Ok((chat, profile)) = &result {
+                    if !is_current_session(&core.env, chat) {
+                        return; // the name of the account before
+                    }
+                    if !flags.logging_out {
+                        keep_own_name(&core.env, &profile.name);
+                    }
+                }
+                core.emit(UiEvent::Profile { id, result: result.map(|(_, profile)| profile) });
             });
     }
 
@@ -2043,6 +2053,17 @@ fn save_session(env: &Env, saved: &SavedSession) -> std::io::Result<()> {
     write_private(&env.data_dir.join(SESSION_FILE), &serde_json::to_vec_pretty(saved)?)
 }
 
+/// The sign-in answer can come without a name, so the one from the profile is kept for the next start.
+fn keep_own_name(env: &Env, name: &str) {
+    let Ok(mut saved) = read_saved_session(env) else { return };
+    if saved.display_name != name {
+        saved.display_name = name.to_string();
+        if let Err(error) = save_session(env, &saved) {
+            log::warn!("Could not save the name of the account: {error}");
+        }
+    }
+}
+
 fn read_chat_session(env: &Env) -> Result<mobile::ChatSession, String> {
     let mut saved = read_saved_session(env)?;
     let (chat, zcid_changed) = build_chat_session(&mut saved, env)?;
@@ -2055,7 +2076,6 @@ fn read_chat_session(env: &Env) -> Result<mobile::ChatSession, String> {
     Ok(chat)
 }
 
-/// The conversations, a note for the status line, and whether every request succeeded.
 /// Newest first. My Cloud stays however old it is, because the interface has its own way to it.
 fn keep_newest(items: &mut Vec<ChatPreview>) {
     let mut place = 0;
@@ -2065,6 +2085,7 @@ fn keep_newest(items: &mut Vec<ChatPreview>) {
     });
 }
 
+/// The conversations, a note for the status line, and whether every request succeeded.
 async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, bool), String> {
     let chat = read_chat_session(&env)?;
     let client = MobileClient::new()?;
@@ -2878,6 +2899,19 @@ mod tests {
             assert!(!core.send_text(1, false, "hi", 0));
             std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn the_own_name_replaces_the_phone_number_and_nothing_else() {
+        let (core, _events, dir) = start("own-name");
+        let session = r#"{"session_key":"k","phone_num":"0900000001","data":{"user_id":"5"}}"#;
+        write_private(&dir.join(SESSION_FILE), session.as_bytes()).unwrap();
+        assert_eq!(read_saved_session(&core.env).unwrap().account_name(), "0900000001");
+        keep_own_name(&core.env, "Bạn Thử");
+        let saved = read_saved_session(&core.env).unwrap();
+        assert_eq!((saved.account_name(), saved.session_key.as_str()), ("Bạn Thử", "k"));
+        assert_eq!((saved.phone_num.as_str(), &saved.data["user_id"]), ("0900000001", &serde_json::json!("5")));
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]

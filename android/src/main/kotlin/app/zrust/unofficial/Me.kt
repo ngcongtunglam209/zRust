@@ -16,6 +16,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +33,10 @@ private val AVATAR = 56.dp
 /** The user's own tab. The settings are a screen of their own behind the button at the top. */
 @Composable
 fun MeScreen(state: AppState) {
-    val name = state.account.orEmpty()
+    val own = state.profile.own
+    // Zalo can leave the name out of the sign-in answer, and then the account is only a phone number.
+    LaunchedEffect(Unit) { if (own == null) state.core.loadProfile(OWN_PROFILE) }
+    val name = own?.name ?: state.account.orEmpty()
     val myCloud = state.inbox.conversations.find { it.isMyCloud }
     Column(Modifier.screenPadding().padding(start = 16.dp, top = 8.dp, end = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -43,7 +47,7 @@ fun MeScreen(state: AppState) {
         }
         Column(Modifier.verticalScroll(rememberScrollState())) {
             MeRow(name, stringResource(R.string.my_profile), { state.openProfile(OWN_PROFILE, name) }) {
-                Avatar(name, size = AVATAR)
+                Avatar(name, picture = loaded(state.pictures, own?.avatar.orEmpty()), size = AVATAR)
             }
             if (myCloud != null) {
                 HorizontalDivider(Modifier.padding(start = AVATAR + 12.dp)) // from where the names start

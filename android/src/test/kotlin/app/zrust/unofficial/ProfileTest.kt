@@ -41,8 +41,12 @@ class ProfileTest {
         state.back()
         assertEquals(Screen.ME, state.screen)
         assertEquals(listOf(7L, 7L, 8L, 0L), asked)
+        state.onEvent(Event.Profile(OWN_PROFILE, Profile("made up"), null))
+        state.onEvent(Event.Profile(OWN_PROFILE, null, "No")) // keeps what is there
+        assertEquals("made up", state.profile.own?.name)
 
         state.onEvent(Event.SignedOut)
+        assertNull(state.profile.own)
         state.onEvent(Event.Profile(OWN_PROFILE, Profile("made up", phone = "0000"), null)) // of the account before
         assertNull(state.profile.profile)
     }

@@ -56,6 +56,10 @@ class ProfileState(private val core: Core) {
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** The user's own, once it has been loaded. */
+    var own by mutableStateOf<Profile?>(null)
+        private set
+
     fun load(id: Long, title: String) {
         clear()
         this.id = id
@@ -76,11 +80,18 @@ class ProfileState(private val core: Core) {
 
     fun onEvent(event: Event) {
         when (event) {
-            is Event.Profile -> if (event.id == id) {
-                profile = event.profile
-                error = event.error
+            is Event.Profile -> {
+                if (event.id == OWN_PROFILE) own = event.profile ?: own
+                if (event.id == id) {
+                    profile = event.profile
+                    error = event.error
+                }
             }
-            Event.SignedOut -> clear()
+            is Event.SignedIn -> own = null
+            Event.SignedOut -> {
+                clear()
+                own = null
+            }
             else -> {}
         }
     }
