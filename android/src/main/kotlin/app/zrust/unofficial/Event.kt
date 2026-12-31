@@ -161,6 +161,8 @@ data class Message(
     val quote: Quote? = null,
     /** The most frequent first. */
     val reactions: List<Reaction> = emptyList(),
+    /** Address of the sender's picture, if they are in the friends list the core holds. */
+    val avatar: String = "",
 )
 
 /** `count` people, and the user is one of them if `mine`. */
@@ -320,6 +322,7 @@ private fun message(json: JSONObject) = Message(
     canReply = json.getBoolean("can_reply"),
     quote = json.optJSONObject("quote")?.run { Quote(getString("sender"), getString("text"), getBoolean("from_me")) },
     reactions = json.getJSONArray("reactions").objects { Reaction(it.getString("emoji"), it.getInt("count"), it.getBoolean("mine")) },
+    avatar = json.getString("avatar"),
 )
 
 private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)

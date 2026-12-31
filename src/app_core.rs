@@ -336,6 +336,8 @@ pub struct Message {
     pub ts_ms: i64,
     /// Only set for other people's messages in a group.
     pub sender: String,
+    /// Address of the sender's picture, if they are in the friends list the core holds.
+    pub avatar: String,
     pub text: String,
     /// The first web address in it.
     pub link: String,
@@ -788,7 +790,7 @@ impl Core {
                     };
                     match finish_load_messages(env).await {
                         Ok((items, note, complete)) => {
-                            Ok((conversations(items), format!("{restored}{note}"), complete))
+                            Ok((items, format!("{restored}{note}"), complete))
                         }
                         Err(error) => Err(format!("{restored}{error}")),
                     }
@@ -809,7 +811,7 @@ impl Core {
                 match result {
                     Ok((items, note, complete)) => {
                         core.emit(UiEvent::LoadFailed(!complete));
-                        core.emit_inbox(&flags, items);
+                        core.emit_inbox(&flags, conversations(items, &flags.friends));
                         core.emit(UiEvent::Status { text: note, error: false });
                     }
                     Err(message) => {
@@ -943,7 +945,12 @@ impl Core {
                     Some(error)
                 }
             };
+            let loaded = error.is_none();
             core.emit(UiEvent::Friends { friends: flags.friends.clone(), error });
+            drop(flags);
+            if loaded {
+                core.load_messages(); // the messages on screen have no pictures of their senders yet
+            }
         });
         flags.friends_task = Some(task.abort_handle());
     }
@@ -1036,7 +1043,7 @@ impl Core {
                 let mut flags = lock(&core.flags);
                 flags.older_loading = false;
                 let result = result.map(|(messages, more)| {
-                    let mut messages = message_rows(&lock(&HISTORY), &messages);
+                    let mut messages = message_rows(&lock(&HISTORY), &messages, &flags.friends);
                     messages.extend(flags.sending_in(thread_id));
                     (messages, more)
                 });
@@ -1192,7 +1199,7 @@ impl Core {
             if flags.sending.is_some() || flags.changing || !flags.signed_in {
                 return false;
             }
-            let mut shown = message_rows(&History::default(), std::slice::from_ref(message)).remove(0);
+            let mut shown = message_rows(&History::default(), std::slice::from_ref(message), &[]).remove(0);
             shown.ts_ms = mobile::unix_ms() as i64;
             shown.sending = true;
             flags.sending = Some((thread_id, shown.clone()));
@@ -1331,7 +1338,7 @@ impl Core {
     }
 }
 
-fn conversations(items: Vec<ChatPreview>) -> Vec<Conversation> {
+fn conversations(items: Vec<ChatPreview>, friends: &[Friend]) -> Vec<Conversation> {
     let history = lock(&HISTORY);
     items
         .into_iter()
@@ -1342,7 +1349,7 @@ fn conversations(items: Vec<ChatPreview>) -> Vec<Conversation> {
             loads_older: history::loads_older(item.thread_id, item.is_group),
             muted: false, // `emit_inbox` knows
             last_ts_ms: item.last_ts_ms,
-            messages: message_rows(&history, &item.messages),
+            messages: message_rows(&history, &item.messages, friends),
             title: item.title,
             avatar: item.avatar,
             preview: item.preview,
@@ -1350,7 +1357,7 @@ fn conversations(items: Vec<ChatPreview>) -> Vec<Conversation> {
         .collect()
 }
 
-fn message_rows(history: &History, messages: &[ChatMessage]) -> Vec<Message> {
+fn message_rows(history: &History, messages: &[ChatMessage], friends: &[Friend]) -> Vec<Message> {
     messages
         .iter()
         .map(|message| Message {
@@ -1361,6 +1368,11 @@ fn message_rows(history: &History, messages: &[ChatMessage]) -> Vec<Message> {
             } else {
                 String::new()
             },
+            avatar: friends
+                .iter()
+                .find(|friend| message.is_group && !message.is_self && friend.id == message.sender_id)
+                .map(|friend| friend.avatar.clone())
+                .unwrap_or_default(),
             text: mobile::chat_message_text(message),
             link: mobile::message_link(message),
             picture: message.picture.clone(),
@@ -1884,11 +1896,10 @@ async fn run_live(
         last_reload = Some(Instant::now());
         reload_at = match finish_load_messages(env.clone()).await {
             Ok((items, note, true)) => {
-                let items = conversations(items);
                 let flags = lock(&core.flags);
                 if flags.signed_in {
                     core.emit(UiEvent::LoadFailed(false));
-                    core.emit_inbox(&flags, items);
+                    core.emit_inbox(&flags, conversations(items, &flags.friends));
                     core.emit(UiEvent::Status { text: note, error: false });
                 }
                 None
@@ -3228,7 +3239,7 @@ mod tests {
             is_group: false,
             messages: Vec::new(),
         };
-        core.emit_inbox(&flags, conversations(vec![preview(7), preview(8)]));
+        core.emit_inbox(&flags, conversations(vec![preview(7), preview(8)], &[]));
         drop(flags);
         assert!(!core.send_text(8, false, "second", 0));
         let items = wait(&events, |event| match event {
@@ -3319,9 +3330,22 @@ mod tests {
         let mut history = History { uid: 42, ..History::default() };
         history.react(vec![reaction(1, "👍"), reaction(1, "❤️"), reaction(42, "❤️")]);
         let message = ChatMessage { id: 5, ..outgoing(7, false, "webchat", "hi".to_string(), String::new()) };
-        let row = message_rows(&history, &[message]).remove(0);
+        let row = message_rows(&history, &[message], &[]).remove(0);
         let counts: Vec<_> = row.reactions.iter().map(|it| (it.emoji.as_str(), it.count, it.mine)).collect();
         assert_eq!(counts, [("❤️", 2, true), ("👍", 1, false)]);
+    }
+
+    #[test]
+    fn only_a_friend_in_a_group_has_a_picture_beside_the_message() {
+        let friends = [Friend { id: 9, name: String::new(), avatar: "a.jpg".to_string() }];
+        let avatar = |sender_id, is_group, is_self| {
+            let sent = outgoing(7, is_group, "webchat", "hi".to_string(), String::new());
+            let message = ChatMessage { sender_id, is_self, ..sent };
+            message_rows(&History::default(), &[message], &friends).remove(0).avatar
+        };
+        assert_eq!(avatar(9, true, false), "a.jpg");
+        assert!(avatar(8, true, false).is_empty() && avatar(0, true, false).is_empty());
+        assert!(avatar(9, true, true).is_empty() && avatar(9, false, false).is_empty());
     }
 
     #[test]

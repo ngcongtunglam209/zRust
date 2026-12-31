@@ -20,7 +20,7 @@ class EventTest {
         assertEquals(Event::class.java.classes.filter { it.interfaces.contains(Event::class.java) }.toSet(),
             events.map { it.javaClass }.toSet())
 
-        val hello = Message(5, 1_900_000_000_123, "Trần Ví Dụ", "Xin chào", "https://example.com/a?b=1", "", false, false, canRecall = true, canReply = true)
+        val hello = Message(5, 1_900_000_000_123, "Trần Ví Dụ", "Xin chào", "https://example.com/a?b=1", "", false, false, canRecall = true, canReply = true, avatar = "https://example.com/s.jpg")
         val sending = hello.copy(id = 0, text = "Đang gửi", sending = true, canRecall = false, canReply = false)
         val quote = Quote("An Ví Dụ", "[Photo]", fromMe = true)
         val file = FileInfo("Bản thảo.pdf", 5_000_000_000, video = false)

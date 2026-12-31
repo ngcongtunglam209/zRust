@@ -270,16 +270,23 @@ private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) 
                 textAlign = TextAlign.Center,
             )
         }
-        Bubble(
-            row.message,
-            row.first,
-            state,
-            onLink,
-            Modifier
-                .fillMaxWidth()
-                .padding(start = if (fromMe) 48.dp else 0.dp, end = if (fromMe) 0.dp else 48.dp)
-                .wrapContentWidth(if (fromMe) Alignment.End else Alignment.Start),
-        )
+        Box {
+            val inGroup = row.message.sender.isNotEmpty()
+            if (inGroup && row.first) {
+                Avatar(row.message.sender, picture = loaded(state.pictures, row.message.avatar, afterMs = 300), size = 32.dp)
+            }
+            Bubble(
+                row.message,
+                row.first,
+                state,
+                onLink,
+                Modifier
+                    .fillMaxWidth()
+                    // Beside the avatar a photo needs more of the width.
+                    .padding(start = if (fromMe) 48.dp else if (inGroup) 40.dp else 0.dp, end = if (fromMe) 0.dp else if (inGroup) 16.dp else 48.dp)
+                    .wrapContentWidth(if (fromMe) Alignment.End else Alignment.Start),
+            )
+        }
     }
 }
 

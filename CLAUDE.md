@@ -175,6 +175,7 @@ Untried against Zalo. One request returns every friend, sent only when the user 
 - Zalo's entries also hold phone numbers, birthdays and last activity. `parse_friends` reads only `userId`, `displayName` and `avatar`; add nothing to `Friend`.
 - The list stays in memory. Only the name of a friend whose chat was started is saved, in `History.names`.
 - `start_chat` sends nothing. Do not ask for a profile per friend.
+- `message_rows` puts a friend's picture beside their group messages, as an address and never an ID. It shows only once the list is held, so `load_friends` reloads the inbox; anyone else gets the first letter of the name.
 - Only `friend.api.zaloapp.com`: the APK's other host, `friend.talk.zing.vn`, must not get the session key.
 
 ### Voice calls (`src/call.rs` + `src/relay.rs` + `Line` in `src/app_core.rs`)

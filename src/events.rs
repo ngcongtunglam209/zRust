@@ -168,6 +168,7 @@ mod tests {
             id,
             ts_ms: 1_900_000_000_123,
             sender: "Trần Ví Dụ".to_string(),
+            avatar: "https://example.com/s.jpg".to_string(),
             text: text.to_string(),
             link: "https://example.com/a?b=1".to_string(),
             picture: String::new(),
