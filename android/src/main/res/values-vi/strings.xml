@@ -82,6 +82,9 @@
 
     <!-- Settings -->
     <string name="notifications">Thông báo</string>
+    <string name="profile_pictures">Ảnh đại diện</string>
+    <string name="stranger_pictures">Ảnh của người lạ</string>
+    <string name="stranger_pictures_note">zrust hỏi Zalo ảnh của người chưa kết bạn đã nhắn cho bạn hoặc nhắn trong nhóm bạn mở. Khi tắt, zrust không hỏi và chỉ hiện chữ cái đầu của tên.</string>
     <string name="backup">Sao lưu</string>
     <string name="updates">Cập nhật</string>
     <string name="about">Giới thiệu và quyền riêng tư</string>

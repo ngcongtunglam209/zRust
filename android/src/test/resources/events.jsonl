@@ -20,7 +20,7 @@
 {"error":"No","thread_id":7,"type":"ChangeDone"}
 {"error":null,"messages":[{"avatar":"https://example.com/s.jpg","can_recall":false,"can_reply":false,"file":null,"from_me":false,"id":4,"link":"https://example.com/a?b=1","picture":"","quote":null,"reactions":[],"sender":"Trần Ví Dụ","sending":false,"text":"Cũ","ts_ms":1900000000123}],"more":true,"thread_id":7,"type":"Older"}
 {"error":"No","messages":[],"more":false,"thread_id":7,"type":"Older"}
-{"hidden":true,"members":[{"id":3,"name":"Lê Giả Định","role":"Owner"}],"received":1,"total":30,"type":"Members"}
+{"hidden":true,"members":[{"avatar":"https://example.com/m3.jpg","id":3,"name":"Lê Giả Định","role":"Owner"}],"received":1,"total":30,"type":"Members"}
 {"error":"No","type":"MembersFailed"}
 {"error":null,"packs":[50,0],"type":"StickerPacks"}
 {"error":"No","packs":[0],"type":"StickerPacks"}

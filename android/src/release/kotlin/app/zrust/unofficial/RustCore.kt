@@ -40,6 +40,8 @@ object RustCore : Core {
     external override fun startCall(peer: Long, isGroup: Boolean): Boolean
     external override fun acceptCall()
     external override fun hangUp()
+    external override fun loadSenderPictures(groupId: Long)
+    external override fun setHidesStrangers(on: Boolean)
     external override fun setTakesCalls(on: Boolean)
     external override fun speak(frame: ShortArray): Boolean
     external override fun listen(frame: ShortArray): Boolean

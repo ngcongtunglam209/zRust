@@ -100,8 +100,8 @@ data class Choice(val label: String, val avatarUrl: String)
 
 data class Sticker(val id: Int, val pack: Int, val kind: Int, val picture: String)
 
-/** `role` is "Owner", "Admin" or empty. */
-data class Member(val id: Long, val name: String, val role: String)
+/** `role` is "Owner", "Admin" or empty, and `avatar` can be empty. */
+data class Member(val id: Long, val name: String, val role: String, val avatar: String = "")
 
 /** `name` can be "Unknown contact", and `avatar` empty. */
 data class Friend(val id: Long, val name: String, val avatar: String)
@@ -134,7 +134,7 @@ data class Conversation(
     val muted: Boolean,
     /** Oldest first. */
     val messages: List<Message>,
-    /** Only for groups, and empty if there is none. */
+    /** Empty if there is none, and for a person who is not looked up. */
     val avatar: String = "",
 )
 
@@ -239,7 +239,7 @@ fun readEvent(json: String, pixels: ByteArray): Event {
         )
         "Members" -> Event.Members(
             members = event.getJSONArray("members").objects {
-                Member(it.getLong("id"), it.getString("name"), it.getString("role"))
+                Member(it.getLong("id"), it.getString("name"), it.getString("role"), it.getString("avatar"))
             },
             received = event.getInt("received"),
             total = event.getInt("total"),

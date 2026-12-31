@@ -13,6 +13,9 @@ class FriendsTest {
             calls.add("load")
         }
         override fun loadProfile(id: Long) {}
+        override fun setHidesStrangers(on: Boolean) {
+            calls.add("hide $on")
+        }
         override fun startChat(id: Long) = calls.add("start $id")
         override fun sendText(threadId: Long, isGroup: Boolean, text: String, replyTo: Long) =
             calls.add("send $threadId $isGroup $text")
@@ -72,6 +75,19 @@ class FriendsTest {
         friends.load()
         state.onEvent(Event.SignedOut)
         assertTrue(friends.list == null && friends.error == null && !friends.loading)
+    }
+
+    @Test
+    fun hidingStrangersIsRememberedAndTheCoreKnowsItBeforeItLoads() {
+        var saved = false
+        fun started() = object : Core by state.core {
+            override fun start(dataDir: String, onEvent: (Event) -> Unit) = null
+            override fun restoreSession() = null.also { calls.add("restore") }
+            override fun setTakesCalls(on: Boolean) {}
+        }.let { core -> AppState(core, settings = SettingsState(saved) { saved = it }).apply { start("") {} } }
+        started().hideStrangers(true)
+        assertTrue(started().settings.hidesStrangers)
+        assertEquals(listOf("hide false", "restore", "hide true", "hide true", "restore"), calls)
     }
 
     @Test

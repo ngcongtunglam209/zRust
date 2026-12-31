@@ -79,7 +79,7 @@ class EventTest {
         assertEquals(1, all<Event.SessionOver>().size)
         assertEquals(listOf(Event.ChoicesSelected(listOf(true, false))), all<Event.ChoicesSelected>())
         assertEquals(
-            listOf(Event.Members(listOf(Member(3, "Lê Giả Định", "Owner")), 1, 30, true)),
+            listOf(Event.Members(listOf(Member(3, "Lê Giả Định", "Owner", "https://example.com/m3.jpg")), 1, 30, true)),
             all<Event.Members>(),
         )
         val profile = Profile(

@@ -90,7 +90,10 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
             let members: Vec<_> = list
                 .members
                 .iter()
-                .map(|member| json!({ "id": member.id, "name": member.name, "role": member.role }))
+                .map(|member| {
+                    let avatar = list.pictures.get(&member.id).map_or("", String::as_str);
+                    json!({ "id": member.id, "name": member.name, "role": member.role, "avatar": avatar })
+                })
                 .collect();
             json!({
                 "type": "Members",
@@ -210,6 +213,8 @@ mod tests {
         };
         let members = GroupMembers {
             members: vec![GroupMember { id: 3, name: "Lê Giả Định".to_string(), role: "Owner" }],
+            // The one who is not in the list must not be in the event either.
+            pictures: [3, 4].map(|id| (id, format!("https://example.com/m{id}.jpg"))).into(),
             received: 1,
             total: 30,
             hidden: true,

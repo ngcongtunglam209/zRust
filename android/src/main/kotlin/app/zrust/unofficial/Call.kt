@@ -211,7 +211,7 @@ fun CallScreen(state: AppState, call: Event.Call, showsWho: Boolean = true) {
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Avatar(name, picture = loaded(state.pictures, if (showsWho) state.friends.avatar(call.peer) else ""), size = 112.dp)
+            Avatar(name, picture = loaded(state.pictures, if (showsWho) state.avatarOf(call.peer) else ""), size = 112.dp)
             Text(
                 name,
                 Modifier.semantics { heading() },
@@ -295,6 +295,10 @@ private fun Named(name: String, button: @Composable () -> Unit) {
         button()
         Text(name, Modifier.clearAndSetSemantics {}, fontSize = 14.sp)
     }
+}
+
+private fun AppState.avatarOf(id: Long) = friends.avatar(id).ifEmpty {
+    inbox.conversations.find { !it.isGroup && it.id == id }?.avatar.orEmpty()
 }
 
 fun AppState.nameOf(id: Long) = inbox.conversations.find { !it.isGroup && it.id == id }?.title

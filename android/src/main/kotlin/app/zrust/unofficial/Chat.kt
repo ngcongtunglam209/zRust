@@ -97,6 +97,10 @@ fun ChatScreen(state: AppState) {
     LaunchedEffect(thread.id, thread.unread) {
         if (thread.unread) state.markOpened(thread.id)
     }
+    // With every new message, because its sender can be new too.
+    LaunchedEffect(thread.id, thread.messages) {
+        if (thread.isGroup) state.core.loadSenderPictures(thread.id)
+    }
     Column(
         Modifier
             .screenPadding()

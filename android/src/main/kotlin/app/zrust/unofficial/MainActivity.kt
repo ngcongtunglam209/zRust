@@ -36,7 +36,8 @@ class ZrustApp : Application() {
         attachFolder(this).deleteRecursively() // left if the process ended while sending
         val updater = Updater(this).apply { clear() } // also left if the process ended
         val core = createCore()
-        AppState(core, notifier, updater, lockState(this), AndroidPhone(this, core, notifier)).apply { start(filesDir.path) { main.post(it) } }
+        AppState(core, notifier, updater, lockState(this), AndroidPhone(this, core, notifier), settingsState(this))
+            .apply { start(filesDir.path) { main.post(it) } }
     }
 }
 

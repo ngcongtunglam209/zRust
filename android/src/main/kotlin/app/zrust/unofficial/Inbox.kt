@@ -141,8 +141,8 @@ fun InboxScreen(state: AppState) {
 
 @Composable
 fun ConversationAvatar(state: AppState, item: Conversation, size: Dp) {
-    // Messages come without the picture of a person, so it shows only once the friends list is held.
-    val url = if (item.isGroup) item.avatar else state.friends.avatar(item.id)
+    // A chat just begun from the friends list has no picture of its own yet.
+    val url = item.avatar.ifEmpty { if (item.isGroup) "" else state.friends.avatar(item.id) }
     val symbol = when {
         item.isGroup -> Symbols.group
         item.isMyCloud -> Symbols.myCloud

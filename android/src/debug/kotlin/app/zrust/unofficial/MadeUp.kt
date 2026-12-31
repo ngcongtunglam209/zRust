@@ -57,7 +57,7 @@ fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i 
             val file = if (number == FILES_CHAT) FILES.getOrNull(38 - row) else null
             if (file == null) message else message.copy(text = if (file.video) "[Video]" else "[File]", link = "", picture = "", file = file)
         },
-        avatar = if (isGroup && number % 2 == 0) "made-up:avatar/$number" else "",
+        avatar = if (number % 2 == 0 && !isMyCloud) "made-up:avatar/$number" else "",
     )
 }
 
@@ -109,7 +109,7 @@ val MADE_UP_FRIENDS = List(40) { i ->
 }.sortedBy { it.name.lowercase() }
 
 val MADE_UP_MEMBERS = List(40) { i ->
-    Member(i + 1L, "${PEOPLE[i % PEOPLE.size]} ${i + 1}", if (i == 0) "Owner" else if (i < 3) "Admin" else "")
+    Member(i + 1L, "${PEOPLE[i % PEOPLE.size]} ${i + 1}", if (i == 0) "Owner" else if (i < 3) "Admin" else "", if (i % 2 == 0) "made-up:avatar/$i" else "")
 }
 
 fun madeUpProfile(id: Long): Profile {

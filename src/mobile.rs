@@ -173,6 +173,8 @@ pub struct Profile {
 pub struct GroupMembers {
     /// Owner first, then admins, then everyone else.
     pub members: Vec<GroupMember>,
+    /// By ID, also of members that are left out because the list is hidden: only for messages they sent.
+    pub pictures: HashMap<i64, String>,
     /// Unique people Zalo sent, before a hidden list is filtered.
     pub received: usize,
     pub total: usize,
@@ -857,6 +859,11 @@ impl MobileClient {
         uid: i64,
     ) -> Result<String, String> {
         Ok(shown_name(&profile_name(&self.chat_profile_data(chat, uid, "120").await?)))
+    }
+
+    /// Empty if the person has none.
+    pub async fn chat_profile_picture(&self, chat: &ChatSession, uid: i64) -> Result<String, String> {
+        Ok(profile_picture(&self.chat_profile_data(chat, uid, "120").await?))
     }
 
     /// All friends, by name. Zalo sends them in one answer.
@@ -1705,6 +1712,16 @@ fn field_names(entry: Option<&Value>) -> Vec<&String> {
         .collect()
 }
 
+/// The small one, or empty.
+fn profile_picture(data: &Value) -> String {
+    let profile = data.get("profile").unwrap_or(data);
+    ["avt", "avt_full"]
+        .map(|key| zalo_picture(&text_field(profile, &[key]).unwrap_or_default()))
+        .into_iter()
+        .find(|link| !link.is_empty())
+        .unwrap_or_default()
+}
+
 /// `None` without a name, as every account has one.
 fn parse_profile(data: &Value, is_self: bool) -> Option<Profile> {
     let profile = data.get("profile").unwrap_or(data);
@@ -1944,6 +1961,12 @@ fn parse_group_members(data: &Value, self_uid: i64) -> Option<GroupMembers> {
         .filter_map(|item| i64_field(item, &["id"]))
         .chain(list("adminIds").iter().filter_map(value_to_i64))
         .collect();
+    let pictures = list("admins")
+        .iter()
+        .chain(list("currentMems"))
+        .filter_map(|item| Some((i64_field(item, &["id"])?, zalo_picture(&text_field(item, &["avatar"])?))))
+        .filter(|(_, picture)| !picture.is_empty())
+        .collect();
     let mut seen = HashSet::new();
     let mut members: Vec<GroupMember> = list("admins")
         .iter()
@@ -1989,6 +2012,7 @@ fn parse_group_members(data: &Value, self_uid: i64) -> Option<GroupMembers> {
     });
     Some(GroupMembers {
         members,
+        pictures,
         received,
         total,
         hidden,
@@ -4088,7 +4112,9 @@ mod tests {
                 "groupId": 900, "creatorId": "3", "totalMembers": 5,
                 "admins": [{"id": 2, "dName": "Binh"}, {"id": 3, "dName": "Chi"}],
                 "currentMems": [
-                    {"id": 1, "dName": "An"}, {"id": "2", "dName": "Binh"}, {"id": 4, "dName": ""}
+                    {"id": 1, "dName": "An", "avatar": "https://example.com/a.jpg"},
+                    {"id": "2", "dName": "Binh"},
+                    {"id": 4, "dName": "", "avatar": "http://s120-ava-talk.zadn.vn/a.jpg"}
                 ],
                 "setting": lock
             })
@@ -4106,6 +4132,8 @@ mod tests {
             let member = parse_group_members(&group(lock.clone()), 1).unwrap();
             assert_eq!(rows(&member), [(3, "Owner"), (2, "Admin"), (1, "")]);
             assert_eq!((member.received, member.hidden), (4, true));
+            let picture = "https://s120-ava-talk.zadn.vn/a.jpg".to_string();
+            assert_eq!(member.pictures, HashMap::from([(4, picture)]));
             assert_eq!(parse_group_members(&group(lock.clone()), 2).unwrap().members.len(), 4);
             assert_eq!(parse_group_members(&group(lock), 3).unwrap().members.len(), 4);
         }

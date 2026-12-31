@@ -16,6 +16,7 @@ class AppState(
     updater: Updater? = null,
     val lock: LockState = LockState(),
     phone: CallPhone? = null,
+    val settings: SettingsState = SettingsState(),
 ) {
     /** The storage could not be used, so nothing else works. */
     var startFailed by mutableStateOf(false)
@@ -42,7 +43,6 @@ class AppState(
     val signIn = SignInState(core)
     val members = MembersState()
     val profile = ProfileState(core)
-    val settings = SettingsState()
     val friends = FriendsState(core)
     val chat = ChatState(core)
     val pictures = PictureState(core)
@@ -66,6 +66,7 @@ class AppState(
         val error = core.start(dataDir) { event -> post { onEvent(event) } }
         startFailed = error != null
         if (error != null) return
+        core.setHidesStrangers(settings.hidesStrangers)
         account = core.restoreSession()
         calls.takeCalls(calls.takesCalls && account != null)
     }
@@ -104,6 +105,11 @@ class AppState(
         friends.onEvent(event)
         calls.onEvent(event)
         notify.onEvent(event, ::isOnScreen)
+    }
+
+    fun hideStrangers(on: Boolean) {
+        settings.hideStrangers(on)
+        core.setHidesStrangers(on)
     }
 
     fun setVisible(on: Boolean) {

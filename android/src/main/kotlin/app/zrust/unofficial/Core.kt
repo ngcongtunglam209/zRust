@@ -57,6 +57,15 @@ interface Core {
     /** Also declines or cancels. */
     fun hangUp()
 
+    /**
+     * Looks up the pictures of senders in this group who are not friends; an `Event.Inbox` follows if there are
+     * new ones. It asks Zalo once per person, so call it as often as needed.
+     */
+    fun loadSenderPictures(groupId: Long)
+
+    /** Call it before `restoreSession`. While on, no picture of a person who is not a friend is looked up or shown. */
+    fun setHidesStrangers(on: Boolean)
+
     /** Off until this turns it on. A phone that takes calls rings for the caller. */
     fun setTakesCalls(on: Boolean)
 

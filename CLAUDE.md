@@ -176,7 +176,10 @@ The list and its pictures loaded on a real account (2027-01-01); starting a chat
 - Zalo's entries also hold phone numbers, birthdays and last activity. `parse_friends` reads only `userId`, `displayName` and `avatar`; add nothing to `Friend`.
 - The list is saved as `friends.json` with the account's ID, and every way of signing out deletes it. The name of a friend whose chat was started is also saved, in `History.names`.
 - `start_chat` sends nothing. Do not ask for a profile per friend.
-- `message_rows` puts a friend's picture beside their group messages, as an address and never an ID. It shows only once the list is held, so `load_friends` reloads the inbox; anyone else gets the first letter of the name.
+- `message_rows` puts a friend's picture beside their group messages, as an address and never an ID. It shows only once the list is held, so `load_friends` reloads the inbox.
+- `find_strangers` looks up the pictures of anyone else, which is untried on a real account: `/group/info` once for the senders of an open group, or a profile per person for one-to-one chats, at most `STRANGERS_AT_ONCE` after a load. Each person is asked for once, a failure counts as no picture until the app starts again, and nobody is asked for before the friends list is held. The addresses are saved in `friends.json` and dropped at an app start when it is a day old.
+- `hides_strangers` must stop the requests, not only the pictures. The switch is in `Settings.kt` and is set before `restore_session`.
+- `GroupMembers.pictures` also has members that `lockViewMember` hides. Only `find_strangers` may use those, for people who wrote in the group; `events.rs` sends the pictures of listed members only.
 - Only `friend.api.zaloapp.com`: the APK's other host, `friend.talk.zing.vn`, must not get the session key.
 
 ### Voice calls (`src/call.rs` + `src/relay.rs` + `Line` in `src/app_core.rs`)

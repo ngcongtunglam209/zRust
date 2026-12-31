@@ -80,14 +80,14 @@ fun MembersScreen(state: AppState) {
             contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues(),
         ) {
             items(list?.members.orEmpty(), key = { it.id }) { member ->
-                MemberRow(member) { state.openProfile(member.id, member.name) }
+                MemberRow(member, state.pictures) { state.openProfile(member.id, member.name) }
             }
         }
     }
 }
 
 @Composable
-private fun MemberRow(member: Member, onClick: () -> Unit) {
+private fun MemberRow(member: Member, pictures: PictureState, onClick: () -> Unit) {
     // The row reads as one, because it can be clicked.
     Column(Modifier.clickable(onClickLabel = stringResource(R.string.see_profile), role = Role.Button, onClick = onClick)) {
         Row(
@@ -95,7 +95,7 @@ private fun MemberRow(member: Member, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(member.name)
+            Avatar(member.name, picture = loaded(pictures, member.avatar, afterMs = 300))
             val role = when (member.role) {
                 "Owner" -> stringResource(R.string.owner)
                 "Admin" -> stringResource(R.string.admin)

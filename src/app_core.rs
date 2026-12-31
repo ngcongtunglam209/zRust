@@ -70,7 +70,13 @@ struct SavedFriends {
     uid: i64,
     loaded_ms: i64,
     friends: Vec<Friend>,
+    /// As in `Flags`, but only those with a picture. Older files have none.
+    #[serde(default)]
+    strangers: HashMap<i64, String>,
 }
+
+/// Most people whose profile is asked for after one load of the inbox.
+const STRANGERS_AT_ONCE: usize = 20;
 
 struct Outgoing {
     /// Saved once Zalo confirms it. Its client ID and time are set when it is sent.
@@ -332,7 +338,7 @@ pub struct Conversation {
     pub id: i64,
     pub is_group: bool,
     pub title: String,
-    /// Address of the group's picture, or empty.
+    /// Address of the picture of the group or person, or empty.
     pub avatar: String,
     pub preview: String,
     pub last_ts_ms: i64,
@@ -438,8 +444,13 @@ struct Flags {
     download: Option<oneshot::Sender<()>>,
     /// Set while the friends list loads.
     friends_task: Option<tokio::task::AbortHandle>,
-    /// From Zalo's last answer, in memory only.
+    /// From Zalo's last answer, or from `FRIENDS_FILE`.
     friends: Vec<Friend>,
+    /// Picture addresses of people who are not friends, empty for those who have none or could not be looked up.
+    strangers: HashMap<i64, String>,
+    /// The user wants no pictures of them, so Zalo is not asked either.
+    hides_strangers: bool,
+    finding_strangers: bool,
     /// From Zalo's last answer. No other pack may be asked for.
     sticker_packs: Vec<i32>,
     /// As the interface shows it. No other call starts meanwhile.
@@ -457,6 +468,25 @@ impl Flags {
     // before `sending` is cleared; match them by client ID if it is noticed.
     fn sending_in(&self, thread_id: i64) -> Option<Message> {
         self.sending.as_ref().filter(|(id, _)| *id == thread_id).map(|(_, message)| message.clone())
+    }
+
+    /// The address, which can be empty. `None` for someone who was not looked up.
+    fn picture_of(&self, id: i64) -> Option<&String> {
+        let friend = self.friends.iter().find(|friend| friend.id == id).map(|friend| &friend.avatar);
+        friend.or_else(|| self.strangers.get(&id))
+    }
+
+    /// Those of `ids` whose picture Zalo may be asked for now.
+    fn not_looked_up(&self, ids: impl IntoIterator<Item = i64>) -> Vec<i64> {
+        // Without the friends list everyone would look like a stranger.
+        if self.hides_strangers || self.finding_strangers || self.friends.is_empty() || !self.signed_in {
+            return Vec::new();
+        }
+        ids.into_iter().filter(|id| self.picture_of(*id).is_none()).collect()
+    }
+
+    fn found_strangers(&self) -> HashMap<i64, String> {
+        self.strangers.iter().filter(|(_, link)| !link.is_empty()).map(|(id, link)| (*id, link.clone())).collect()
     }
 }
 
@@ -501,7 +531,14 @@ impl Core {
             item.messages.extend(flags.sending_in(item.id));
             item.muted = flags.mutes.get(&(item.is_group, item.id)).is_some_and(|until| now < *until);
         }
+        let people = items.iter().filter(|item| !item.is_group && item.id != history::MY_CLOUD).map(|item| item.id);
+        let mut strangers = flags.not_looked_up(people);
         self.emit(UiEvent::Inbox(items));
+        if !strangers.is_empty() {
+            strangers.truncate(STRANGERS_AT_ONCE);
+            let core = self.clone();
+            RUNTIME.get().expect("runtime is initialized").spawn(async move { core.find_strangers(None, strangers).await });
+        }
     }
 
     /// Returns whether the list changed, so that the inbox must be shown again.
@@ -767,6 +804,7 @@ impl Core {
             task.abort(); // the next account must not get this list
         }
         flags.friends.clear();
+        flags.strangers.clear();
         if let Err(reason) = std::fs::remove_file(self.env.data_dir.join(FRIENDS_FILE))
             && reason.kind() != std::io::ErrorKind::NotFound
         {
@@ -840,7 +878,7 @@ impl Core {
                 match result {
                     Ok((items, note, complete)) => {
                         core.emit(UiEvent::LoadFailed(!complete));
-                        core.emit_inbox(&flags, conversations(items, &flags.friends));
+                        core.emit_inbox(&flags, conversations(items, &flags));
                         core.emit(UiEvent::Status { text: note, error: false });
                     }
                     Err(message) => {
@@ -886,8 +924,9 @@ impl Core {
                 .unwrap_or_else(|error| Err(crashed("Member", &error)));
                 match &result {
                     Ok(list) => log::info!(
-                        "Group members: received={} admins={} total={} hidden={} shown={}",
+                        "Group members: received={} pictures={} admins={} total={} hidden={} shown={}",
                         list.received,
+                        list.pictures.len(),
                         list.members.iter().filter(|member| !member.role.is_empty()).count(),
                         list.total,
                         list.hidden,
@@ -900,8 +939,13 @@ impl Core {
         true
     }
 
-    fn finish_load_members(self: &Arc<Self>, result: Result<GroupMembers, String>) {
+    fn finish_load_members(self: &Arc<Self>, mut result: Result<GroupMembers, String>) {
         let mut flags = lock(&self.flags);
+        if let Ok(list) = &mut result
+            && flags.hides_strangers
+        {
+            list.pictures.retain(|id, _| flags.friends.iter().any(|friend| friend.id == *id));
+        }
         // The event does not name the group, so it must come before another request can start.
         if flags.signed_in {
             self.emit(UiEvent::Members(result));
@@ -970,7 +1014,8 @@ impl Core {
                     changed = flags.friends != friends;
                     flags.friends = friends.clone();
                     // While `flags` is locked, so that signing out deletes it afterwards.
-                    save_friends(&core.env, &SavedFriends { uid, loaded_ms: mobile::unix_ms() as i64, friends });
+                    let strangers = flags.found_strangers();
+                    save_friends(&core.env, &SavedFriends { uid, loaded_ms: mobile::unix_ms() as i64, friends, strangers });
                     None
                 }
                 Err(error) => {
@@ -991,13 +1036,83 @@ impl Core {
     fn open_friends(self: &Arc<Self>) {
         let saved = read_friends(&self.env);
         let age = saved.as_ref().map(|saved| mobile::unix_ms() as i64 - saved.loaded_ms);
-        if let Some(SavedFriends { friends, .. }) = saved {
+        let is_new = age.is_some_and(|age| (0..FRIENDS_AGE_MS).contains(&age));
+        if let Some(SavedFriends { friends, strangers, .. }) = saved {
             let mut flags = lock(&self.flags);
             flags.friends = friends.clone();
+            if is_new {
+                flags.strangers = strangers; // older ones are looked up again, because people change their picture
+            }
             self.emit(UiEvent::Friends { friends, error: None });
         }
-        if !age.is_some_and(|age| (0..FRIENDS_AGE_MS).contains(&age)) {
+        if !is_new {
             self.load_friends();
+        }
+    }
+
+    /// Call it before `restore_session`. While `on`, only friends have a picture beside their name.
+    pub fn set_hides_strangers(self: &Arc<Self>, on: bool) {
+        let mut flags = lock(&self.flags);
+        if flags.hides_strangers == on {
+            return;
+        }
+        flags.hides_strangers = on;
+        if flags.signed_in {
+            flags.strangers.clear();
+            save_strangers(&self.env, &flags);
+            drop(flags);
+            self.load_messages();
+        }
+    }
+
+    /// Looks up the pictures of those who wrote in an open group and are not friends. Does nothing once they are known.
+    pub fn load_sender_pictures(self: &Arc<Self>, group_id: i64) {
+        let core = self.clone();
+        RUNTIME.get().expect("runtime is initialized").spawn(async move {
+            let senders = lock(&HISTORY)
+                .messages
+                .iter()
+                .filter(|message| message.is_group && message.thread_id == group_id)
+                .filter(|message| !message.is_self && message.sender_id > 0)
+                .map(|message| message.sender_id)
+                .collect();
+            core.find_strangers(Some(group_id), senders).await;
+        });
+    }
+
+    /// Asks Zalo once for each: for the members of `group_id` in one request, or for a profile per person.
+    async fn find_strangers(self: &Arc<Self>, group_id: Option<i64>, ids: Vec<i64>) {
+        let ids = {
+            let mut flags = lock(&self.flags);
+            let ids = flags.not_looked_up(ids);
+            if ids.is_empty() {
+                return;
+            }
+            flags.finding_strangers = true;
+            ids
+        };
+        let result = tokio::spawn(stranger_pictures(self.env.clone(), group_id, ids))
+            .await
+            .unwrap_or_else(|error| Err(crashed("Stranger", &error)));
+        let mut flags = lock(&self.flags);
+        flags.finding_strangers = false;
+        let (chat, found) = match result {
+            Ok(found) => found,
+            Err(error) => {
+                log::warn!("Could not look up pictures: {error}");
+                return;
+            }
+        };
+        if flags.hides_strangers || !flags.signed_in || !is_current_session(&self.env, &chat) {
+            return;
+        }
+        let with_picture = found.values().filter(|link| !link.is_empty()).count();
+        log::info!("Pictures of people who are not friends: {with_picture} of {}", found.len());
+        flags.strangers.extend(found);
+        if with_picture > 0 {
+            save_strangers(&self.env, &flags);
+            drop(flags);
+            self.load_messages(); // what is on screen has no pictures of them yet
         }
     }
 
@@ -1107,7 +1222,7 @@ impl Core {
                 let mut flags = lock(&core.flags);
                 flags.older_loading = false;
                 let result = result.map(|(messages, more)| {
-                    let mut messages = message_rows(&lock(&HISTORY), &messages, &flags.friends);
+                    let mut messages = message_rows(&lock(&HISTORY), &messages, &flags);
                     messages.extend(flags.sending_in(thread_id));
                     (messages, more)
                 });
@@ -1263,7 +1378,7 @@ impl Core {
             if flags.sending.is_some() || flags.changing || !flags.signed_in {
                 return false;
             }
-            let mut shown = message_rows(&History::default(), std::slice::from_ref(message), &[]).remove(0);
+            let mut shown = message_rows(&History::default(), std::slice::from_ref(message), &flags).remove(0);
             shown.ts_ms = mobile::unix_ms() as i64;
             shown.sending = true;
             flags.sending = Some((thread_id, shown.clone()));
@@ -1402,7 +1517,7 @@ impl Core {
     }
 }
 
-fn conversations(items: Vec<ChatPreview>, friends: &[Friend]) -> Vec<Conversation> {
+fn conversations(items: Vec<ChatPreview>, flags: &Flags) -> Vec<Conversation> {
     let history = lock(&HISTORY);
     items
         .into_iter()
@@ -1413,15 +1528,15 @@ fn conversations(items: Vec<ChatPreview>, friends: &[Friend]) -> Vec<Conversatio
             loads_older: history::loads_older(item.thread_id, item.is_group),
             muted: false, // `emit_inbox` knows
             last_ts_ms: item.last_ts_ms,
-            messages: message_rows(&history, &item.messages, friends),
+            messages: message_rows(&history, &item.messages, flags),
             title: item.title,
-            avatar: item.avatar,
+            avatar: if item.is_group { item.avatar } else { flags.picture_of(item.thread_id).cloned().unwrap_or_default() },
             preview: item.preview,
         })
         .collect()
 }
 
-fn message_rows(history: &History, messages: &[ChatMessage], friends: &[Friend]) -> Vec<Message> {
+fn message_rows(history: &History, messages: &[ChatMessage], flags: &Flags) -> Vec<Message> {
     messages
         .iter()
         .map(|message| Message {
@@ -1432,10 +1547,9 @@ fn message_rows(history: &History, messages: &[ChatMessage], friends: &[Friend])
             } else {
                 String::new()
             },
-            avatar: friends
-                .iter()
-                .find(|friend| message.is_group && !message.is_self && friend.id == message.sender_id)
-                .map(|friend| friend.avatar.clone())
+            avatar: Some(message.sender_id)
+                .filter(|_| message.is_group && !message.is_self)
+                .and_then(|id| flags.picture_of(id).cloned())
                 .unwrap_or_default(),
             text: mobile::chat_message_text(message),
             link: mobile::message_link(message),
@@ -1492,6 +1606,38 @@ fn save_friends(env: &Env, saved: &SavedFriends) {
     if let Err(error) = write_private(&env.data_dir.join(FRIENDS_FILE), &text) {
         log::warn!("Could not save the friends: {:?}", error.kind());
     }
+}
+
+/// Kept with the friends, so that they are as old and are deleted together.
+fn save_strangers(env: &Env, flags: &Flags) {
+    if let Some(saved) = read_friends(env) {
+        save_friends(env, &SavedFriends { strangers: flags.found_strangers(), ..saved });
+    }
+}
+
+/// The picture of each of `ids`, or an empty text. A failure counts as none, so that it is not asked for again and
+/// again; it is not saved, so the next start of the app asks once more.
+async fn stranger_pictures(
+    env: Env,
+    group_id: Option<i64>,
+    ids: Vec<i64>,
+) -> Result<(mobile::ChatSession, HashMap<i64, String>), String> {
+    let chat = read_chat_session(&env)?;
+    let client = MobileClient::new()?;
+    let log_failure = |error: &String| log::warn!("Could not look up a picture: {error}");
+    let mut found = HashMap::new();
+    if let Some(group_id) = group_id {
+        let list = client.chat_group_members(&chat, group_id).await.inspect_err(log_failure);
+        let mut pictures = list.map(|list| list.pictures).unwrap_or_default();
+        // Only of those who wrote, not of everyone in the group.
+        found.extend(ids.into_iter().map(|id| (id, pictures.remove(&id).unwrap_or_default())));
+    } else {
+        for id in ids {
+            let picture = client.chat_profile_picture(&chat, id).await.inspect_err(log_failure);
+            found.insert(id, picture.unwrap_or_default());
+        }
+    }
+    Ok((chat, found))
 }
 
 /// `None` if there are none for the account that is signed in.
@@ -2012,7 +2158,7 @@ async fn run_live(
                 let flags = lock(&core.flags);
                 if flags.signed_in {
                     core.emit(UiEvent::LoadFailed(false));
-                    core.emit_inbox(&flags, conversations(items, &flags.friends));
+                    core.emit_inbox(&flags, conversations(items, &flags));
                     core.emit(UiEvent::Status { text: note, error: false });
                 }
             }
@@ -3351,7 +3497,7 @@ mod tests {
             is_group: false,
             messages: Vec::new(),
         };
-        core.emit_inbox(&flags, conversations(vec![preview(7), preview(8)], &[]));
+        core.emit_inbox(&flags, conversations(vec![preview(7), preview(8)], &Flags::default()));
         drop(flags);
         assert!(!core.send_text(8, false, "second", 0));
         let items = wait(&events, |event| match event {
@@ -3442,22 +3588,37 @@ mod tests {
         let mut history = History { uid: 42, ..History::default() };
         history.react(vec![reaction(1, "👍"), reaction(1, "❤️"), reaction(42, "❤️")]);
         let message = ChatMessage { id: 5, ..outgoing(7, false, "webchat", "hi".to_string(), String::new()) };
-        let row = message_rows(&history, &[message], &[]).remove(0);
+        let row = message_rows(&history, &[message], &Flags::default()).remove(0);
         let counts: Vec<_> = row.reactions.iter().map(|it| (it.emoji.as_str(), it.count, it.mine)).collect();
         assert_eq!(counts, [("❤️", 2, true), ("👍", 1, false)]);
     }
 
     #[test]
-    fn only_a_friend_in_a_group_has_a_picture_beside_the_message() {
-        let friends = [Friend { id: 9, name: String::new(), avatar: "a.jpg".to_string() }];
+    fn a_known_sender_in_a_group_has_a_picture_beside_the_message() {
+        let mut flags = Flags {
+            friends: vec![Friend { id: 9, name: String::new(), avatar: "a.jpg".to_string() }],
+            strangers: HashMap::from([(10, "b.jpg".to_string()), (11, String::new())]),
+            signed_in: true,
+            ..Flags::default()
+        };
         let avatar = |sender_id, is_group, is_self| {
             let sent = outgoing(7, is_group, "webchat", "hi".to_string(), String::new());
             let message = ChatMessage { sender_id, is_self, ..sent };
-            message_rows(&History::default(), &[message], &friends).remove(0).avatar
+            message_rows(&History::default(), &[message], &flags).remove(0).avatar
         };
         assert_eq!(avatar(9, true, false), "a.jpg");
         assert!(avatar(8, true, false).is_empty() && avatar(0, true, false).is_empty());
         assert!(avatar(9, true, true).is_empty() && avatar(9, false, false).is_empty());
+        assert_eq!((avatar(10, true, false).as_str(), avatar(11, true, false).as_str()), ("b.jpg", ""));
+
+        // Nobody is asked for twice, and nobody at all without the friends list or against the user's wish.
+        assert_eq!(flags.not_looked_up([8, 9, 10, 11, 12]), [8, 12]);
+        assert_eq!(flags.found_strangers().len(), 1);
+        flags.hides_strangers = true;
+        assert!(flags.not_looked_up([8]).is_empty());
+        flags.hides_strangers = false;
+        flags.friends.clear();
+        assert!(flags.not_looked_up([8]).is_empty());
     }
 
     #[test]
@@ -3538,7 +3699,8 @@ mod tests {
         let friend = |name: &str| Friend { id: 7, name: name.to_string(), avatar: "a.jpg".to_string() };
         let save = |uid| {
             let friends = vec![friend("0900000001")];
-            save_friends(&core.env, &SavedFriends { uid, loaded_ms: mobile::unix_ms() as i64, friends });
+            let strangers = HashMap::from([(8, "b.jpg".to_string())]);
+            save_friends(&core.env, &SavedFriends { uid, loaded_ms: mobile::unix_ms() as i64, friends, strangers });
         };
         save(6);
         assert!(read_friends(&core.env).is_none());
@@ -3551,6 +3713,11 @@ mod tests {
         });
         assert_eq!(shown, [friend(mobile::UNKNOWN_CONTACT)]);
         assert!(lock(&core.flags).friends_task.is_none());
+        assert_eq!(lock(&core.flags).picture_of(8).unwrap(), "b.jpg");
+
+        lock(&core.flags).busy = true; // so that nothing loads
+        core.set_hides_strangers(true);
+        assert!(lock(&core.flags).picture_of(8).is_none() && read_friends(&core.env).unwrap().strangers.is_empty());
 
         core.leave_account(String::new(), false);
         assert!(!dir.join(FRIENDS_FILE).exists());

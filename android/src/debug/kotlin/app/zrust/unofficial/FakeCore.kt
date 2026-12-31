@@ -75,6 +75,7 @@ class FakeCore : Core {
     private var visible = false
     private var stayConnected = false
     private var takesCalls = false
+    private var hidesStrangers = false
     private var arrived = 0
     private var sending = false
     private var profileFailed = false
@@ -232,6 +233,19 @@ class FakeCore : Core {
 
     override fun hangUp() = show(CallStep.HUNG_UP)
 
+    override fun loadSenderPictures(groupId: Long) {}
+
+    /** Also forgets what was sent. The people in the groups all count as strangers. */
+    override fun setHidesStrangers(on: Boolean) {
+        if (on == hidesStrangers) return
+        hidesStrangers = on
+        conversations = madeUpConversations(ZonedDateTime.now()).map { chat ->
+            if (!on) return@map chat
+            chat.copy(avatar = if (chat.isGroup) chat.avatar else "", messages = chat.messages.map { it.copy(avatar = "") })
+        }
+        if (visible) loadMessages()
+    }
+
     override fun setTakesCalls(on: Boolean) {
         takesCalls = on
         if (on && visible) callIn() // not when the app starts with the switch on
@@ -270,7 +284,8 @@ class FakeCore : Core {
     override fun loadMembers(groupId: Long): Boolean {
         emit(Event.Busy(true))
         later {
-            emit(Event.Members(MADE_UP_MEMBERS, MADE_UP_MEMBERS.size, 45, hidden = false))
+            val members = if (hidesStrangers) MADE_UP_MEMBERS.map { it.copy(avatar = "") } else MADE_UP_MEMBERS
+            emit(Event.Members(members, members.size, 45, hidden = false))
             emit(Event.Busy(false))
         }
         return true

@@ -1,5 +1,6 @@
 package app.zrust.unofficial
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
@@ -44,11 +45,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Restoring a backup and logging out. Notifications, the lock and updates have their own files. */
-class SettingsState {
+/** Pictures, restoring a backup and logging out. Notifications, the lock and updates have their own files. */
+class SettingsState(hidesStrangers: Boolean = false, private val saveHidesStrangers: (Boolean) -> Unit = {}) {
+    /** Only friends have a picture. Stays when the user logs out. */
+    var hidesStrangers by mutableStateOf(hidesStrangers)
+        private set
     var loggingOut by mutableStateOf(false)
         private set
     var restoreOpen by mutableStateOf(false)
@@ -59,6 +64,12 @@ class SettingsState {
 
     /** Kept in memory only, and only while the restore part is open. */
     var code by mutableStateOf("")
+
+    /** Only for `AppState`, which tells the core too. */
+    fun hideStrangers(on: Boolean) {
+        hidesStrangers = on
+        saveHidesStrangers(on)
+    }
 
     fun openRestore(open: Boolean) {
         restoreOpen = open
@@ -75,11 +86,17 @@ class SettingsState {
     }
 }
 
+fun settingsState(context: Context): SettingsState {
+    val settings = context.getSharedPreferences("pictures", Context.MODE_PRIVATE)
+    return SettingsState(settings.getBoolean("hide_strangers", false)) { settings.edit { putBoolean("hide_strangers", it) } }
+}
+
 /** The rows of the settings, in their order. Each opens a page. A switch for "seen" receipts is not decided. */
 enum class SettingsPage(@StringRes val title: Int, val icon: ImageVector) {
     NOTIFICATIONS(R.string.notifications, Symbols.bell),
     LOCK(R.string.app_lock, Symbols.lock),
     CALLS(R.string.calls, Symbols.call),
+    PICTURES(R.string.profile_pictures, Symbols.person),
     BACKUP(R.string.backup, Symbols.backup),
     UPDATES(R.string.updates, Symbols.download),
     ABOUT(R.string.about, Symbols.about),
@@ -123,6 +140,11 @@ fun SettingsScreen(state: AppState) {
                     SettingsPage.NOTIFICATIONS -> NotifySettings(state)
                     SettingsPage.LOCK -> LockSettings(state.lock)
                     SettingsPage.CALLS -> if (HAS_CALLS) CallSettings(state)
+                    SettingsPage.PICTURES -> Setting(
+                        stringResource(R.string.stranger_pictures),
+                        stringResource(R.string.stranger_pictures_note),
+                        !state.settings.hidesStrangers,
+                    ) { state.hideStrangers(!it) }
                     SettingsPage.BACKUP -> {
                         if (settings.restoreOpen) Restore(state)
                         WideButton(

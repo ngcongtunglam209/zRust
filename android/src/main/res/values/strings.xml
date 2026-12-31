@@ -86,6 +86,9 @@
 
     <!-- Settings -->
     <string name="notifications">Notifications</string>
+    <string name="profile_pictures">Profile pictures</string>
+    <string name="stranger_pictures">Pictures of people who are not friends</string>
+    <string name="stranger_pictures_note">zrust asks Zalo for the pictures of people who write to you or in groups you open. When this is off, it does not ask, and they get the first letter of their name.</string>
     <string name="backup">Backup</string>
     <string name="updates">Updates</string>
     <string name="about">About and privacy</string>

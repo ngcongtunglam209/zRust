@@ -140,7 +140,12 @@ session:
 tries `avt`, `avatar` and `fullAvt`; if no group has one, the log line `No group has a picture` names
 the fields that came, without values.
 
-The last one also fills the profile screen. The official app reads profiles
+The members in the answer to `/group/info` have a picture in `avatar`: the APK reads it beside `id` and `dName`
+from `currentMems` in a push about a group (`vjh.r`), and the desktop code in `vendor/zalo-proto` has it too.
+That the answer over HTTP has it as well is not seen yet; the log line `Group members:` has `pictures=`. zrust
+uses it for senders who are not friends, and `avt` of the profile for one-to-one chats.
+
+`/api/contact/getProfile` also fills the profile screen. The official app reads profiles
 over the socket instead (command 151, sub-command 4). The field names are those of the APK's
 `ContactProfile` and of ZolaKit's recorded answer: `dpn` (name), `uname` or `usr`, `stt`
 (introduction), `ged` (0 male, 1 female), `sdob` (birthday as text), `avt`, `avt_full`, `cover`,
