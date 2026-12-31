@@ -5,5 +5,6 @@ mod events;
 mod history;
 mod media;
 mod mobile;
+mod relay;
 mod socket;
 mod store;
