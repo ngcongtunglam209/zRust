@@ -18,7 +18,7 @@ It is not there yet: the current build is an early milestone (see Capabilities a
 
 ## Positioning
 
-Zalo chat with no trackers: no ads, analytics, crash reporting or telemetry, no calls to Zalo's logging hosts, and random or fixed device details instead of the phone's own. Zalo's servers still see the account, IP address and messages, so never claim that zrust hides the user from Zalo.
+Zalo chat with no trackers: no ads, analytics, crash reporting or telemetry, no calls to Zalo's logging hosts, no contact with GitHub before the user asks for an update, and random or fixed device details instead of the phone's own. Zalo's servers still see the account, IP address and messages, so never claim that zrust hides the user from Zalo.
 
 Also true, but secondary: it sends no "received" or "seen" receipts, it contains only chat, and its code is GPL-3.0-only.
 

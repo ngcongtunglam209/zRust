@@ -9,6 +9,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
 }
 
+// The one place for the version, also of the Slint app and of the release's tag.
+val version = Regex("""(?m)^version = "(.+)"""").find(file("../Cargo.toml").readText())!!.groupValues[1]
+
 android {
     namespace = "app.zrust.unofficial"
     compileSdk = 36
@@ -17,8 +20,9 @@ android {
         applicationId = "app.zrust.unofficial"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16777472 // what cargo-apk2 makes of 0.1.0, so either app installs over the other
-        versionName = "0.1.0"
+        // 0.1.0 becomes 0x01000100, as cargo-apk2 does it, so either app installs over the other.
+        versionCode = version.split('.').fold(1) { code, part -> code * 256 + part.toInt() }
+        versionName = version
     }
     signingConfigs.named("debug") {
         // The same local key as the main app; without it, Gradle makes its own.

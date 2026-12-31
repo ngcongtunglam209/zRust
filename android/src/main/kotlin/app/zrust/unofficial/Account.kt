@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Restoring a backup and logging out. */
+/** Restoring a backup and logging out. Notifications and updates have their own files. */
 class AccountState {
     var loggingOut by mutableStateOf(false)
         private set
@@ -115,6 +115,7 @@ fun AccountScreen(state: AppState) {
                 { confirmLogOut = true },
                 enabled = !account.loggingOut,
             )
+            UpdateSettings(state.update)
         }
     }
 }

@@ -12,7 +12,7 @@ zrust is an early build. It can replace the official app for reading and sending
 ## No trackers
 
 - No ads, analytics, crash reporting or telemetry, and no calls to Zalo's logging hosts.
-- zrust connects only to the Zalo servers used for sign-in and chat.
+- zrust connects only to the Zalo servers used for sign-in and chat. The one exception is GitHub, and only when you tap "Check for updates" in the [Kotlin interface](#updates): GitHub then sees your IP address and that you use zrust.
 - Zalo requires a device ID at sign-in. zrust sends a random one, not your phone's advertising ID or IMEI. The other device details it sends are random or fixed.
 - No "received" or "seen" receipts are sent.
 
@@ -33,7 +33,7 @@ This comes from reading the decompiled Zalo for Android 26.12.02 (build 26120291
 | Location | Code that sends the position, cell tower and Wi-Fi access point without asking, every 6 hours by default, if the location permission is granted | No location permission |
 | Wi-Fi | Code that records the network's name and the names of nearby networks when the network changes | Not read |
 | Contacts | Uploads names and phone numbers | No contacts permission |
-| Permissions | 76 | Internet only. The Kotlin interface adds three for notifications |
+| Permissions | 76 | Internet only. The Kotlin interface adds three for notifications and one to install its own updates |
 
 Not found in Zalo's app: the Facebook SDK, AppsFlyer, Adjust and Sentry. Whether message text enters any of these logs was not checked.
 
@@ -85,7 +85,7 @@ Known limits:
 ## Requirements
 
 - Android 8.0 or later on an arm64 phone.
-- There is no released APK. Build it yourself, or take the test build of a commit on `main` from its run under [Actions](../../actions/workflows/build.yml) (GitHub sign-in needed); the one named `zrust-kotlin` has the new interface. Each of those is signed with a new debug key, so it cannot update an earlier install.
+- There is no released APK yet. When there is one, it is under [Releases](../../releases). Until then, build it yourself, or take the test build of a commit on `main` from its run under [Actions](../../actions/workflows/build.yml) (GitHub sign-in needed); the one named `zrust-kotlin` has the new interface. Each of those is signed with a new debug key, so it cannot update an earlier install.
 
 ## Build
 
@@ -122,11 +122,23 @@ It can also notify you of new messages. This is off until you turn it on in the 
 
 - It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
 - A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
-- There is no Google push service. After a restart of the phone, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
+- There is no Google push service. After a restart of the phone or an update of zrust, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
 - Conversations muted in Zalo stay silent, even when someone mentions you there. zrust reads the list each time it connects, so a change made elsewhere can take until the next connection. If the list cannot be read, muted conversations notify too.
 - Signing in to zrust signs Zalo's own phone app out, so zrust is then the only app that can notify you on the phone.
 - You can reply in the notification, unless the sender is hidden. If the reply is not sent, a notification says so and the text is in the draft of that conversation; zrust never sends it again by itself. A draft is lost when zrust ends.
 - No receipts are sent, and a tap opens zrust, not the conversation.
+
+#### Updates
+
+The Account screen shows the installed version and has a "Check for updates" button. zrust contacts GitHub only when you tap it, and again when you tap the download button. It sends no account or device details, but GitHub sees your IP address.
+
+- The newest [release](../../releases) of this repository is offered if its version is higher. The download is checked against the SHA-256 that GitHub gives for it, and Android asks you before it installs anything. The first time, Android also wants you to allow zrust to install apps.
+- Android accepts an update only if it is signed with the same key as the installed app. The releases are signed with the key whose certificate has this SHA-256; `apksigner verify --print-certs zrust.apk` shows it:
+
+  `39:D5:92:85:09:D2:D8:74:90:80:EB:E7:50:9A:84:4C:69:B7:B7:D0:A1:5C:C9:B1:F8:3B:B2:FB:E3:1C:55:ED`
+- An APK that you built yourself, or took from Actions, has another key. To change to a release, you have to remove zrust first, which deletes its sign-in and saved messages.
+
+#### Building it
 
 It needs the same tools and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
 
@@ -138,6 +150,17 @@ The script runs the interface's tests and makes two APKs:
 
 - `dist\zrust-kotlin.apk` is zrust with the new interface. It installs over the Slint app and keeps its data, because both have the same app ID, version and signing key.
 - `dist\zrust-kotlin-test.apk` shows made-up conversations. It has no Rust core and no internet permission, and installs beside zrust.
+
+### Making a release
+
+The Kotlin app is released by pushing a tag. Set the new version, three numbers from 0 to 255, in `Cargo.toml`, build once so that `Cargo.lock` follows, and commit both. Then tag that commit; the text of the tag becomes the release notes, which the app shows as plain text:
+
+```powershell
+git tag -a v0.2.0
+git push origin v0.2.0
+```
+
+The workflow builds and tests the app, signs it with the key in the repository's secrets `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD` and `RELEASE_KEY_ALIAS`, and publishes it with its SHA-256. It stops if the tag is not the version in `Cargo.toml` or not higher than the last release. Without the secrets, as in a fork, it makes no release.
 
 ## Tests
 

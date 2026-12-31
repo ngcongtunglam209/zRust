@@ -63,6 +63,24 @@
     <string name="log_out_and_delete">Đăng xuất và xóa tin nhắn đã lưu</string>
     <string name="stay_signed_in">Không đăng xuất</string>
 
+    <!-- Updates -->
+    <string name="version">zrust %s</string>
+    <string name="update_note">zrust chỉ tìm phiên bản mới trên GitHub khi bạn chạm nút này. Khi đó GitHub thấy địa chỉ IP của bạn.</string>
+    <string name="check_updates">Kiểm tra bản cập nhật</string>
+    <string name="up_to_date">Đây là phiên bản mới nhất.</string>
+    <string name="no_release">zrust chưa có bản phát hành nào trên GitHub.</string>
+    <string name="check_failed">zrust không đọc được các bản phát hành trên GitHub. Hãy thử lại sau.</string>
+    <string name="new_version">Đã có phiên bản %s:</string>
+    <string name="download_update">Tải về và cài đặt (%.1f MB)</string>
+    <string name="downloading">Đang tải về… %d%%</string>
+    <string name="download_failed">Tải về không thành công hoặc tệp bị hỏng, và tệp đã được xóa. Chưa cài đặt gì.</string>
+    <string name="download_cancelled">Đã hủy tải về. Chưa cài đặt gì.</string>
+    <string name="allow_install">Hãy cho phép zrust cài đặt ứng dụng trong phần cài đặt của điện thoại, rồi chạm lại nút này.</string>
+    <string name="confirm_install">Android sẽ hỏi bạn có muốn cài đặt không.</string>
+    <string name="not_installed">Chưa cài đặt. Bạn vẫn giữ phiên bản hiện có.</string>
+    <string name="other_key">Android từ chối bản cập nhật này: nó được ký bằng khóa khác với zrust trên điện thoại. Bạn vẫn giữ phiên bản hiện có. Muốn chuyển sang khóa mới phải gỡ zrust trước, và việc đó xóa phiên đăng nhập và các tin nhắn đã lưu.</string>
+    <string name="install_failed">Android không cài đặt bản cập nhật. Bạn vẫn giữ phiên bản hiện có.</string>
+
     <!-- Notifications -->
     <string name="notify_on">Báo khi có tin nhắn mới</string>
     <string name="notify_note">Khi bật, zrust giữ kết nối cả khi bạn không mở ứng dụng. Việc này tốn pin hơn, luôn hiện một thông báo cố định, và bạn bè có thể thấy bạn trực tuyến cả ngày.</string>

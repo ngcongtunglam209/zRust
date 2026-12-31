@@ -1,10 +1,47 @@
 package app.zrust.unofficial
 
+import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
+import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.security.MessageDigest
 import java.time.ZonedDateTime
+import org.json.JSONArray
+import org.json.JSONObject
 
 fun createCore(): Core = FakeCore()
+
+private var updateFailed = false
+
+/**
+ * Plays GitHub: version 9.9.9 is this same APK, so Android really installs it. The first download is
+ * cut off.
+ */
+fun openUpdate(context: Context, address: String): InputStream {
+    val apk = File(context.applicationInfo.sourceDir)
+    Thread.sleep(700)
+    if (address == LATEST_RELEASE) {
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(apk.readBytes()).joinToString("") { "%02x".format(it) }
+        val asset = JSONObject().put("name", "zrust.apk").put("browser_download_url", "made-up:apk")
+            .put("size", apk.length()).put("digest", "sha256:$sha256")
+        return JSONObject().put("tag_name", "v9.9.9").put("assets", JSONArray().put(asset))
+            .put("body", "- Bản thử: không có gì mới.\n- The first download fails, the second one works.")
+            .toString().byteInputStream()
+    }
+    val fails = !updateFailed
+    updateFailed = true
+    return object : FilterInputStream(apk.inputStream()) {
+        private var left = if (fails) apk.length() / 2 else Long.MAX_VALUE
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            Thread.sleep(15)
+            left -= length
+            return if (left < 0) -1 else super.read(buffer, offset, length)
+        }
+    }
+}
 
 const val FAKE_ACCOUNT = "a made-up account"
 
