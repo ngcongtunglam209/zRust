@@ -61,7 +61,9 @@ const val FAKE_ACCOUNT = "a made-up account"
  * big ones take a while.
  * The friends list fails the first time, works the second time, is empty the third time, and so on.
  * The profile of chat 2 shares nothing, and that of chat 5 fails every other time.
- * The first call is answered, the second one declined, and so on. Turning on "Take calls" brings one from chat 1.
+ * The first call is answered, the second one declined, and so on. Turning on "Take calls" brings one from chat 1, and
+ * while it is on, with notifications on too, another one comes 10 seconds after the app leaves the screen. The caller
+ * gives up after 30 seconds.
  */
 class FakeCore : Core {
     private val thread by lazy { Handler(HandlerThread("fake core").apply { start() }.looper) }
@@ -70,7 +72,9 @@ class FakeCore : Core {
     private var selected = List(MADE_UP_CHOICES.size) { false }
     private var pages = 0
     private var packFailed = false
+    private var visible = false
     private var stayConnected = false
+    private var takesCalls = false
     private var arrived = 0
     private var sending = false
     private var profileFailed = false
@@ -111,7 +115,9 @@ class FakeCore : Core {
     }
 
     override fun setVisible(visible: Boolean) {
+        this.visible = visible
         if (visible || !stayConnected) return
+        thread.postDelayed({ if (!this.visible && stayConnected && takesCalls) callIn() }, 10_000)
         thread.postDelayed({
             if (!stayConnected) return@postDelayed
             val id = listOf(1, 2, 3, MUTED_GROUP)[arrived++ % 4].toLong()
@@ -227,7 +233,15 @@ class FakeCore : Core {
     override fun hangUp() = show(CallStep.HUNG_UP)
 
     override fun setTakesCalls(on: Boolean) {
-        if (on && call == null) play(Event.Call(1, outgoing = false, CallStep.CONNECTING), CallStep.RINGING)
+        takesCalls = on
+        if (on && visible) callIn() // not when the app starts with the switch on
+    }
+
+    private fun callIn() {
+        if (call != null) return
+        play(Event.Call(1, outgoing = false, CallStep.CONNECTING), CallStep.RINGING)
+        val number = callsPlayed
+        thread.postDelayed({ if (number == callsPlayed && call?.step == CallStep.RINGING) show(CallStep.THEY_HUNG_UP) }, 32_000)
     }
 
     /** One step after another, unless another call began meanwhile. */

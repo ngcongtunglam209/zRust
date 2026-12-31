@@ -116,6 +116,7 @@
     <string name="calls">Calls</string>
     <string name="call_take">Take calls</string>
     <string name="call_take_note">While this is on, the caller hears your phone ring.</string>
+    <string name="call_only_on_screen">Notifications of new messages are off, so calls come only while zrust is on screen. Turn them on to get calls at other times too.</string>
     <string name="call_start">Call</string>
     <string name="calling">Calling…</string>
     <string name="call_connecting">Connecting…</string>

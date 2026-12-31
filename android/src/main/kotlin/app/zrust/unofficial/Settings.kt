@@ -122,7 +122,7 @@ fun SettingsScreen(state: AppState) {
                     }
                     SettingsPage.NOTIFICATIONS -> NotifySettings(state)
                     SettingsPage.LOCK -> LockSettings(state.lock)
-                    SettingsPage.CALLS -> if (HAS_CALLS) CallSettings(state.calls)
+                    SettingsPage.CALLS -> if (HAS_CALLS) CallSettings(state)
                     SettingsPage.BACKUP -> {
                         if (settings.restoreOpen) Restore(state)
                         WideButton(

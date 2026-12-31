@@ -64,7 +64,9 @@ class AppState(
     fun start(dataDir: String, post: (() -> Unit) -> Unit) {
         val error = core.start(dataDir) { event -> post { onEvent(event) } }
         startFailed = error != null
-        if (error == null) account = core.restoreSession()
+        if (error != null) return
+        account = core.restoreSession()
+        calls.takeCalls(calls.takesCalls && account != null)
     }
 
     /** Every part takes the events it needs, so a new screen adds its own state class here. */

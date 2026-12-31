@@ -112,6 +112,7 @@
     <string name="calls">Cuộc gọi</string>
     <string name="call_take">Nhận cuộc gọi</string>
     <string name="call_take_note">Khi bật, người gọi sẽ nghe máy bạn đổ chuông.</string>
+    <string name="call_only_on_screen">Thông báo tin nhắn mới đang tắt, nên cuộc gọi chỉ đến khi bạn đang mở zrust. Hãy bật thông báo để nhận cuộc gọi cả lúc khác.</string>
     <string name="call_start">Gọi</string>
     <string name="calling">Đang gọi…</string>
     <string name="call_connecting">Đang kết nối…</string>

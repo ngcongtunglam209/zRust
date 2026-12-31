@@ -16,10 +16,14 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import androidx.core.content.edit
 import kotlin.concurrent.thread
 
 /** What a call needs from the phone. Every end of a call comes to `end`, more than once if need be. */
 interface CallPhone {
+    /** The user's switch for taking calls, which outlives the process. */
+    var takesCalls: Boolean
+
     /** Only once the microphone is allowed, and while the app is on screen: Android demands both. */
     fun begin()
     /** Lets the caller hear that the other phone rings, until `talk` or `end`. */
@@ -33,8 +37,13 @@ interface CallPhone {
 /** Android's side of `CallState`. */
 class AndroidPhone(private val context: Context, private val core: Core) : CallPhone {
     private val service = Intent(context, CallService::class.java)
+    private val settings = context.getSharedPreferences("calls", Context.MODE_PRIVATE)
     private var sound: CallSound? = null
     private var tone: ToneGenerator? = null
+
+    override var takesCalls
+        get() = settings.getBoolean("take", false)
+        set(value) = settings.edit { putBoolean("take", value) }
 
     override fun begin() {
         try {

@@ -71,8 +71,8 @@ class CallState(private val core: Core, private val phone: CallPhone?) {
     var call by mutableStateOf<Event.Call?>(null)
         private set
 
-    /** Whether this phone takes calls. Off at each start. */
-    var takesCalls by mutableStateOf(false)
+    /** Whether this phone takes calls. Off until the user turns it on. */
+    var takesCalls by mutableStateOf(HAS_CALLS && phone?.takesCalls == true)
         private set
 
     var muted by mutableStateOf(false)
@@ -90,6 +90,7 @@ class CallState(private val core: Core, private val phone: CallPhone?) {
 
     fun takeCalls(on: Boolean) {
         takesCalls = on
+        phone?.takesCalls = on
         core.setTakesCalls(on)
     }
 
@@ -145,7 +146,7 @@ class CallState(private val core: Core, private val phone: CallPhone?) {
             }
             Event.SignedOut -> {
                 call = null
-                takesCalls = false
+                takeCalls(false)
                 release()
             }
             else -> {}
@@ -278,5 +279,13 @@ private fun AppState.nameOf(id: Long) = inbox.conversations.find { !it.isGroup &
     ?: UNKNOWN_CONTACT
 
 @Composable
-fun CallSettings(calls: CallState) =
-    Setting(stringResource(R.string.call_take), stringResource(R.string.call_take_note), calls.takesCalls, calls::takeCalls)
+fun CallSettings(state: AppState) {
+    val calls = state.calls
+    // Now, because a locked phone would ask for its PIN before the question. The answer can still change at the first call.
+    val turnOn = askMicrophone { calls.takeCalls(true) }
+    Setting(stringResource(R.string.call_take), stringResource(R.string.call_take_note), calls.takesCalls) {
+        if (it) turnOn() else calls.takeCalls(false)
+    }
+    // Off screen only `WaitService` holds the connection.
+    if (calls.takesCalls && (!state.notify.on || state.notify.blocked)) Text(stringResource(R.string.call_only_on_screen))
+}

@@ -10,7 +10,9 @@ import org.junit.Test
 class CallTest {
     private val asked = mutableListOf<String>()
     private var connected = true
+    private var account: String? = "Test"
     private val phone = object : CallPhone {
+        override var takesCalls = false
         override fun begin() {
             asked.add("begin")
         }
@@ -31,6 +33,8 @@ class CallTest {
         }
     }
     private val core = object : Core by FakeCore() {
+        override fun start(dataDir: String, onEvent: (Event) -> Unit) = null
+        override fun restoreSession() = account
         override fun startCall(peer: Long, isGroup: Boolean) = connected.also { asked.add("start $peer $isGroup") }
         override fun acceptCall() {
             asked.add("accept")
@@ -78,7 +82,26 @@ class CallTest {
         state.onEvent(Event.SignedOut)
         assertNull(calls.call)
         assertFalse(calls.takesCalls)
-        assertEquals("end", asked.last())
+        assertEquals(listOf("take false", "end"), asked.takeLast(2))
+    }
+
+    @Test
+    fun takingCallsIsRememberedUntilTheUserSignsOut() {
+        /** What a new process does. */
+        fun started() = AppState(core, phone = phone).apply { start("") {} }.calls.takesCalls
+        assertFalse(started())
+        calls.takeCalls(true)
+        asked.clear()
+        assertTrue(started())
+        assertEquals(listOf("take true"), asked)
+        state.onEvent(Event.SignedOut)
+        assertFalse(started())
+        // Someone else signs in later.
+        calls.takeCalls(true)
+        account = null
+        assertFalse(started())
+        account = "Test"
+        assertFalse(started())
     }
 
     @Test
