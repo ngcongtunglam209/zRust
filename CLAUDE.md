@@ -90,7 +90,7 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 - `run_live` asks for the muted conversations once per connection (command 620) and keeps them in `Flags::mutes`; `emit_inbox` sets `Conversation.muted` from it. The request only reads; send nothing that changes a mute. A failed answer keeps the last list, or none, so everything notifies.
 - Zalo allows one phone app per account: the later sign-in ends the other, in both directions. Only code 102 from `/group/list` may sign the user out (`session_is_over`); a socket refusal, any other code or a network failure only makes zrust ask. That sign-out keeps `messages.json` and sends no log-out request.
 - Refresh shows only while `live-down` (from a failed connection until the next one works) or `load-failed` is set. Closing the socket with the screen is not a failure.
-- The socket sends no delivered or seen receipts.
+- The socket sends no delivered or seen receipts. Pushes 135 and 109 (read on another device, unproven) only clear zrust's own unread mark (`keep_reads`); they get no answer, because the only way to clear the badge on the user's other devices is the seen receipt the other person sees.
 
 ### Sending (`Core::send_text` + `run_live` in `src/app_core.rs`)
 
