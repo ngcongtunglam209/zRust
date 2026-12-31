@@ -55,6 +55,7 @@ object Symbols {
     val file = symbol("M 6 3 L 14 3 L 19 8 L 19 21 L 6 21 Z M 14 3 L 14 8 L 19 8")
     val video = symbol("M 3 6 L 15 6 L 15 18 L 3 18 Z M 15 11 L 21 7.5 L 21 16.5 L 15 13")
     val close = symbol("M 6 6 L 18 18 M 18 6 L 6 18")
+    val settings = symbol("M 3 7 L 13 7 M 18 7 L 21 7 M 15.5 9.5 A 2.5 2.5 0 1 0 15.5 4.5 A 2.5 2.5 0 1 0 15.5 9.5 M 3 17 L 6 17 M 11 17 L 21 17 M 8.5 19.5 A 2.5 2.5 0 1 0 8.5 14.5 A 2.5 2.5 0 1 0 8.5 19.5")
     val back = symbol("M 20 12 L 5 12 M 11 6 L 5 12 L 11 18")
 
     fun symbol(path: String) = ImageVector.Builder(

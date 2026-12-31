@@ -382,7 +382,7 @@ class ReplyReceiver : BroadcastReceiver() {
     }
 }
 
-/** The part of the account screen about notifications. */
+/** The part of the settings about notifications. */
 @Composable
 fun NotifySettings(state: AppState) {
     val notify = state.notify

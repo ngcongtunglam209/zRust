@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-enum class Screen { INBOX, THREAD, MEMBERS, ACCOUNT, PROFILE }
+enum class Screen { INBOX, THREAD, MEMBERS, SETTINGS, PROFILE }
 
 /**
  * What the screens show. It lives as long as the process, because the core cannot be asked for its
@@ -33,7 +33,7 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
     val signIn = SignInState(core)
     val members = MembersState()
     val profile = ProfileState(core)
-    val accountPage = AccountState()
+    val settings = SettingsState()
     val chat = ChatState(core)
     val pictures = PictureState(core)
     val attach = AttachState()
@@ -83,7 +83,7 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
         signIn.onEvent(event)
         members.onEvent(event)
         profile.onEvent(event)
-        accountPage.onEvent(event)
+        settings.onEvent(event)
         notify.onEvent(event, ::isOnScreen)
     }
 
@@ -97,8 +97,8 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
     private fun isOnScreen(id: Long) = visible && when (screen) {
         Screen.INBOX -> true
         Screen.THREAD, Screen.MEMBERS -> chat.open?.id == id
-        Screen.ACCOUNT -> false
-        Screen.PROFILE -> beforeProfile != Screen.ACCOUNT && chat.open?.id == id
+        Screen.SETTINGS -> false
+        Screen.PROFILE -> beforeProfile != Screen.SETTINGS && chat.open?.id == id
     }
 
     fun open(next: Screen) {

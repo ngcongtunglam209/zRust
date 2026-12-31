@@ -282,7 +282,7 @@ class UpdateState(private val updater: Updater?) {
     }
 }
 
-/** The part of the account screen about the version. */
+/** The part of the settings about the version. */
 @Composable
 fun UpdateSettings(update: UpdateState) {
     val context = LocalContext.current

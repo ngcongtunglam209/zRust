@@ -69,7 +69,7 @@ fun App(state: AppState) {
                         Screen.INBOX -> InboxScreen(state)
                         Screen.THREAD -> ChatScreen(state)
                         Screen.MEMBERS -> MembersScreen(state)
-                        Screen.ACCOUNT -> AccountScreen(state)
+                        Screen.SETTINGS -> SettingsScreen(state)
                         Screen.PROFILE -> ProfileScreen(state)
                     }
                 }

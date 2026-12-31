@@ -62,7 +62,7 @@ class SignInTest {
             assertEquals("", signIn.password + signIn.captchaAnswer)
             assertNull(signIn.captcha)
         }
-        val account = state.accountPage
+        val account = state.settings
         account.openRestore(true)
         account.code = "123456"
         state.onEvent(Event.SignedOut)
