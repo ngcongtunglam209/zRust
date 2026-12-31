@@ -104,7 +104,8 @@ It can also notify you of new messages. This is off until you turn it on in the 
 - It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
 - A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
 - There is no Google push service. After a restart of the phone, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
-- Conversations muted in Zalo still notify here, and with Zalo's own app on the same phone each message is announced twice.
+- Conversations muted in Zalo still notify here.
+- Signing in to zrust signs Zalo's own phone app out, so zrust is then the only app that can notify you on the phone.
 - No receipts are sent, and a tap opens zrust, not the conversation.
 
 It needs the same tools and, in `tools\android-sdk`, Platform 36 and Build-Tools 36.0.0. The first build downloads Gradle and the libraries and checks each file against the checksums in `android/gradle/`:
