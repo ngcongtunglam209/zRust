@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-enum class Screen { INBOX, THREAD, MEMBERS, ACCOUNT }
+enum class Screen { INBOX, THREAD, MEMBERS, ACCOUNT, PROFILE }
 
 /**
  * What the screens show. It lives as long as the process, because the core cannot be asked for its
@@ -32,6 +32,7 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
     val inbox = InboxState()
     val signIn = SignInState(core)
     val members = MembersState()
+    val profile = ProfileState(core)
     val accountPage = AccountState()
     val chat = ChatState(core)
     val pictures = PictureState(core)
@@ -40,6 +41,9 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
     val notify = NotifyState(notifier)
     val update = UpdateState(updater)
     private var visible = false
+
+    /** Where Back leads from a profile. */
+    private var beforeProfile = Screen.INBOX
 
     /** `post` must run its argument later, on the main thread, in order. */
     fun start(dataDir: String, post: (() -> Unit) -> Unit) {
@@ -74,6 +78,7 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
         stickers.onEvent(event)
         signIn.onEvent(event)
         members.onEvent(event)
+        profile.onEvent(event)
         accountPage.onEvent(event)
         notify.onEvent(event, ::isOnScreen)
     }
@@ -89,10 +94,18 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
         Screen.INBOX -> true
         Screen.THREAD, Screen.MEMBERS -> chat.open?.id == id
         Screen.ACCOUNT -> false
+        Screen.PROFILE -> beforeProfile != Screen.ACCOUNT && chat.open?.id == id
     }
 
     fun open(next: Screen) {
         screen = next
+    }
+
+    /** `title` is shown until the name is there. */
+    fun openProfile(id: Long, title: String) {
+        profile.load(id, title)
+        beforeProfile = screen
+        screen = Screen.PROFILE
     }
 
     fun openThread(conversation: Conversation) {
@@ -121,7 +134,11 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
 
     /** What the Back button does on every screen but the inbox. */
     fun back() {
-        screen = if (screen == Screen.MEMBERS) Screen.THREAD else Screen.INBOX
+        screen = when (screen) {
+            Screen.PROFILE -> beforeProfile
+            Screen.MEMBERS -> Screen.THREAD
+            else -> Screen.INBOX
+        }
     }
 
     private fun showStatus(text: String, error: Boolean) {

@@ -136,6 +136,15 @@ session:
 - `GET https://group.api.zaloapp.com/group/list`
 - `GET https://tapi.api.zaloapp.com/api/contact/getProfile`
 
+The last one also fills the profile screen of the Kotlin interface. The official app reads profiles
+over the socket instead (command 151, sub-command 4). The field names are those of the APK's
+`ContactProfile` and of ZolaKit's recorded answer: `dpn` (name), `uname` or `usr`, `stt`
+(introduction), `ged` (0 male, 1 female), `sdob` (birthday as text), `avt`, `avt_full`, `cover`,
+`phone`, `phone_status`, `type` (bit 0: official account) and `account_type` (2: business). The APK
+takes a missing `ged` as 0; zrust shows no gender then. Not seen yet: which of them the answer to
+zrust has, whether `avatarSize` 240 is honoured, and whether `phone` is filled for strangers. The log
+line `Profile answer:` tells, without values.
+
 The login response supplied `CrypKey` (16 bytes after Base64), `keySet`,
 `socketServers`, `session_key`, and `user_id`. It did **not** contain the `zcid`
 used for the login request. A newly generated mobile `zcid` was accepted for

@@ -1,5 +1,6 @@
 package app.zrust.unofficial
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -77,14 +79,17 @@ fun MembersScreen(state: AppState) {
         LazyColumn(
             contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues(),
         ) {
-            items(list?.members.orEmpty(), key = { it.id }) { MemberRow(it) }
+            items(list?.members.orEmpty(), key = { it.id }) { member ->
+                MemberRow(member) { state.openProfile(member.id, member.name) }
+            }
         }
     }
 }
 
 @Composable
-private fun MemberRow(member: Member) {
-    Column(Modifier.semantics(mergeDescendants = true) {}) {
+private fun MemberRow(member: Member, onClick: () -> Unit) {
+    // The row reads as one, because it can be clicked.
+    Column(Modifier.clickable(onClickLabel = stringResource(R.string.see_profile), role = Role.Button, onClick = onClick)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

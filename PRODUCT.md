@@ -41,6 +41,8 @@ Works today:
 - Sending text. A message counts as sent only when Zalo confirms it; otherwise the draft stays and the app never resends by itself.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 
+Only in the Kotlin interface, and not tried with Zalo: read-only profiles. Another person's phone number is never shown.
+
 Not available today: background notifications (the Kotlin interface has them, off by default, but not tried with Zalo), sending anything other than text (the Kotlin interface has buttons for photos, videos, files and stickers, but none of it has been tried with Zalo), older one-to-one history from the server, QR or SMS sign-in, registration, password reset. Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
 
 Constraints:

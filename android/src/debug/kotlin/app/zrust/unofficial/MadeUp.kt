@@ -84,6 +84,21 @@ val MADE_UP_MEMBERS = List(40) { i ->
     Member(i + 1L, "${PEOPLE[i % PEOPLE.size]} ${i + 1}", if (i == 0) "Owner" else if (i < 3) "Admin" else "")
 }
 
+fun madeUpProfile(id: Long): Profile {
+    val bare = Profile(if (id == OWN_PROFILE) FAKE_ACCOUNT else "${PEOPLE[((id - 1) % PEOPLE.size).toInt()]} $id")
+    if (id == 2L) return bare
+    return bare.copy(
+        username = "madeup$id",
+        bio = "Đây là phần giới thiệu thử.\nA second line.",
+        gender = if (id % 2 == 0L) "Male" else "Female",
+        birthday = if (id == OWN_PROFILE) "01/02/2000" else "01/02",
+        phone = if (id == OWN_PROFILE) "0000 000 000" else "",
+        avatar = "made-up:avatar/$id",
+        cover = "made-up:cover/$id",
+        official = id == 7L,
+    )
+}
+
 /** A colour gradient whose left edge fades out. */
 fun madeUpPicture(width: Int, height: Int): Pixels {
     val rgba = ByteArray(width * height * 4)

@@ -25,4 +25,6 @@
 {"error":"No","name":"","pack":50,"stickers":[],"type":"StickerPack"}
 {"height":2,"max_size":640,"type":"Picture","url":"https://example.com/p.jpg","width":1}
 {"height":0,"max_size":640,"type":"Picture","url":"https://example.com/p.jpg","width":0}
+{"error":null,"id":9007199254740993,"profile":{"avatar":"https://example.com/a.jpg","bio":"Dòng 1\nDòng 2","birthday":"12/08","business":false,"cover":"https://example.com/c.jpg","gender":"Female","name":"Bạn Thử","official":true,"phone":"0000","username":"banthu"},"type":"Profile"}
+{"error":"No","id":0,"profile":null,"type":"Profile"}
 {"message":"No","type":"Failed"}

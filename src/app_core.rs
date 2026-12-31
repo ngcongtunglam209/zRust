@@ -3,7 +3,7 @@ use crate::{
     history::{self, History},
     media::{self, Kind, SendAs},
     mobile::{
-        self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Question,
+        self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Profile, Question,
         Sticker,
     },
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
@@ -245,6 +245,11 @@ pub enum UiEvent {
         result: Result<(Vec<Message>, bool), String>,
     },
     Members(Result<GroupMembers, String>),
+    /// The answer to `load_profile` with the same `id`.
+    Profile {
+        id: i64,
+        result: Result<Profile, String>,
+    },
     /// The user's packs. With an error only the built-in one, which needs nothing from Zalo.
     StickerPacks {
         packs: Vec<i32>,
@@ -729,6 +734,30 @@ impl Core {
             self.emit(UiEvent::Members(result));
         }
         self.set_busy(&mut flags, false);
+    }
+
+    /// Loads a person's profile, or with the `id` 0 the user's own. Answered by `UiEvent::Profile`.
+    pub fn load_profile(self: &Arc<Self>, id: i64) {
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let env = core.env.clone();
+                let result = tokio::spawn(async move {
+                    let chat = read_chat_session(&env)?;
+                    MobileClient::new()?.chat_profile(&chat, if id == 0 { chat.uid } else { id }).await
+                })
+                .await
+                .unwrap_or_else(|error| Err(crashed("Profile", &error)));
+                if let Err(error) = &result {
+                    log::warn!("Could not load a profile: {error}");
+                }
+                let flags = lock(&core.flags);
+                if flags.signed_in {
+                    core.emit(UiEvent::Profile { id, result });
+                }
+            });
     }
 
     /// Loads the next older page of a group or My Cloud. `false` if it was refused, and then no
@@ -2415,6 +2444,22 @@ mod tests {
             });
             assert!(text.is_empty() && error.is_some());
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_profile_that_fails_names_its_person() {
+        let (core, events, dir) = start("profile");
+        core.load_profile(5); // signed out, so no event
+        std::thread::sleep(Duration::from_millis(200));
+        lock(&core.flags).signed_in = true;
+        core.load_profile(7);
+        // There is no session.
+        let id = wait(&events, |event| match event {
+            UiEvent::Profile { id, result: Err(_) } => Some(id),
+            _ => None,
+        });
+        assert_eq!(id, 7);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
