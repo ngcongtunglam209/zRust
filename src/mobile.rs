@@ -2438,53 +2438,9 @@ fn i64_field(value: &Value, keys: &[&str]) -> Option<i64> {
     map_i64(object, keys)
 }
 
-/// Whether the title has every word of the search, in any order, ignoring case and accents.
-pub fn title_matches(title: &str, search: &str) -> bool {
-    let title = without_accents(title);
-    without_accents(search).split_whitespace().all(|word| title.contains(word))
-}
-
-/// Lowercase text with the Vietnamese letters as plain ones, so "nguyen" finds "Nguyễn".
-fn without_accents(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c)) // accents stored apart from their letter
-        .map(|c| match c {
-            'đ' => 'd',
-            c if "àáảãạăằắẳẵặâầấẩẫậ".contains(c) => 'a',
-            c if "èéẻẽẹêềếểễệ".contains(c) => 'e',
-            c if "ìíỉĩị".contains(c) => 'i',
-            c if "òóỏõọôồốổỗộơờớởỡợ".contains(c) => 'o',
-            c if "ùúủũụưừứửữự".contains(c) => 'u',
-            c if "ỳýỷỹỵ".contains(c) => 'y',
-            c => c,
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn title_search() {
-        assert!(title_matches("Gia Đình", " "));
-        assert!(title_matches("Gia Đình", "đình gi"));
-        assert!(!title_matches("Gia Đình", "gia minh"));
-        assert!(title_matches("Nguyễn Thị ĐÀO", "dao nguyen"));
-        assert!(title_matches("Nguyen", "nguyễn"));
-        assert!(title_matches("Nguye\u{302}\u{303}n", "nguyễn"));
-        for (letters, plain) in [
-            ("ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬ", "a"),
-            ("ÈÉẺẼẸÊỀẾỂỄỆ", "e"),
-            ("ÌÍỈĨỊ", "i"),
-            ("ÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢ", "o"),
-            ("ÙÚỦŨỤƯỪỨỬỮỰ", "u"),
-            ("ỲÝỶỸỴ", "y"),
-        ] {
-            assert_eq!(without_accents(letters), plain.repeat(letters.chars().count()));
-        }
-    }
 
     #[test]
     fn outgoing_text_can_be_read_back() {

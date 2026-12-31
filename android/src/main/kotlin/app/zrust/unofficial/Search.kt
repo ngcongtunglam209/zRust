@@ -5,7 +5,7 @@ import java.text.Normalizer
 private val ACCENTS = Regex("\\p{Mn}+")
 private val SPACES = Regex("\\s+")
 
-/** Whether the title has every word of the search, in any order, ignoring case and accents. Same as `mobile::title_matches`. */
+/** Whether the title has every word of the search, in any order, ignoring case and accents. */
 fun titleMatches(title: String, search: String): Boolean {
     val plain = withoutAccents(title)
     return withoutAccents(search).split(SPACES).all { it in plain }

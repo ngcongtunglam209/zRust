@@ -70,7 +70,7 @@ Start with option 1 or 2 and a single feature slice. Confirm which Zalo behavior
 The app now uses the mobile endpoints and request shapes found in this APK:
 
 - Package `app.zrust.unofficial`, label `zrust`, ABI `arm64-v8a`
-- Slint UI for phone/password entry, native security questions, H5 friend
+- UI for phone/password entry, native security questions, H5 friend
   selection, and captcha images
 - Android app identity: `type=2`, `client_type=1`, distributor `GOO`, app
   version `261202911`, model `SM-G998U`, Android 15 device profile
@@ -136,7 +136,7 @@ session:
 - `GET https://group.api.zaloapp.com/group/list`
 - `GET https://tapi.api.zaloapp.com/api/contact/getProfile`
 
-The last one also fills the profile screen of the Kotlin interface. The official app reads profiles
+The last one also fills the profile screen. The official app reads profiles
 over the socket instead (command 151, sub-command 4). The field names are those of the APK's
 `ContactProfile` and of ZolaKit's recorded answer: `dpn` (name), `uname` or `usr`, `stt`
 (introduction), `ged` (0 male, 1 female), `sdob` (birthday as text), `avt`, `avt_full`, `cover`,
@@ -277,7 +277,7 @@ a group was answered the same way.
 ### Stickers (read from the APK, 2026-12-31)
 
 Nothing here has been tried against Zalo yet. `sticker_packs`, `sticker_pack` and
-`send_sticker` in `src/app_core.rs` use it, for the Kotlin interface only. They expect
+`send_sticker` in `src/app_core.rs` use it. They expect
 the answer to a request to be message type 3 or 4 with the same sequence number.
 
 Sending uses the chat socket, like text. The fields are the sticker ID (i32), the
@@ -316,8 +316,7 @@ no request for them was found.
 
 ### Muted conversations (read from the APK, 2026-12-31)
 
-Nothing here has been tried against Zalo yet. `run_live` in `src/app_core.rs` uses it,
-for the Kotlin interface only.
+Nothing here has been tried against Zalo yet. `run_live` in `src/app_core.rs` uses it.
 
 - Command 620 over the chat socket (`nqd.p`, called through `orh` and `goq`): `1`, then
   the client version (i32) and a reason (u16), little-endian. The reason (`hoq`) is 1 for
@@ -359,7 +358,7 @@ Zalo's Android app did not show messages sent from zrust, text included, after i
 That was seen in a one-to-one chat and in My Cloud. So check a send in Zalo on a computer or with the
 recipient, not in Zalo's app on the phone.
 
-`src/media.rs` and `send_media` in `src/app_core.rs` hold the code; only the Kotlin interface calls it.
+`src/media.rs` and `send_media` in `src/app_core.rs` hold the code.
 
 The APK uploads over a second chat-type socket or over HTTP; zrust uses only HTTP. A
 photo takes three steps: ask for upload addresses, upload, send the message.

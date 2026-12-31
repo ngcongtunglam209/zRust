@@ -21,7 +21,6 @@ use std::{
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot, watch},
-    task::AbortHandle,
     time::{Instant, sleep, sleep_until, timeout},
 };
 
@@ -312,7 +311,6 @@ pub struct Core {
     flags: Mutex<Flags>,
     attempt: Mutex<Attempt>,
     pictures: Result<MobileClient, String>,
-    live: OnceLock<AbortHandle>,
     /// Called with `flags` locked, so it must only hand the event to the interface's own thread.
     on_event: Box<dyn Fn(&Arc<Core>, UiEvent) + Send + Sync>,
 }
@@ -357,20 +355,10 @@ impl Core {
             flags: Mutex::default(),
             attempt: Mutex::default(),
             pictures: MobileClient::new(),
-            live: OnceLock::new(),
             on_event: Box::new(on_event),
         });
-        let _ = core.live.set(runtime.spawn(keep_live(core.clone())).abort_handle());
+        runtime.spawn(keep_live(core.clone()));
         Ok(core)
-    }
-
-    /// Closes the chat socket for good. Android can reopen the activity in this process, and a
-    /// second socket would get the first one kicked.
-    pub fn stop(&self) {
-        if let Some(live) = self.live.get() {
-            live.abort();
-            log::info!("Live updates task ended");
-        }
     }
 
     fn emit(self: &Arc<Self>, event: UiEvent) {
@@ -1164,12 +1152,7 @@ async fn run_live(
     core.emit(UiEvent::Connected);
     let newest_saved = keep_pushed(env, &chat, Vec::new()).map_err(SocketError::Lost)?;
     socket.request_missed(newest_saved, true).await?;
-    // Only the Kotlin interface notifies.
-    let mutes_seq = if cfg!(feature = "kotlin-ui") {
-        Some(socket.request(&mobile::mutes_request()).await?)
-    } else {
-        None
-    };
+    let mutes_seq = socket.request(&mobile::mutes_request()).await?;
     // Zalo resends every message we never confirmed, even saved ones, so page by its answers.
     let mut missed_after = 0;
     // The first reload catches anything that arrived while disconnected.
@@ -1215,7 +1198,7 @@ async fn run_live(
             continue;
         }
         if let Event::Frame(frame) = event {
-            if frame.is_answer && mutes_seq == Some(frame.seq) {
+            if frame.is_answer && frame.seq == mutes_seq {
                 let data = frame.body.get("data").unwrap_or(&frame.body);
                 // Not `describe_object`: its keys could be IDs if Zalo's lists are not arrays.
                 log::info!("Mutes answer: code={}, data={}", frame.code, type_description(data));
@@ -2401,7 +2384,6 @@ mod tests {
             assert!(!dir.join(SESSION_FILE).exists());
             assert_eq!(dir.join(HISTORY_FILE).exists(), !delete_messages);
             assert!(!core.send_text(1, false, "hi"));
-            core.stop();
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -2429,7 +2411,6 @@ mod tests {
         assert!(!lock(&core.flags).signed_in && !lock(&core.flags).logging_out);
         core.end_dead_session(); // found out twice
         assert!(events.try_recv().is_err());
-        core.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2453,7 +2434,6 @@ mod tests {
         core.load_messages();
         assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "  "));
         assert!(events.try_recv().is_err());
-        core.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2494,7 +2474,6 @@ mod tests {
         });
         assert!(items[0].messages[0].sending && items[0].messages[0].text == "again");
         assert!(items[1].messages.is_empty());
-        core.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2605,7 +2584,6 @@ mod tests {
         core.keep_mutes(&answer(5, Value::Null));
         core.keep_mutes(&answer(0, Value::Null));
         assert_eq!(muted(), [true, false, true, false]);
-        core.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2622,7 +2600,6 @@ mod tests {
             assert!(matches!(events.try_recv(), Ok(UiEvent::Busy(false))));
             assert!(events.try_recv().is_err() && !lock(&core.flags).busy);
         }
-        core.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

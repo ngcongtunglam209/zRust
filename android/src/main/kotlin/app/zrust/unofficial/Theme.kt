@@ -14,7 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 
 /**
- * The colours of the Slint interface, with the phone's own accent colour from Android 12.
+ * The colours of zrust, with the phone's own accent colour from Android 12.
  * `surface` is the page, `surfaceContainer` a box on it, `onSurfaceVariant` quiet text,
  * `outlineVariant` lines and grey shapes.
  */
