@@ -110,6 +110,15 @@ Untried against Zalo; APK_ANALYSIS.md has the commands (114 and 204).
 - Every new way into `HISTORY` must call `hide_recalled`, and every new content field of `ChatMessage` must be cleared there.
 - Delete-for-me (118/205) is not implemented: one wrong field deletes for everyone or the whole conversation. The deletion of a whole conversation that Zalo pushes is ignored.
 
+### Reactions (`History::react` + `Core::react`)
+
+Untried against Zalo.
+
+- Never send `source` or `insight`: usage tracking. Send no 1781/1786. If Zalo refuses a reaction without them, ask the user before adding anything.
+- Who reacted stays in `messages.json`; events carry only counts. What was taken back stays there too, because Zalo can repeat the older reaction.
+- Every new way in must call `History::react`, which checks time and recalls.
+- A recall and a reaction both end with `UiEvent::ChangeDone`, and `Flags::changing` keeps them one at a time with sending.
+
 ### Replying (`mobile::quote_property` + `mobile::quote_of`)
 
 Untried against Zalo.
