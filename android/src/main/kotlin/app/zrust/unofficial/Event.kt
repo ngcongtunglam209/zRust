@@ -40,6 +40,26 @@ sealed interface Event {
      * is empty if the message was not text.
      */
     data class SendDone(val threadId: Long, val text: String, val error: String?) : Event
+    /** Bytes so far. `total` is 0 if unknown. */
+    data class DownloadProgress(
+        val threadId: Long,
+        val id: Long,
+        val tsMs: Long,
+        val received: Long,
+        val total: Long,
+    ) : Event
+    /**
+     * `path` is in the cache folder `downloads`, and `name` is what to save it as. The sender chose what
+     * is in the file. Both are null with an `error`.
+     */
+    data class DownloadDone(
+        val threadId: Long,
+        val id: Long,
+        val tsMs: Long,
+        val path: String?,
+        val name: String?,
+        val error: String?,
+    ) : Event
     /** All messages of the conversation. With an `error` there are none, and nothing changed. */
     data class Older(
         val threadId: Long,
@@ -121,7 +141,12 @@ data class Message(
     val fromMe: Boolean,
     /** Zalo has not confirmed it yet. */
     val sending: Boolean,
+    /** What `Core.download` can get. */
+    val file: FileInfo? = null,
 )
+
+/** The sender chose all of it. `size` is in bytes, 0 if unknown. */
+data class FileInfo(val name: String, val size: Long, val video: Boolean)
 
 /** A picture from bytes: red, green, blue, and an alpha that is not multiplied into them. */
 class Pixels(val width: Int, val height: Int, rgba: ByteArray) {
@@ -164,6 +189,21 @@ fun readEvent(json: String, pixels: ByteArray): Event {
         "Sending" -> Event.Sending(event.getLong("thread_id"), message(event.getJSONObject("message")))
         "UploadProgress" -> Event.UploadProgress(event.getLong("sent"), event.getLong("total"))
         "SendDone" -> Event.SendDone(event.getLong("thread_id"), event.getString("text"), event.text("error"))
+        "DownloadProgress" -> Event.DownloadProgress(
+            threadId = event.getLong("thread_id"),
+            id = event.getLong("id"),
+            tsMs = event.getLong("ts_ms"),
+            received = event.getLong("received"),
+            total = event.getLong("total"),
+        )
+        "DownloadDone" -> Event.DownloadDone(
+            threadId = event.getLong("thread_id"),
+            id = event.getLong("id"),
+            tsMs = event.getLong("ts_ms"),
+            path = event.text("path"),
+            name = event.text("name"),
+            error = event.text("error"),
+        )
         "Older" -> Event.Older(
             threadId = event.getLong("thread_id"),
             messages = event.getJSONArray("messages").objects(::message),
@@ -242,6 +282,7 @@ private fun message(json: JSONObject) = Message(
     picture = json.getString("picture"),
     fromMe = json.getBoolean("from_me"),
     sending = json.getBoolean("sending"),
+    file = json.optJSONObject("file")?.run { FileInfo(getString("name"), getLong("size"), getBoolean("video")) },
 )
 
 private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)

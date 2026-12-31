@@ -4,7 +4,7 @@ use std::{collections::{HashMap, HashSet}, fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{mobile::ChatMessage, store::read_text};
+use crate::{mobile::{AttachedFile, ChatMessage}, store::read_text};
 
 /// Zalo's fixed account ID for the My Cloud conversation.
 pub const MY_CLOUD: i64 = 204_278_670;
@@ -19,6 +19,9 @@ pub struct History {
     /// Whether the messages were saved by a version that keeps picture addresses.
     #[serde(default)]
     pub pictures: bool,
+    /// The same for files and videos.
+    #[serde(default)]
+    pub files: bool,
     /// By conversation: time of the newest message the user has opened. Stays on this phone.
     #[serde(default)]
     pub opened: HashMap<i64, i64>,
@@ -53,17 +56,28 @@ impl History {
         let mut history = saved
             .filter(|saved| saved.uid == uid)
             .unwrap_or_else(|| Self { uid, ..Self::default() });
-        history.refetch_for_pictures();
+        history.refetch_for_addresses();
         Ok(history)
     }
 
-    /// Messages saved by an older version have no picture addresses. Forgetting `starts` makes
-    /// paging fetch them again; the held messages stay.
-    fn refetch_for_pictures(&mut self) {
-        if !self.pictures {
+    /// Messages saved by an older version have no picture or file addresses. Forgetting `starts`
+    /// makes paging fetch them again; the held messages stay.
+    fn refetch_for_addresses(&mut self) {
+        if !(self.pictures && self.files) {
             self.starts.clear();
             self.pictures = true;
+            self.files = true;
         }
+    }
+
+    /// The file of this message. Several messages can have the ID 0, so none if two match.
+    pub fn file(&self, thread_id: i64, id: i64, ts_ms: i64) -> Option<AttachedFile> {
+        let mut found = self
+            .messages
+            .iter()
+            .filter(|held| (held.thread_id, held.id, held.ts_ms) == (thread_id, id, ts_ms));
+        let message = found.next()?;
+        if found.next().is_some() { None } else { message.file.clone() }
     }
 
     /// Call before replacing `messages`: `latest` has to be compared with what was held until now.
@@ -101,8 +115,13 @@ impl History {
                         held.cli_id == message.cli_id && held.is_self == message.is_self
                     }
             });
-            if let Some(held) = known.as_deref_mut().filter(|held| held.picture.is_empty()) {
-                held.picture.clone_from(&message.picture);
+            if let Some(held) = known.as_deref_mut() {
+                if held.picture.is_empty() {
+                    held.picture.clone_from(&message.picture);
+                }
+                if held.file.is_none() {
+                    held.file.clone_from(&message.file);
+                }
             }
             match known {
                 Some(held) if held.id <= 0 => held.id = message.id,
@@ -260,6 +279,7 @@ mod tests {
                 text: String::new(),
                 kind: String::new(),
                 picture: String::new(),
+                file: None,
             })
             .collect()
     }
@@ -306,7 +326,7 @@ mod tests {
             starts: HashMap::from([(GROUP, 1)]),
             ..History::default()
         };
-        history.refetch_for_pictures();
+        history.refetch_for_addresses();
         load_latest(&mut history, messages(GROUP, 11..=12));
         assert_eq!(shown(&history, GROUP), [11, 12]);
 
@@ -316,8 +336,29 @@ mod tests {
         assert_eq!(shown(&history, GROUP), (1..=12).collect::<Vec<_>>());
         assert_eq!(history.thread(GROUP)[4].picture, "sticker");
 
-        history.refetch_for_pictures();
+        history.refetch_for_addresses();
         assert_eq!(history.starts[&GROUP], 1);
+    }
+
+    #[test]
+    fn a_file_is_found_by_its_own_message_only() {
+        let mut history = History { pictures: true, starts: HashMap::from([(GROUP, 1)]), ..History::default() };
+        history.refetch_for_addresses(); // saved before files had addresses
+        assert!(history.starts.is_empty());
+
+        history.messages = messages(5, [1, 2]);
+        let file = AttachedFile {
+            url: "https://a.zdn.vn/1".into(), name: "a.pdf".into(), size: 1, md5: String::new(), is_video: false,
+        };
+        let mut pushed = messages(5, [2]);
+        pushed[0].file = Some(file.clone());
+        history.add_pushed(pushed);
+        assert_eq!(history.file(5, 2, 2), Some(file));
+        for (thread_id, id, ts_ms) in [(5, 1, 1), (5, 2, 1), (6, 2, 2), (5, 3, 3)] {
+            assert_eq!(history.file(thread_id, id, ts_ms), None);
+        }
+        history.messages.push(history.messages[1].clone());
+        assert_eq!(history.file(5, 2, 2), None);
     }
 
     #[test]

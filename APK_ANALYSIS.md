@@ -474,6 +474,9 @@ How the app downloads a file (`j84.y6`, `n58`, `k58`, `i58`):
 - If the message has a checksum, it compares the MD5 of the file with it and deletes a file that differs.
 - The app's video player fetches videos in native code (`k88`), which was not read.
 
+zrust sends only `Accept` and `Host`, and checks the host of the address and of every redirect. Whether
+Zalo's servers answer such a request has not been tried.
+
 The hosts of other people's files are not known. The user's own files were on
 `f2001-zfcloud.zdn.vn` and, when uploaded as a video, on `f2000-zvc.dlmd.me`, so videos from other
 people are probably on `*.dlmd.me`. ZolaKit names `*.dlmd.me` for voice messages too.

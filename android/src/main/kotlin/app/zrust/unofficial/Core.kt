@@ -42,6 +42,10 @@ interface Core {
     fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
     fun sendText(threadId: Long, isGroup: Boolean, text: String): Boolean
 
+    /** For a message with a `file`. One at a time; `Event.DownloadDone` follows unless it is cancelled. */
+    fun download(threadId: Long, id: Long, tsMs: Long): Boolean
+    fun cancelDownload()
+
     // The files must stay until `Event.SendDone`. Show the notes about a video or file before these.
     fun sendPhoto(threadId: Long, isGroup: Boolean, path: String): Boolean
     fun sendFile(threadId: Long, isGroup: Boolean, path: String, name: String): Boolean

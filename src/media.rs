@@ -1,8 +1,9 @@
 //! Photos, videos and files sent from this phone: what leaves it, the upload, and the chat message.
+//! Also the download of files and videos that others send.
 
 use std::{
     fs::File,
-    io::{BufRead, Cursor, Read, Seek},
+    io::{BufRead, Cursor, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -14,9 +15,9 @@ use serde_json::{Map, Value, json};
 use crate::{
     history::MY_CLOUD,
     mobile::{
-        CLIENT_TYPE, ChatSession, MobileClient, ZALO_API_KEY, ZALO_APP_VERSION, bad_answer,
-        decode_chat_data, encrypt_params, extract_field, extract_text, generate_sig, is_zalo_url,
-        picture_url, read_response, refused, unix_ms, value_to_i64, zcid_without_prefix,
+        AttachedFile, CLIENT_TYPE, ChatSession, MobileClient, ZALO_API_KEY, ZALO_APP_VERSION, bad_answer,
+        build_client, client_builder, decode_chat_data, encrypt_params, extract_field, extract_text,
+        generate_sig, is_zalo_url, no_answer, picture_url, read_response, refused, unix_ms, value_to_i64, zcid_without_prefix,
     },
     socket::OutgoingBody,
 };
@@ -264,6 +265,93 @@ impl MobileClient {
         log::warn!("Upload answer without a usable address: {}", answer_shape(&last));
         Err(bad_answer("upload", "no file address on a Zalo server"))
     }
+}
+
+/// A download starts only when the user taps and carries no key, so unlike pictures it may come from
+/// the servers that keep Zalo's videos.
+fn is_download_url(url: &reqwest::Url) -> bool {
+    is_zalo_url(url)
+        || (url.scheme() == "https" && url.host_str().is_some_and(|host| host.ends_with(UPLOAD_DOMAIN)))
+}
+
+/// Tells the server nothing about the app, the account or the phone.
+fn download_client() -> reqwest::ClientBuilder {
+    client_builder(is_download_url)
+        .read_timeout(std::time::Duration::from_secs(30))
+        .referer(false)
+        .no_gzip()
+}
+
+/// Saves a received file or video at `path`, which must not exist yet. `progress` gets the bytes so
+/// far and the total, 0 if unknown. After an error, or if the future is dropped, the caller must
+/// delete what is at `path`.
+pub async fn download(file: &AttachedFile, path: &Path, progress: impl Fn(u64, u64)) -> Result<(), String> {
+    let url = reqwest::Url::parse(&file.url).ok();
+    let Some(url) = url.as_ref().filter(|url| is_download_url(url)) else {
+        let host = url.as_ref().and_then(|url| url.host_str()).unwrap_or("?");
+        log::warn!("Refused the download address on {host}");
+        return Err("This is not on one of Zalo's servers, so zrust does not download it.".to_string());
+    };
+    if file.size > MAX_FILE_BYTES {
+        return Err(too_large());
+    }
+    let request = build_client(download_client())?.get(url.clone());
+    receive(request, file, path, MAX_FILE_BYTES, progress).await
+}
+
+fn too_large() -> String {
+    "This is over 100 MB, which is too large for zrust.".to_string()
+}
+
+async fn receive(
+    request: reqwest::RequestBuilder,
+    file: &AttachedFile,
+    path: &Path,
+    max_bytes: u64,
+    progress: impl Fn(u64, u64),
+) -> Result<(), String> {
+    const PROGRESS_BYTES: u64 = 256 << 10;
+    let unsaved = |error: std::io::Error| {
+        log::error!("Could not save a download: {:?}", error.kind());
+        "zrust could not save to this phone. Free some space, then try again.".to_string()
+    };
+    let mut response = request.send().await.map_err(|error| no_answer("Download", error))?;
+    let (status, length) = (response.status(), response.content_length());
+    log::info!(
+        "Download: HTTP {status} from {}, {length:?} bytes, {} expected",
+        response.url().host_str().unwrap_or("?"),
+        file.size
+    );
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err("Zalo no longer has this. It keeps files and videos only for a while.".to_string());
+    }
+    if !status.is_success() {
+        return Err("Zalo did not let zrust download this.".to_string());
+    }
+    let total = length.unwrap_or(file.size);
+    if total > max_bytes {
+        return Err(too_large());
+    }
+    std::fs::create_dir_all(path.parent().unwrap_or(path)).map_err(unsaved)?;
+    let mut saved = File::create_new(path).map_err(unsaved)?;
+    let (mut md5, mut received) = (Md5::new(), 0);
+    while let Some(chunk) = response.chunk().await.map_err(|error| no_answer("Download", error))? {
+        let before = received;
+        received += chunk.len() as u64;
+        if received > max_bytes {
+            return Err(too_large());
+        }
+        md5.update(&chunk);
+        saved.write_all(&chunk).map_err(unsaved)?;
+        if before / PROGRESS_BYTES != received / PROGRESS_BYTES {
+            progress(received, total);
+        }
+    }
+    if !file.md5.is_empty() && hex::encode(md5.finalize()) != file.md5 {
+        log::warn!("Download: {received} bytes with another checksum");
+        return Err("This did not arrive the way it was sent, so zrust deleted it.".to_string());
+    }
+    Ok(())
 }
 
 /// The next bytes to upload, when `left` bytes are still to be sent.
@@ -602,6 +690,107 @@ mod tests {
         // Uploads may go there, but received pictures may not load from there.
         assert!(!is_zalo_url(&reqwest::Url::parse("https://photo.talk.zing.vn/a.jpg").unwrap()));
         assert!(!is_zalo_url(&reqwest::Url::parse("https://video-1.dlmd.me/a.jpg").unwrap()));
+    }
+
+    #[test]
+    fn downloads_come_only_from_zalo() {
+        let allowed = |link: &str| is_download_url(&reqwest::Url::parse(link).unwrap());
+        for link in ["https://f1.zdn.vn/a", "https://f1.dlfl.vn/a", "https://f1.dlmd.me/a"] {
+            assert!(allowed(link), "{link}");
+        }
+        for link in [
+            "http://f1.dlmd.me/a",
+            "http://f1.zdn.vn/a",
+            "ftp://f1.dlmd.me/a",
+            "https://dlmd.me.example.com/a",
+            "https://evildlmd.me/a",
+            "https://f1.dlmd.me@example.com/a",
+            "https://photo.talk.zing.vn/a",
+            "https://127.0.0.1/a",
+        ] {
+            assert!(!allowed(link), "{link}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_is_plain_limited_and_checked() {
+        use crate::mobile::redirects_to;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = vec![0; 4096];
+                let len = stream.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..len]).to_lowercase();
+                let mut lines = request.lines();
+                let path = lines.next().unwrap().split(' ').nth(1).unwrap().to_string();
+                let headers: Vec<_> = lines.filter_map(|line| Some(line.split_once(':')?.0)).collect();
+                assert!(headers.iter().all(|name| ["accept", "host"].contains(name)), "{headers:?}");
+                let (head, body) = match path.as_str() {
+                    "/moved" => ("302 Found\r\nLocation: /file\r\nContent-Length: 0", ""),
+                    "/away" => ("302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0", ""),
+                    "/gone" => ("404 Not Found\r\nContent-Length: 0", ""),
+                    "/large" => ("200 OK\r\nContent-Length: 11", "hello worlds"),
+                    "/endless" => ("200 OK", "hello worlds"),
+                    "/file" => ("200 OK\r\nContent-Length: 5", "hello"),
+                    _ => panic!("asked for {path}"),
+                };
+                let answer = format!("HTTP/1.1 {head}\r\nConnection: close\r\n\r\n{body}");
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        let strict = download_client().https_only(false).no_proxy().build().unwrap();
+        // The test server is not Zalo's, so following a redirect needs another rule.
+        let client = download_client()
+            .https_only(false)
+            .no_proxy()
+            .redirect(redirects_to(|url| url.path() == "/file"))
+            .build()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("zrust-download-{}", std::process::id()));
+        let path = dir.join("downloads").join("1");
+        let mut file = AttachedFile {
+            url: String::new(),
+            name: "a.txt".to_string(),
+            size: 5,
+            md5: "5d41402abc4b2a76b9719d911017c592".to_string(),
+            is_video: false,
+        };
+        let get = |at: &str| client.get(format!("http://{address}{at}"));
+        receive(get("/moved"), &file, &path, 10, |_, _| {}).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+        // Nothing is written over.
+        assert!(receive(get("/file"), &file, &path, 10, |_, _| {}).await.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+
+        for (at, error) in [
+            ("/away", "Zalo did not let"),
+            ("/gone", "Zalo no longer has"),
+            ("/large", "This is over 100 MB"),
+            ("/endless", "This is over 100 MB"),
+        ] {
+            let _ = std::fs::remove_file(&path);
+            let result = receive(get(at), &file, &path, 10, |_, _| {}).await;
+            assert!(result.unwrap_err().starts_with(error), "{at}");
+        }
+        let request = strict.get(format!("http://{address}/moved"));
+        assert!(receive(request, &file, &path, 10, |_, _| {}).await.unwrap_err().starts_with("Zalo did not let"));
+        file.md5 = "0".repeat(32);
+        let _ = std::fs::remove_file(&path);
+        let result = receive(get("/file"), &file, &path, 10, |_, _| {}).await;
+        assert!(result.unwrap_err().starts_with("This did not arrive"));
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(!server.is_finished());
+        server.abort();
+
+        // These stop before the network.
+        file.url = "https://example.com/a".to_string();
+        assert!(download(&file, &path, |_, _| {}).await.unwrap_err().starts_with("This is not on"));
+        file.url = "https://f1.dlmd.me/a".to_string();
+        file.size = MAX_FILE_BYTES + 1;
+        assert_eq!(download(&file, &path, |_, _| {}).await, Err(too_large()));
     }
 
     #[test]

@@ -47,6 +47,26 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
         UiEvent::SendDone { thread_id, text, error } => {
             json!({ "type": "SendDone", "thread_id": thread_id, "text": text, "error": error })
         }
+        UiEvent::DownloadProgress { thread_id, id, ts_ms, received, total } => json!({
+            "type": "DownloadProgress",
+            "thread_id": thread_id,
+            "id": id,
+            "ts_ms": ts_ms,
+            "received": received,
+            "total": total,
+        }),
+        UiEvent::DownloadDone { thread_id, id, ts_ms, result } => {
+            let (path, name) = result.as_ref().ok().map(|(path, name)| (path, name)).unzip();
+            json!({
+                "type": "DownloadDone",
+                "thread_id": thread_id,
+                "id": id,
+                "ts_ms": ts_ms,
+                "path": path,
+                "name": name,
+                "error": result.as_ref().err(),
+            })
+        }
         UiEvent::Older { thread_id, result } => {
             let (messages, more, error) = match result {
                 Ok((messages, more)) => (messages, more, None),
@@ -115,7 +135,7 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
 mod tests {
     use super::*;
     use crate::{
-        app_core::{Conversation, Message},
+        app_core::{Conversation, FileInfo, Message},
         mobile::{Choice, GroupMember, GroupMembers, Profile, Sticker},
     };
 
@@ -127,6 +147,7 @@ mod tests {
             text: text.to_string(),
             link: "https://example.com/a?b=1".to_string(),
             picture: String::new(),
+            file: None,
             from_me: false,
             sending: id == 0,
         }
@@ -141,6 +162,8 @@ mod tests {
             label: "Bạn thử \"1\"".to_string(),
             avatar_url: "https://example.com/1.jpg".to_string(),
         };
+        let file = FileInfo { name: "Bản thảo.pdf".to_string(), size: 5_000_000_000, video: false };
+        let with_file = Message { file: Some(file), ..message(6, "[File]") };
         let conversation = Conversation {
             id: 9_007_199_254_740_993, // does not fit a double
             is_group: true,
@@ -150,7 +173,7 @@ mod tests {
             unread: true,
             loads_older: true,
             muted: true,
-            messages: vec![message(5, "Xin chào"), message(0, "Đang gửi")],
+            messages: vec![message(5, "Xin chào"), message(0, "Đang gửi"), with_file],
         };
         let members = GroupMembers {
             members: vec![GroupMember { id: 3, name: "Lê Giả Định".to_string(), role: "Owner" }],
@@ -213,6 +236,14 @@ mod tests {
             UiEvent::Profile { id: 9_007_199_254_740_993, result: Ok(profile) },
             UiEvent::Profile { id: 0, result: Err("No".to_string()) },
             UiEvent::Failed { message: "No".to_string() },
+            UiEvent::DownloadProgress { thread_id: 7, id: 6, ts_ms: 8, received: 262_144, total: 5_000_000_000 },
+            UiEvent::DownloadDone {
+                thread_id: 7,
+                id: 6,
+                ts_ms: 8,
+                result: Ok(("/cache/downloads/1".into(), "Bản thảo.pdf".to_string())),
+            },
+            UiEvent::DownloadDone { thread_id: 7, id: 6, ts_ms: 8, result: Err("No".to_string()) },
         ];
         let mut lines = String::new();
         let mut sizes = Vec::new();

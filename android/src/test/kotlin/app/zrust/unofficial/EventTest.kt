@@ -16,12 +16,13 @@ class EventTest {
 
     @Test
     fun readsEveryEventOfTheCore() {
-        // Two of these come twice, as a success and as a failure.
+        // Some of these come twice, as a success and as a failure.
         assertEquals(Event::class.java.classes.filter { it.interfaces.contains(Event::class.java) }.toSet(),
             events.map { it.javaClass }.toSet())
 
         val hello = Message(5, 1_900_000_000_123, "Trần Ví Dụ", "Xin chào", "https://example.com/a?b=1", "", false, false)
         val sending = hello.copy(id = 0, text = "Đang gửi", sending = true)
+        val file = FileInfo("Bản thảo.pdf", 5_000_000_000, video = false)
         val conversation = Conversation(
             id = 9_007_199_254_740_993,
             isGroup = true,
@@ -31,7 +32,7 @@ class EventTest {
             unread = true,
             loadsOlder = true,
             muted = true,
-            messages = listOf(hello, sending),
+            messages = listOf(hello, sending, hello.copy(id = 6, text = "[File]", file = file)),
         )
         assertEquals(listOf(Event.Inbox(listOf(conversation))), all<Event.Inbox>())
         assertEquals(listOf(Event.Sending(7, sending)), all<Event.Sending>())
@@ -47,6 +48,17 @@ class EventTest {
             all<Event.Older>(),
         )
         assertEquals(listOf(Event.UploadProgress(2_097_152, 5_000_000_000)), all<Event.UploadProgress>())
+        assertEquals(
+            listOf(Event.DownloadProgress(7, 6, 8, 262_144, 5_000_000_000)),
+            all<Event.DownloadProgress>(),
+        )
+        assertEquals(
+            listOf(
+                Event.DownloadDone(7, 6, 8, "/cache/downloads/1", "Bản thảo.pdf", null),
+                Event.DownloadDone(7, 6, 8, null, null, "No"),
+            ),
+            all<Event.DownloadDone>(),
+        )
         assertEquals(
             listOf(Event.StickerPacks(listOf(50, 0), null), Event.StickerPacks(listOf(0), "No")),
             all<Event.StickerPacks>(),

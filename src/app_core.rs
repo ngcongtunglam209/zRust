@@ -240,6 +240,22 @@ pub enum UiEvent {
         text: String,
         error: Option<String>,
     },
+    /// Bytes of the file or video so far. `total` is 0 if unknown.
+    DownloadProgress {
+        thread_id: i64,
+        id: i64,
+        ts_ms: i64,
+        received: u64,
+        total: u64,
+    },
+    /// Where the file or video of this message is, and a name to save it under. The sender chose what
+    /// is in it. Not sent after `cancel_download` or signing out.
+    DownloadDone {
+        thread_id: i64,
+        id: i64,
+        ts_ms: i64,
+        result: Result<(PathBuf, String), String>,
+    },
     /// All messages of the conversation, and whether Zalo may have even older ones.
     Older {
         thread_id: i64,
@@ -300,9 +316,20 @@ pub struct Message {
     pub link: String,
     /// Address of the photo or sticker.
     pub picture: String,
+    /// What `download` can get.
+    pub file: Option<FileInfo>,
     pub from_me: bool,
     /// Zalo has not confirmed it yet.
     pub sending: bool,
+}
+
+/// The sender chose all of it.
+#[derive(Clone, Serialize)]
+pub struct FileInfo {
+    pub name: String,
+    /// In bytes, 0 if unknown.
+    pub size: u64,
+    pub video: bool,
 }
 
 /// Everything behind the interface. Its commands return at once and answer with `UiEvent`s.
@@ -325,6 +352,8 @@ struct Flags {
     /// With its thread ID, so a reload does not drop the message.
     sending: Option<(i64, Message)>,
     older_loading: bool,
+    /// Dropping it cancels the download.
+    download: Option<oneshot::Sender<()>>,
     /// From Zalo's last answer. No other pack may be asked for.
     sticker_packs: Vec<i32>,
     /// From `mobile::parse_mutes`. A failed request keeps the last list, and at first there is none.
@@ -357,6 +386,9 @@ impl Core {
             pictures: MobileClient::new(),
             on_event: Box::new(on_event),
         });
+        if let Err(error) = clear_downloads(&core.env) {
+            log::warn!("Could not delete old downloads: {:?}", error.kind());
+        }
         runtime.spawn(keep_live(core.clone()));
         Ok(core)
     }
@@ -614,7 +646,7 @@ impl Core {
         self.emit(UiEvent::SessionOver);
     }
 
-    fn leave_account(self: &Arc<Self>, note: String, error: bool) {
+    fn leave_account(self: &Arc<Self>, mut note: String, mut error: bool) {
         let mut flags = lock(&self.flags);
         lock(&self.attempt).clear();
         flags.logging_out = false;
@@ -622,6 +654,12 @@ impl Core {
         self.set_busy(&mut flags, false);
         flags.signed_in = false;
         flags.sending = None;
+        flags.download = None;
+        if let Err(reason) = clear_downloads(&self.env) {
+            log::error!("Could not delete downloads: {:?}", reason.kind());
+            note.push_str(" Downloaded files could not be deleted. To remove them, clear zrust's cache in Android settings.");
+            error = true;
+        }
         flags.sticker_packs.clear();
         flags.mutes.clear();
         self.emit(UiEvent::SignedOut);
@@ -812,6 +850,82 @@ impl Core {
         true
     }
 
+    /// Downloads the file or video of a message to the cache; one at a time, and nothing is opened.
+    /// `false` if it was refused, and then no event follows.
+    pub fn download(self: &Arc<Self>, thread_id: i64, id: i64, ts_ms: i64) -> bool {
+        let Some(file) = lock(&HISTORY).file(thread_id, id, ts_ms) else {
+            return false;
+        };
+        let path = downloads_dir(&self.env).join(uuid::Uuid::new_v4().to_string());
+        let core = self.clone();
+        let progress = move |received, total| {
+            let flags = lock(&core.flags);
+            if flags.download.is_some() {
+                core.emit(UiEvent::DownloadProgress { thread_id, id, ts_ms, received, total });
+            }
+        };
+        let name = file.name.clone();
+        let run = {
+            let path = path.clone();
+            async move { media::download(&file, &path, progress).await }
+        };
+        self.start_download(path, run, move |result| UiEvent::DownloadDone {
+            thread_id,
+            id,
+            ts_ms,
+            result: result.map(|path| (path, name)),
+        })
+    }
+
+    /// Runs `run`, which saves at `path`, and deletes that file unless all went well.
+    fn start_download(
+        self: &Arc<Self>,
+        path: PathBuf,
+        run: impl Future<Output = Result<(), String>> + Send + 'static,
+        done: impl FnOnce(Result<PathBuf, String>) -> UiEvent + Send + 'static,
+    ) -> bool {
+        let (cancel, mut cancelled) = oneshot::channel();
+        {
+            let mut flags = lock(&self.flags);
+            if flags.download.is_some() || !flags.signed_in {
+                return false;
+            }
+            flags.download = Some(cancel);
+        }
+        let core = self.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move {
+                let result = tokio::select! {
+                    result = run => result,
+                    _ = &mut cancelled => Err("cancelled".to_string()),
+                };
+                let mut flags = lock(&core.flags);
+                // It can also be cancelled just after it ended.
+                let is_cancelled = cancelled.try_recv() == Err(oneshot::error::TryRecvError::Closed);
+                if (is_cancelled || result.is_err())
+                    && let Err(error) = std::fs::remove_file(&path)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    log::error!("Could not delete an unfinished download: {:?}", error.kind());
+                }
+                if let Err(error) = &result {
+                    log::warn!("Download ended: {error}");
+                }
+                if !is_cancelled {
+                    flags.download = None;
+                    core.emit(done(result.map(|()| path)));
+                }
+            });
+        true
+    }
+
+    /// No `DownloadDone` follows.
+    pub fn cancel_download(&self) {
+        lock(&self.flags).download = None;
+    }
+
     /// Sends a text once. `false` if it was refused, and then the draft must stay as it is.
     pub fn send_text(self: &Arc<Self>, thread_id: i64, is_group: bool, text: &str) -> bool {
         let text = text.trim().to_string();
@@ -990,10 +1104,27 @@ fn message_rows(messages: &[ChatMessage]) -> Vec<Message> {
             text: mobile::chat_message_text(message),
             link: mobile::message_link(message),
             picture: message.picture.clone(),
+            file: message.file.as_ref().map(|file| FileInfo {
+                name: file.name.clone(),
+                size: file.size,
+                video: file.is_video,
+            }),
             from_me: message.is_self,
             sending: false,
         })
         .collect()
+}
+
+/// In Android's cache folder, which is beside the data folder.
+fn downloads_dir(env: &Env) -> PathBuf {
+    env.data_dir.with_file_name("cache").join("downloads")
+}
+
+fn clear_downloads(env: &Env) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(downloads_dir(env)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 fn prepare_env(data_dir: &Path) -> Result<Env, String> {
@@ -1305,6 +1436,7 @@ fn outgoing(thread_id: i64, is_group: bool, kind: &str, text: String, picture: S
         text,
         kind: kind.to_string(),
         picture,
+        file: None,
     }
 }
 
@@ -2339,7 +2471,8 @@ mod tests {
 
     /// A core with its own folder, and what it says. Nothing here may reach Zalo.
     fn start(name: &str) -> (Arc<Core>, Receiver<UiEvent>, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("zrust-core-{name}-{}", std::process::id()));
+        // As on Android, the cache folder is beside this one.
+        let dir = std::env::temp_dir().join(format!("zrust-core-{name}-{}/files", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (sender, events) = std::sync::mpsc::channel();
         let core = Core::start(&dir, move |_, event| {
@@ -2384,7 +2517,7 @@ mod tests {
             assert!(!dir.join(SESSION_FILE).exists());
             assert_eq!(dir.join(HISTORY_FILE).exists(), !delete_messages);
             assert!(!core.send_text(1, false, "hi"));
-            std::fs::remove_dir_all(dir).unwrap();
+            std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
         }
     }
 
@@ -2411,7 +2544,7 @@ mod tests {
         assert!(!lock(&core.flags).signed_in && !lock(&core.flags).logging_out);
         core.end_dead_session(); // found out twice
         assert!(events.try_recv().is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -2421,6 +2554,7 @@ mod tests {
         core.load_messages();
         core.log_out(true);
         assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "hi"));
+        assert!(!core.download(1, 1, 1));
         assert!(events.try_recv().is_err());
 
         core.sign_in("0900000000", "");
@@ -2434,7 +2568,7 @@ mod tests {
         core.load_messages();
         assert!(!core.load_members(1) && !core.load_older(1, true) && !core.send_text(1, true, "  "));
         assert!(events.try_recv().is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -2474,7 +2608,7 @@ mod tests {
         });
         assert!(items[0].messages[0].sending && items[0].messages[0].text == "again");
         assert!(items[1].messages.is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -2500,7 +2634,7 @@ mod tests {
             });
             assert!(text.is_empty() && error.is_some());
         }
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -2516,7 +2650,7 @@ mod tests {
             _ => None,
         });
         assert_eq!(id, 7);
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -2537,7 +2671,65 @@ mod tests {
             _ => None,
         });
         assert_eq!(stickers, mobile::built_in_stickers());
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn only_a_finished_download_stays_and_signing_out_deletes_it() {
+        let (core, events, dir) = start("download");
+        let path = downloads_dir(&core.env).join("1");
+        let save = |ending: Option<Result<(), String>>| {
+            let (saved, is_saved) = std::sync::mpsc::channel();
+            let at = path.clone();
+            let run = async move {
+                write_private(&at, b"hello").unwrap();
+                saved.send(()).unwrap();
+                match ending {
+                    Some(result) => result,
+                    None => std::future::pending().await,
+                }
+            };
+            let started = core.start_download(path.clone(), run, |result| UiEvent::DownloadDone {
+                thread_id: 7,
+                id: 1,
+                ts_ms: 2,
+                result: result.map(|path| (path, "a.pdf".to_string())),
+            });
+            started.then(|| is_saved.recv_timeout(Duration::from_secs(10)).unwrap()).is_some()
+        };
+        let done = || {
+            wait(&events, |event| match event {
+                UiEvent::DownloadDone { result, .. } => Some(result),
+                _ => None,
+            })
+        };
+        let gone = || (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            !path.exists()
+        });
+        assert!(!save(None)); // signed out
+        lock(&core.flags).signed_in = true;
+        assert!(save(Some(Err("No".to_string()))));
+        assert_eq!(done(), Err("No".to_string()));
+        assert!(!path.exists() && lock(&core.flags).download.is_none());
+
+        assert!(save(None));
+        assert!(!save(None)); // one at a time
+        while events.try_recv().is_ok() {}
+        core.cancel_download();
+        assert!(gone() && events.try_recv().is_err());
+
+        assert!(save(Some(Ok(()))));
+        assert_eq!(done(), Ok((path.clone(), "a.pdf".to_string())));
+        assert!(path.exists());
+        core.leave_account(String::new(), false);
+        assert!(!path.exists() && !path.parent().unwrap().exists());
+
+        lock(&core.flags).signed_in = true;
+        assert!(save(None));
+        core.leave_account(String::new(), false);
+        assert!(gone() && lock(&core.flags).download.is_none());
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -2584,7 +2776,7 @@ mod tests {
         core.keep_mutes(&answer(5, Value::Null));
         core.keep_mutes(&answer(0, Value::Null));
         assert_eq!(muted(), [true, false, true, false]);
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -2600,7 +2792,7 @@ mod tests {
             assert!(matches!(events.try_recv(), Ok(UiEvent::Busy(false))));
             assert!(events.try_recv().is_err() && !lock(&core.flags).busy);
         }
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[tokio::test]
