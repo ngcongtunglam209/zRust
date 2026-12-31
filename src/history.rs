@@ -5,7 +5,7 @@ use std::{collections::{HashMap, HashSet}, fs, io, path::Path};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    mobile::{AttachedFile, ChatMessage, RECALLED, ReadUpTo, Recall},
+    mobile::{AttachedFile, ChatMessage, Friend, RECALLED, ReadUpTo, Recall, UNKNOWN_CONTACT},
     store::read_text,
 };
 
@@ -237,6 +237,12 @@ impl History {
             return false;
         };
         self.opened.insert(thread_id, newest) != Some(newest)
+    }
+
+    /// Returns whether it changed something.
+    pub fn keep_name(&mut self, friend: &Friend) -> bool {
+        friend.name != UNKNOWN_CONTACT
+            && self.names.insert(friend.id, friend.name.clone()).as_ref() != Some(&friend.name)
     }
 
     /// Marks conversations as opened up to the message that was read on another device.

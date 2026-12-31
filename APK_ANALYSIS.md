@@ -631,7 +631,9 @@ people are probably on `*.dlmd.me`. ZolaKit names `*.dlmd.me` for voice messages
 
 ### Friends list and the first message to a friend (read from the APK, 2026-12-31)
 
-Nothing here has been tried. zrust has not asked Zalo for this list.
+Nothing here has been tried. zrust sends the request to `friend.api.zaloapp.com` only, when the user
+opens the list, and `parse_friends` reads `userId`, `displayName` and `avatar`. The log line
+`Friends answer:` tells the number of friends and the fields of the first one, without values.
 
 The request (`oxv.G1`, called by `alw.f`):
 

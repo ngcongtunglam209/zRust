@@ -56,6 +56,7 @@ const val FAKE_ACCOUNT = "a made-up account"
  * Recalling a message with "refuse" in it is refused, and one with "silent" is not confirmed.
  * Chat 2 also has files and a video to download: by its name, one fails and one is refused, and the
  * big ones take a while.
+ * The friends list fails the first time, works the second time, is empty the third time, and so on.
  * The profile of chat 2 shares nothing, and that of chat 5 fails every other time.
  */
 class FakeCore : Core {
@@ -69,6 +70,8 @@ class FakeCore : Core {
     private var arrived = 0
     private var sending = false
     private var profileFailed = false
+    private var friends = emptyList<Friend>()
+    private var friendsLoads = 0
     private lateinit var downloads: File
     private var download = 0 // number of the running one, or 0
     private var downloadsStarted = 0
@@ -197,6 +200,15 @@ class FakeCore : Core {
         emit(Event.Profile(id, profile, if (profileFailed) "Zalo did not send this profile. Try again later." else null))
     }
 
+    override fun loadFriends() = later {
+        val fails = friendsLoads % 3 == 0
+        if (!fails) friends = if (friendsLoads % 3 == 1) MADE_UP_FRIENDS else emptyList()
+        friendsLoads += 1
+        emit(Event.Friends(friends, if (fails) "Zalo did not answer. Try again in a moment." else null))
+    }
+
+    override fun startChat(id: Long) = friends.any { it.id == id }
+
     override fun loadMembers(groupId: Long): Boolean {
         emit(Event.Busy(true))
         later {
@@ -257,7 +269,7 @@ class FakeCore : Core {
 
     override fun sendText(threadId: Long, isGroup: Boolean, text: String, replyTo: Long): Boolean {
         val sent = text.trim()
-        val original = conversations.first { it.id == threadId }.messages.find { it.id == replyTo }
+        val original = conversations.find { it.id == threadId }?.messages?.find { it.id == replyTo }
         if (sent.isEmpty() || replyTo != 0L && original?.canReply != true) return false
         val quote = original?.run { Quote(sender, this.text.take(100), fromMe) }
         return send(threadId, sent, draft = sent, fails = "fail" in sent, quote = quote)
@@ -329,6 +341,10 @@ class FakeCore : Core {
                 sending = false
                 emit(Event.SendDone(threadId, draft, if (fails) "Zalo did not confirm the message." else null))
                 if (fails) return@later
+                if (conversations.none { it.id == threadId }) {
+                    val name = MADE_UP_FRIENDS.first { it.id == threadId }.name
+                    conversations += Conversation(threadId, false, name, "", 0, false, false, false, emptyList())
+                }
                 change(threadId) {
                     val sent = message.copy(id = System.nanoTime(), picture = picture, sending = false, canRecall = true, canReply = true)
                     it.copy(messages = it.messages + sent, preview = text, lastTsMs = message.tsMs, unread = false)

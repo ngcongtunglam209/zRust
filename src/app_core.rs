@@ -3,7 +3,7 @@ use crate::{
     history::{self, History},
     media::{self, Kind, SendAs},
     mobile::{
-        self, ChatMessage, ChatPreview, Choice, GroupMembers, MobileClient, MobileDevice, Profile, Question,
+        self, ChatMessage, ChatPreview, Choice, Friend, GroupMembers, MobileClient, MobileDevice, Profile, Question,
         Recall, Sticker,
     },
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
@@ -272,6 +272,11 @@ pub enum UiEvent {
         id: i64,
         result: Result<Profile, String>,
     },
+    /// The answer to `load_friends`. With an error, the list from before, if there was one.
+    Friends {
+        friends: Vec<Friend>,
+        error: Option<String>,
+    },
     /// The user's packs. With an error only the built-in one, which needs nothing from Zalo.
     StickerPacks {
         packs: Vec<i32>,
@@ -376,6 +381,10 @@ struct Flags {
     older_loading: bool,
     /// Dropping it cancels the download.
     download: Option<oneshot::Sender<()>>,
+    /// Set while the friends list loads.
+    friends_task: Option<tokio::task::AbortHandle>,
+    /// From Zalo's last answer, in memory only.
+    friends: Vec<Friend>,
     /// From Zalo's last answer. No other pack may be asked for.
     sticker_packs: Vec<i32>,
     /// From `mobile::parse_mutes`. A failed request keeps the last list, and at first there is none.
@@ -683,6 +692,10 @@ impl Core {
             error = true;
         }
         flags.recalling = false;
+        if let Some(task) = flags.friends_task.take() {
+            task.abort(); // the next account must not get this list
+        }
+        flags.friends.clear();
         flags.sticker_packs.clear();
         flags.mutes.clear();
         self.emit(UiEvent::SignedOut);
@@ -838,6 +851,63 @@ impl Core {
                     core.emit(UiEvent::Profile { id, result });
                 }
             });
+    }
+
+    /// Answered by `UiEvent::Friends`, once if it is called again meanwhile. Call it only when the user
+    /// asks for the list.
+    pub fn load_friends(self: &Arc<Self>) {
+        let mut flags = lock(&self.flags);
+        if flags.friends_task.is_some() || !flags.signed_in {
+            return;
+        }
+        let core = self.clone();
+        let task = RUNTIME.get().expect("runtime is initialized").spawn(async move {
+            let env = core.env.clone();
+            let result = tokio::spawn(async move {
+                let chat = read_chat_session(&env)?;
+                MobileClient::new()?.chat_friends(&chat).await
+            })
+            .await
+            .unwrap_or_else(|error| Err(crashed("Friends", &error)));
+            let mut flags = lock(&core.flags);
+            if !flags.signed_in {
+                return;
+            }
+            flags.friends_task = None;
+            let error = match result {
+                Ok(friends) => {
+                    flags.friends = friends;
+                    None
+                }
+                Err(error) => {
+                    log::warn!("Could not load the friends: {error}");
+                    Some(error)
+                }
+            };
+            core.emit(UiEvent::Friends { friends: flags.friends.clone(), error });
+        });
+        flags.friends_task = Some(task.abort_handle());
+    }
+
+    /// Keeps the friend's name for the title of their conversation, and sends nothing. `false` if they
+    /// are not in the last `UiEvent::Friends`.
+    pub fn start_chat(self: &Arc<Self>, id: i64) -> bool {
+        let Some(friend) = lock(&self.flags).friends.iter().find(|friend| friend.id == id).cloned() else {
+            return false;
+        };
+        let core = self.clone();
+        RUNTIME.get().expect("runtime is initialized").spawn_blocking(move || {
+            let mut history = lock(&HISTORY);
+            // Read under the lock, so that nothing is saved after a log-out has deleted the file.
+            let opened = read_chat_session(&core.env)
+                .and_then(|chat| open_history(&mut history, &core.env, chat.uid));
+            match opened {
+                Ok(()) if history.keep_name(&friend) => save_history(&core.env, &history),
+                Ok(()) => {}
+                Err(error) => log::warn!("Could not keep the name of a friend: {error}"),
+            }
+        });
+        true
     }
 
     /// Loads the next older page of a group or My Cloud. `false` if it was refused, and then no
@@ -2868,6 +2938,33 @@ mod tests {
             _ => None,
         });
         assert_eq!(id, 7);
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_chat_starts_only_with_a_friend_from_the_list() {
+        let (core, events, dir) = start("friends");
+        let answer = || {
+            wait(&events, |event| match event {
+                UiEvent::Friends { friends, error } => Some((friends, error.is_some())),
+                _ => None,
+            })
+        };
+        core.load_friends(); // signed out, so no event
+        assert!(lock(&core.flags).friends_task.is_none() && !core.start_chat(7));
+        lock(&core.flags).signed_in = true;
+        core.load_friends();
+        // There is no session.
+        assert_eq!(answer(), (Vec::new(), true));
+
+        let friend = Friend { id: 7, name: "Test".to_string(), avatar: String::new() };
+        lock(&core.flags).friends = vec![friend.clone()];
+        core.load_friends();
+        assert_eq!(answer(), (vec![friend], true));
+        assert!(core.start_chat(7) && !core.start_chat(8));
+
+        core.leave_account(String::new(), false);
+        assert!(!core.start_chat(7) && lock(&core.flags).friends.is_empty());
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 

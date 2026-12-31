@@ -98,6 +98,13 @@ fun madeUpOlder(conversation: Conversation): List<Message> {
 
 val MADE_UP_CHOICES = PEOPLE.mapIndexed { i, name -> Choice(name, if (i == 3) "" else "made-up:friend/$i") }
 
+/** The first ones have a conversation already. One has no name and some have no picture. */
+val MADE_UP_FRIENDS = List(40) { i ->
+    val id = if (i < 5) listOf(1L, 2, 5, 8, 10)[i] else 1000L + i
+    val name = if (i == 20) UNKNOWN_CONTACT else "${PEOPLE[((id - 1) % PEOPLE.size).toInt()]} $id"
+    Friend(id, name, if (i % 6 == 3) "" else if (i % 6 == 4) "made-up:broken/$id" else "made-up:avatar/$id")
+}.sortedBy { it.name.lowercase() }
+
 val MADE_UP_MEMBERS = List(40) { i ->
     Member(i + 1L, "${PEOPLE[i % PEOPLE.size]} ${i + 1}", if (i == 0) "Owner" else if (i < 3) "Admin" else "")
 }
