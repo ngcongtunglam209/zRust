@@ -141,10 +141,11 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 
 ### Receiving files and videos (`mobile::attached_file` + `media::download` + `Core::download`)
 
-`ChatMessage.file` holds the address, name, size and MD5, all chosen by the sender. `download` looks the address up in `HISTORY`, so the interface never passes one, and saves to `downloads` in the cache under a random name. Nothing has been fetched from Zalo yet, and no screen calls it yet.
+`ChatMessage.file` holds the address, name, size and MD5, all chosen by the sender. `download` looks the address up in `HISTORY`, so the interface never passes one, and saves to `downloads` in the cache under a random name. Nothing has been fetched from Zalo yet. The screen is `Files.kt`.
 
 - `is_download_url` allows `*.dlmd.me` besides Zalo hosts, because a download starts only on a tap and carries no key. Pictures and video posters load by themselves, so they keep `is_zalo_url`.
 - Send no key, cookie, `zcid` or device header with a download. If Zalo refuses, find out why before adding one.
+- Never offer to open what is in `ONLY_SAVED` in `Files.kt`: zrust holds the install permission for its own updates, so that list keeps a received `.apk` from the installer.
 - The core never opens a file. Keep the 100 MB limit, the MD5 check and `clean_file_name`.
 - Signing out and app start empty the folder. No `DownloadDone` follows a cancel.
 - Log the status, host and sizes only.
