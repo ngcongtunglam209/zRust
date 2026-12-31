@@ -24,6 +24,10 @@ class EventTest {
         val sending = hello.copy(id = 0, text = "Đang gửi", sending = true, canRecall = false, canReply = false)
         val quote = Quote("An Ví Dụ", "[Photo]", fromMe = true)
         val file = FileInfo("Bản thảo.pdf", 5_000_000_000, video = false)
+        val card = Card(
+            listOf(CardItem("Đơn thử", "Dòng 1\nDòng 2", "https://example.com/h.jpg", "https://example.com/h")),
+            listOf(CardItem("Xem", reply = "#xem")),
+        )
         val conversation = Conversation(
             id = 9_007_199_254_740_993,
             isGroup = true,
@@ -33,7 +37,8 @@ class EventTest {
             unread = true,
             loadsOlder = true,
             muted = true,
-            messages = listOf(hello, sending, hello.copy(id = 6, text = "[File]", file = file, canRecall = false, canReply = false, quote = quote, reactions = listOf(Reaction("❤️", 2, mine = true)))),
+            messages = listOf(hello, sending, hello.copy(id = 6, text = "[File]", file = file, canRecall = false, canReply = false, quote = quote, reactions = listOf(Reaction("❤️", 2, mine = true))),
+                hello.copy(id = 7, text = "Đơn thử", card = card, canRecall = false, canReply = false)),
             avatar = "https://example.com/g.jpg",
         )
         assertEquals(listOf(Event.Inbox(listOf(conversation))), all<Event.Inbox>())

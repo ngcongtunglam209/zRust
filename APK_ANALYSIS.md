@@ -742,6 +742,22 @@ chats): info, key request, download, decryption and reading. Still unproven: a 6
 - `hidden_chat` is AES-256-GCM with the same key and the nonce first, then gzip, then JSON (`pyz.h`).
 - Attachment data seems to be in the `BinNet` column, which is not decoded yet.
 
+### Cards of official accounts (read from the APK, 2027-01-01)
+
+Not tried with a real message. The kind is `text.type` or `msgType`, and the content is an object, a list or its JSON text.
+
+- `chat.list.action` (15): a list. Each entry has `title`, `description`, `thumb`, `href`, `action`, `type` and `params` (JSON text). `type` is `l.a.header.only` or `l.a.header.full` for the header. `params` can have `data` for the action, and `customTitle` and `customDesc`, which replace the title and the description.
+- `chat.recommended` (12): one object with the same fields. Its `action` tells what it is, spelled like this: `recommened.link` for a shared link; `.user` and `.vip` for a contact, whose `description` can hold a phone number; `.misscall`, `.calltime` and `.groupcall` for calls; `.stickerset`, `.game`.
+- `chat.webcontent` (24) and `chat.webcontent.v2` (53): a layout that Zalo's own engine ZInstant draws, from data in the message or from an address (`zinstantdata`). `params.customMsg` is the text that Zalo's app shows in the list of conversations, and zrust shows only that.
+- `customMsg`, `customTitle` and `customDesc` are `{"msg": {"vi", "en", "my"}, "highLightsV2": [{"uid", "dpn", "type", "ts"}]}`. The names in `dpn` go in place of `%1$s` and so on.
+- Buttons are in `footerv2` of the message, whatever its kind: `{"type": 0, "data": {"footerList": [{"type", "title", "buttonTitle", "actionType", "actionData", "startTime", "endTime"}]}}`.
+
+What the actions do in Zalo's app:
+
+- `action.open.inapp` and `action.open.outapp`: open an address, which is the data itself or its `url`.
+- `action.query.show`: sends the data as an ordinary text of the user. `action.query.hide` sends it without showing it, and the `.v2` ones use another request; neither was followed further.
+- `action.open.phone` and `action.open.sms`: `{"phoneCode", "content"}`. There are several hundred more, most of them for screens of Zalo's app.
+
 ### Voice calls (read from the APK, 2026-12-31; outgoing calls tried 2027-01-01)
 
 Two outgoing calls were made from a real account to Zalo's app, without sound: one cancelled while it

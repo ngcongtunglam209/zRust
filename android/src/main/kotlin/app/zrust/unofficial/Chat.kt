@@ -336,10 +336,10 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
     }
     val quote = message.quote
     val quoted = quote?.let { stringResource(R.string.reply_to, quoteSender(it), it.text) }.orEmpty()
-    // TalkBack users cannot see on which side a message is. A picture or file keeps its own description.
+    // TalkBack users cannot see on which side a message is. A picture, file or card keeps its own description.
     val reactions = spokenReactions(message)
     val spoken = listOf(spoken(message, message.text), quoted, reactions, time).filter { it.isNotEmpty() }.joinToString()
-    val asOne = if (message.picture.isEmpty() && message.file == null) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
+    val asOne = if (message.picture.isEmpty() && message.file == null && message.card == Card()) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
     Box(modifier) {
         Column(
             Modifier
@@ -372,12 +372,15 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
             if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures, onHold)
             if (message.file != null) FileRow(message, message.file, state)
             val textColor = if (message.fromMe) colors.onSecondaryContainer else colors.onSurface
-            if (message.picture.isEmpty() && message.file == null || !onlyPicture) {
+            if (message.card.parts.isNotEmpty()) {
+                CardParts(message.card.parts, state.pictures, textColor, onLink)
+            } else if (message.picture.isEmpty() && message.file == null || !onlyPicture) {
                 Text(message.text, color = textColor, fontSize = 17.sp)
             }
             if (message.link.isNotEmpty()) {
                 Text(stringResource(R.string.show_link), color = colors.primary, fontWeight = FontWeight.SemiBold)
             }
+            if (message.card.buttons.isNotEmpty()) CardButtons(message.card.buttons, state.chat, textColor, onLink)
             if (reactions.isNotEmpty()) Reactions(message, reactions)
             if (time.isNotEmpty()) {
                 Text(

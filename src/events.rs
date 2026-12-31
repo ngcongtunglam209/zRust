@@ -164,7 +164,7 @@ mod tests {
     use super::*;
     use crate::{
         app_core::{CallInfo, Conversation, FileInfo, Message, QuoteInfo, ReactionCount},
-        mobile::{Choice, Friend, GroupMember, GroupMembers, Profile, Sticker},
+        mobile::{Card, CardItem, Choice, Friend, GroupMember, GroupMembers, Profile, Sticker},
     };
 
     fn message(id: i64, text: &str) -> Message {
@@ -182,6 +182,7 @@ mod tests {
             can_recall: id == 5,
             can_reply: id == 5,
             quote: None,
+            card: Card::default(),
             reactions: Vec::new(),
         }
     }
@@ -199,6 +200,15 @@ mod tests {
         let quote = QuoteInfo { sender: "An Ví Dụ".to_string(), text: "[Photo]".to_string(), from_me: true };
         let reactions = vec![ReactionCount { emoji: "❤️".to_string(), count: 2, mine: true }];
         let with_file = Message { file: Some(file), quote: Some(quote), reactions, ..message(6, "[File]") };
+        let header = CardItem {
+            title: "Đơn thử".to_string(),
+            text: "Dòng 1\nDòng 2".to_string(),
+            picture: "https://example.com/h.jpg".to_string(),
+            link: "https://example.com/h".to_string(),
+            reply: String::new(),
+        };
+        let button = CardItem { title: "Xem".to_string(), reply: "#xem".to_string(), ..CardItem::default() };
+        let with_card = Message { card: Card { parts: vec![header], buttons: vec![button] }, ..message(7, "Đơn thử") };
         let conversation = Conversation {
             id: 9_007_199_254_740_993, // does not fit a double
             is_group: true,
@@ -209,7 +219,7 @@ mod tests {
             unread: true,
             loads_older: true,
             muted: true,
-            messages: vec![message(5, "Xin chào"), message(0, "Đang gửi"), with_file],
+            messages: vec![message(5, "Xin chào"), message(0, "Đang gửi"), with_file, with_card],
         };
         let members = GroupMembers {
             members: vec![GroupMember { id: 3, name: "Lê Giả Định".to_string(), role: "Owner" }],

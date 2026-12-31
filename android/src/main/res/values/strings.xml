@@ -208,6 +208,7 @@
     <string name="message">Message</string>
     <string name="message_to">Message to %1$s: %2$s</string>
     <string name="show_link">Show link</string>
+    <string name="only_in_zalo">Some of these buttons only work in Zalo.</string>
     <string name="open_link">Open this link?</string>
     <string name="open">Open</string>
     <string name="close">Close</string>

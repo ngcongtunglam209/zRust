@@ -158,6 +158,14 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 - `MobileClient` follows redirects only to Zalo hosts, for the same reason.
 - Files saved before pictures existed have no addresses; `History::refetch_for_addresses` makes paging fetch group and My Cloud messages again.
 
+### Cards of official accounts (`mobile::card_parts` + `Card.kt`)
+
+`ChatMessage.card` holds the parts and buttons of an official account's message or a shared link. `message_card` reads them again from the text for messages saved before that. Nothing has been tried with a real message; APK_ANALYSIS.md has the format.
+
+- The sender chose all of it: a picture loads only from a Zalo host, a link opens only after `LinkDialog` shows it, and a quick answer only fills an empty message box. No button may send anything by itself.
+- `card_parts` takes only `recommened.link` from `chat.recommended`, because the description of a contact can hold a phone number. Phone buttons stay disabled for the same reason.
+- The layouts of ZInstant are not drawn, only their text.
+
 ### Receiving files and videos (`mobile::attached_file` + `media::download` + `Core::download`)
 
 `ChatMessage.file` holds the address, name, size and MD5, all chosen by the sender. `download` looks the address up in `HISTORY`, so the interface never passes one, and saves to `downloads` in the cache under a random name. Downloading has worked on a real account (2026-12-31). The screen is `Files.kt`.

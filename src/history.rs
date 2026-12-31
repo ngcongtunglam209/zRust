@@ -5,7 +5,7 @@ use std::{collections::{HashMap, HashSet}, fs, io, path::Path};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    mobile::{AttachedFile, ChatMessage, Friend, RECALLED, Reaction, ReadUpTo, Recall, UNKNOWN_CONTACT, shown_name},
+    mobile::{AttachedFile, Card, ChatMessage, Friend, RECALLED, Reaction, ReadUpTo, Recall, UNKNOWN_CONTACT, shown_name},
     store::read_text,
 };
 
@@ -172,6 +172,7 @@ impl History {
                 message.picture.clear();
                 message.file = None;
                 message.quote = None;
+                message.card = Card::default();
             }
             // The original must not live on in a reply to it.
             if let Some(recall) = self.recalled.iter().find(|recall| recall.is_quoted_in(message))
@@ -406,7 +407,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mobile::Quote;
+    use crate::mobile::{CardItem, Quote};
 
     const GROUP: i64 = 7;
 
@@ -426,6 +427,7 @@ mod tests {
                 file: None,
                 sender_id: 0,
                 quote: None,
+                card: Card::default(),
             })
             .collect()
     }
@@ -697,6 +699,7 @@ mod tests {
                 message.file = Some(AttachedFile {
                     url: "secret".into(), name: "secret".into(), size: 1, md5: String::new(), is_video: false,
                 });
+                message.card.buttons = vec![CardItem { title: "secret".into(), ..CardItem::default() }];
             }
             messages
         };
@@ -723,7 +726,7 @@ mod tests {
             ids
         };
         assert_eq!(readable(&history), [3, 4, 6, 22]);
-        assert!(history.messages.iter().all(|m| m.text == m.picture && m.file.is_none() == m.text.is_empty() && m.text.is_empty() == (m.kind == RECALLED)));
+        assert!(history.messages.iter().all(|m| m.text == m.picture && m.file.is_none() == m.text.is_empty() && m.card.buttons.is_empty() == m.text.is_empty() && m.text.is_empty() == (m.kind == RECALLED)));
 
         // The user's own message, before Zalo has sent back its ID.
         let mut own = with_text(9, 7..=7);

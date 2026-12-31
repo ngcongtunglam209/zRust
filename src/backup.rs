@@ -15,7 +15,7 @@ use rusqlite::{Connection, MAIN_DB};
 use serde_json::Value;
 
 use crate::history::loads_older;
-use crate::mobile::{ChatMessage, md5_hex, picture_url};
+use crate::mobile::{Card, ChatMessage, md5_hex, picture_url};
 use crate::socket::open;
 
 // shortcut: every chat is unpacked in memory, use a file on disk when a real backup needs more.
@@ -222,6 +222,7 @@ fn read_conversation(
             file: None,
             sender_id: number(0)?,
             quote: None,
+            card: Card::default(),
         });
     }
     Ok(())

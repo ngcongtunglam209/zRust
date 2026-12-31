@@ -4,8 +4,8 @@ use crate::{
     history::{self, History},
     media::{self, Kind, SendAs},
     mobile::{
-        self, ChatMessage, ChatPreview, Choice, Friend, GroupMembers, MobileClient, MobileDevice, Profile, Question,
-        Reaction, Recall, Sticker,
+        self, Card, ChatMessage, ChatPreview, Choice, Friend, GroupMembers, MobileClient, MobileDevice, Profile,
+        Question, Reaction, Recall, Sticker,
     },
     relay,
     socket::{self, ChatSocket, Event, Frame, OutgoingBody, Recipient, SocketConfig, SocketError},
@@ -366,6 +366,8 @@ pub struct Message {
     pub picture: String,
     /// What `download` can get.
     pub file: Option<FileInfo>,
+    /// If it has parts, they hold all of `text`.
+    pub card: Card,
     pub from_me: bool,
     /// Zalo has not confirmed it yet.
     pub sending: bool,
@@ -1554,6 +1556,7 @@ fn message_rows(history: &History, messages: &[ChatMessage], flags: &Flags) -> V
             text: mobile::chat_message_text(message),
             link: mobile::message_link(message),
             picture: message.picture.clone(),
+            card: mobile::message_card(message),
             file: message.file.as_ref().map(|file| FileInfo {
                 name: file.name.clone(),
                 size: file.size,
@@ -2189,6 +2192,7 @@ fn outgoing(thread_id: i64, is_group: bool, kind: &str, text: String, picture: S
         file: None,
         sender_id: 0,
         quote: None,
+        card: Card::default(),
     }
 }
 

@@ -203,6 +203,29 @@ pub struct ChatMessage {
     /// The message this one replies to.
     #[serde(default)]
     pub quote: Option<Quote>,
+    #[serde(default)]
+    pub card: Card,
+}
+
+/// What an official account laid out in a message, or a shared link with its preview.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Card {
+    /// The first is the header. Empty when the message only has buttons.
+    pub parts: Vec<CardItem>,
+    pub buttons: Vec<CardItem>,
+}
+
+/// The sender chose all of it. Empty strings for what it does not have.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CardItem {
+    pub title: String,
+    pub text: String,
+    /// On a Zalo host, because it loads by itself.
+    pub picture: String,
+    /// A web address, to open only on a tap.
+    pub link: String,
+    /// What a tap would send as the user's own message.
+    pub reply: String,
 }
 
 /// What a reply shows of the message it answers.
@@ -2728,6 +2751,11 @@ fn read_chat_item(
         .unwrap_or_default();
     let file = attachments().find_map(|attachment| attached_file(&kind, attachment));
     let quote = inner.get("quote").or_else(|| item_object.get("quote"));
+    let footer = inner.get("footerv2").or_else(|| item_object.get("footerv2"));
+    let card = Card {
+        parts: attachments().map(|content| card_parts(&kind, content)).find(|parts| !parts.is_empty()).unwrap_or_default(),
+        buttons: footer.map(card_buttons).unwrap_or_default(),
+    };
     let sender_name = map_text(inner, &["fromD", "dName"])
         .or_else(|| map_text(item_object, &["fromD", "dName"]))
         .unwrap_or_default();
@@ -2764,7 +2792,80 @@ fn read_chat_item(
         file,
         sender_id: from_uid,
         quote: quote.and_then(|quote| parse_quote(quote, self_uid)),
+        card,
     })
+}
+
+/// The parts of a card in `content`, an object, a list or its JSON text. None for other kinds of message.
+fn card_parts(kind: &str, content: &Value) -> Vec<CardItem> {
+    let kind = kind.to_ascii_lowercase();
+    if !matches!(
+        kind.as_str(),
+        "chat.list.action" | "chat.webcontent" | "chat.webcontent.v2" | "chat.recommended" | "chat.link" | "link"
+    ) {
+        return Vec::new();
+    }
+    let parsed: Value = match content {
+        Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
+        other => other.clone(),
+    };
+    // The other things that are recommended are calls, and people with their phone numbers.
+    if kind == "chat.recommended" && parsed["action"] != "recommened.link" {
+        return Vec::new();
+    }
+    let items = parsed.as_array().map_or(std::slice::from_ref(&parsed), Vec::as_slice);
+    items
+        .iter()
+        .filter_map(card_item)
+        .map(|item| if item.title.is_empty() && item.text.is_empty() { CardItem { title: item.link.clone(), ..item } } else { item })
+        .filter(|item| !item.title.is_empty() || !item.text.is_empty() || !item.picture.is_empty())
+        .collect()
+}
+
+fn card_buttons(footer: &Value) -> Vec<CardItem> {
+    let data = json_object(footer).and_then(|footer| footer.get("data").and_then(json_object)).unwrap_or_default();
+    let buttons = data.get("footerList").and_then(Value::as_array);
+    buttons.into_iter().flatten().filter_map(card_item).filter(|button| !button.title.is_empty()).collect()
+}
+
+fn card_item(item: &Value) -> Option<CardItem> {
+    let item = item.as_object()?;
+    let params = item.get("params").and_then(json_object).unwrap_or_default();
+    let own = |key: &str| map_text(item, &[key]);
+    let custom = |key: &str| params.get(key).and_then(card_text);
+    let action = own("action").or_else(|| own("actionType")).unwrap_or_default();
+    let data = item.get("actionData").or_else(|| params.get("data")).unwrap_or(&Value::Null);
+    let address = action.starts_with("action.open.").then(|| match json_object(data) {
+        Some(data) => map_text(&data, &["url"]),
+        None => value_to_string(data),
+    });
+    let links = [address.flatten(), own("href")];
+    Some(CardItem {
+        title: custom("customTitle").or_else(|| own("title")).or_else(|| own("buttonTitle")).unwrap_or_default().trim().to_string(),
+        text: custom("customDesc")
+            .or_else(|| custom("customMsg"))
+            .or_else(|| own("description"))
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        picture: zalo_picture(&own("thumb").unwrap_or_default()),
+        link: links.iter().flatten().map(|link| first_link(link)).find(|link| !link.is_empty()).unwrap_or("").to_string(),
+        reply: Some(data).filter(|_| action == "action.query.show").and_then(value_to_string).unwrap_or_default(),
+    })
+}
+
+/// A text in several languages, with names to put in place of `%s` or `%1$s`.
+fn card_text(value: &Value) -> Option<String> {
+    let object = json_object(value)?;
+    let texts = object.get("msg").and_then(json_object)?;
+    // shortcut: Vietnamese if there is one, tell the core the language of the interface if people miss English.
+    let mut text = map_text(&texts, &["vi"]).or_else(|| map_text(&texts, &["en"]))?;
+    let names = object.get("highLightsV2").and_then(Value::as_array);
+    for (i, name) in names.into_iter().flatten().enumerate() {
+        let name = shown_name(name["dpn"].as_str().unwrap_or(""));
+        text = text.replace(&format!("%{}$s", i + 1), &name).replacen("%s", &name, 1);
+    }
+    Some(text)
 }
 
 /// `value`, or the object in its JSON text.
@@ -3002,7 +3103,21 @@ fn chat_preview_text(message: &ChatMessage) -> String {
         .replace('\n', " ")
 }
 
+/// Read again from the text for a message that was saved before zrust knew cards.
+pub fn message_card(message: &ChatMessage) -> Card {
+    let mut card = message.card.clone();
+    if card.parts.is_empty() {
+        card.parts = card_parts(&message.kind, &Value::from(message.text.as_str()));
+    }
+    card
+}
+
 pub fn chat_message_text(message: &ChatMessage) -> String {
+    let card = message_card(message);
+    if !card.parts.is_empty() {
+        let lines = card.parts.iter().flat_map(|part| [part.title.as_str(), part.text.as_str()]);
+        return lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
+    }
     let text = message.text.trim();
     let kind = message.kind.to_ascii_lowercase();
     // Attachments can carry their metadata as a JSON string in the text field.
@@ -3029,6 +3144,9 @@ pub fn chat_message_text(message: &ChatMessage) -> String {
 
 /// The address a message links to, or empty.
 pub fn message_link(message: &ChatMessage) -> String {
+    if let Some(header) = message_card(message).parts.first().filter(|header| !header.link.is_empty()) {
+        return header.link.clone();
+    }
     let kind = message.kind.to_ascii_lowercase();
     if message.text.trim().starts_with('{') && (kind.contains("link") || kind.contains("recommend")) {
         let card: Value = serde_json::from_str(message.text.trim()).unwrap_or_default();
@@ -3536,6 +3654,7 @@ mod tests {
             file: None,
             sender_id: 9,
             quote: None,
+            card: Card::default(),
         };
         let property = |author: u8, kind: u8, text: &[u8]| {
             let mut bytes = vec![2, author, 0, 0, 0];
@@ -3613,6 +3732,7 @@ mod tests {
             file: None,
             sender_id: 0,
             quote: None,
+            card: Card::default(),
         };
         let request = outgoing_recall(&message, 42).unwrap();
         assert_eq!((request.cmd, request.sub_cmd), (114, 2));
@@ -3767,6 +3887,7 @@ mod tests {
             file: None,
             sender_id: 0,
             quote: None,
+            card: Card::default(),
         };
         assert_eq!(chat_message_text(&message("webchat", "a\nb")), "a\nb");
         assert_eq!(chat_preview_text(&message("webchat", "a\nb")), "a b");
@@ -3779,6 +3900,48 @@ mod tests {
         assert_eq!(message_link(&message("chat.photo", data)), "");
         assert_eq!(message_link(&message("webchat", "xem https://a.vn")), "https://a.vn");
         assert_eq!(chat_message_text(&message("chat.voice", "{}")), "[Voice message] Can't be played here yet");
+    }
+
+    #[test]
+    fn a_card_shows_its_parts_and_buttons() {
+        // As in the APK: the list, the parameters and the footer can each be JSON text.
+        let list = json!([
+            {"type": "l.a.header.full", "title": "Đơn 1", "description": "Đang giao", "thumb": "http://a.zdn.vn/1.jpg",
+             "action": "action.open.inapp", "href": "https://a.vn/1", "params": ""},
+            {"type": "", "title": "old", "description": "", "thumb": "https://evil.example/1.jpg", "action": "action.open.inapp",
+             "href": "", "params": json!({"data": "{\"url\":\"https:\\/\\/a.vn\\/2\"}", "customTitle": {"msg": {"vi": "Chào %1$s", "en": "Hi"},
+             "highLightsV2": [{"uid": 1, "dpn": "Bạn"}]}}).to_string()},
+        ]);
+        let footer = json!({"type": 0, "data": {"footerList": [
+            {"type": 2, "title": "Theo dõi", "actionType": "action.query.show", "actionData": "#theo https://a.vn"},
+            {"type": 2, "title": "Gọi", "actionType": "action.open.phone", "actionData": "{\"phoneCode\":\"1900\"}"},
+            {"type": 2, "title": "", "actionType": "action.open.outapp", "actionData": "https://a.vn/3"},
+        ]}});
+        let read = |kind: &str, content: Value| {
+            let item = json!({"fromU": "7", "idTo": "42", "ts": "1", "msgId": "5", "msgType": kind, "content": content, "footerv2": footer});
+            parse_chat_item(&item, 42, &HashSet::new(), &[]).unwrap()
+        };
+        let message = read("chat.list.action", Value::from(list.to_string()));
+        let [header, row] = &message.card.parts[..] else { panic!("{:?}", message.card) };
+        assert_eq!((header.picture.as_str(), header.link.as_str()), ("https://a.zdn.vn/1.jpg", "https://a.vn/1"));
+        assert_eq!((row.title.as_str(), row.picture.as_str(), row.link.as_str()), ("Chào Bạn", "", "https://a.vn/2"));
+        assert_eq!((chat_message_text(&message).as_str(), message_link(&message).as_str()), ("Đơn 1\nĐang giao\nChào Bạn", "https://a.vn/1"));
+        let [follow, call] = &message.card.buttons[..] else { panic!("{:?}", message.card) };
+        assert_eq!((follow.reply.as_str(), follow.link.as_str()), ("#theo https://a.vn", ""));
+        assert_eq!((call.title.as_str(), call.reply.as_str(), call.link.as_str()), ("Gọi", "", ""));
+        // Saved before zrust knew cards.
+        let old = ChatMessage { card: Card::default(), ..message.clone() };
+        assert_eq!(message_card(&old).parts, message.card.parts);
+
+        let plain = read("webchat", Value::from("[1]"));
+        assert_eq!((plain.card.parts.len(), plain.card.buttons.len(), chat_message_text(&plain).as_str()), (0, 2, "[1]"));
+        let layout = read("chat.webcontent", json!({"title": "", "params": {"customMsg": {"msg": {"vi": "Mã của bạn"}}}}));
+        assert_eq!(chat_message_text(&layout), "Mã của bạn");
+        let link = json!({"action": "recommened.link", "title": "", "href": "https://a.vn", "thumb": ""});
+        assert_eq!(chat_message_text(&read("chat.recommended", link)), "https://a.vn");
+        // A contact, whose phone number must not get out.
+        let person = json!({"action": "recommened.user", "title": "Bạn", "description": "{\"phone\":\"0900\"}"});
+        assert_eq!(chat_message_text(&read("chat.recommended", person)), "[Attachment]");
     }
 
     #[test]

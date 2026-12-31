@@ -163,7 +163,15 @@ data class Message(
     val reactions: List<Reaction> = emptyList(),
     /** Address of the sender's picture, if they are in the friends list the core holds. */
     val avatar: String = "",
+    /** If it has parts, they hold all of `text`. */
+    val card: Card = Card(),
 )
+
+/** What an official account laid out, or a shared link with its preview. The first part is the header. */
+data class Card(val parts: List<CardItem> = emptyList(), val buttons: List<CardItem> = emptyList())
+
+/** A tap opens `link`, or writes `reply` into the message box. Empty strings for what it does not have. */
+data class CardItem(val title: String, val text: String = "", val picture: String = "", val link: String = "", val reply: String = "")
 
 /** `count` people, and the user is one of them if `mine`. */
 data class Reaction(val emoji: String, val count: Int, val mine: Boolean)
@@ -323,6 +331,15 @@ private fun message(json: JSONObject) = Message(
     quote = json.optJSONObject("quote")?.run { Quote(getString("sender"), getString("text"), getBoolean("from_me")) },
     reactions = json.getJSONArray("reactions").objects { Reaction(it.getString("emoji"), it.getInt("count"), it.getBoolean("mine")) },
     avatar = json.getString("avatar"),
+    card = json.getJSONObject("card").run { Card(getJSONArray("parts").objects(::cardItem), getJSONArray("buttons").objects(::cardItem)) },
+)
+
+private fun cardItem(json: JSONObject) = CardItem(
+    title = json.getString("title"),
+    text = json.getString("text"),
+    picture = json.getString("picture"),
+    link = json.getString("link"),
+    reply = json.getString("reply"),
 )
 
 private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)

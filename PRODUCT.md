@@ -37,6 +37,7 @@ Works today:
 - Unread markers in the inbox, kept on the phone and never reported to Zalo.
 - Live updates while the app is on screen. Only when they are down or loading fails, the inbox shows a Refresh button and an open chat says so.
 - Opening a photo full screen, without zoom.
+- Messages of official accounts and shared links as cards with buttons (not tried with Zalo).
 - Copying a message, and opening a link after its full address is shown.
 - Sending text. A message counts as sent only when Zalo confirms it; otherwise the draft stays and the app never resends by itself.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.

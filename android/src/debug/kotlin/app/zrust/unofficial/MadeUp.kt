@@ -33,6 +33,22 @@ const val MUTED_GROUP = 6
 /** Has the `FILES`, just before its newest message. */
 private const val FILES_CHAT = 2
 
+/** Has the `CARDS`, just before its newest message. */
+private const val CARDS_CHAT = 5
+
+private val CARDS = listOf(
+    Card(buttons = listOf(CardItem("Xem trang", link = "https://example.com/made-up/shop"), CardItem("Xem bảng giá", reply = "#banggia"), CardItem("Gọi tổng đài"))),
+    Card(listOf(CardItem("Một trang ví dụ", "Phần mô tả của liên kết", "made-up:broken/card", "https://example.com/made-up/page"))),
+    Card(
+        listOf(
+            CardItem("Ưu đãi ví dụ trong tuần", "Phần mô tả dài hơn một dòng để xem nó xuống dòng ra sao.", "made-up:photo/card", "https://example.com/made-up/1"),
+            CardItem("Dòng có ảnh và liên kết", picture = "made-up:photo/row", link = "https://example.com/made-up/2"),
+            CardItem("Dòng không có gì để mở"),
+        ),
+        listOf(CardItem("Mua ngay", link = "https://example.com/made-up/3")),
+    ),
+)
+
 /** 200 rows, enough to judge scrolling, from now back to more than a year ago. */
 fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i ->
     val isGroup = i % 3 == 2
@@ -55,7 +71,11 @@ fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i 
         muted = number == MUTED_GROUP,
         messages = madeUpMessages(40, i, last, isGroup).mapIndexed { row, message ->
             val file = if (number == FILES_CHAT) FILES.getOrNull(38 - row) else null
-            if (file == null) message else message.copy(text = if (file.video) "[Video]" else "[File]", link = "", picture = "", file = file)
+            val card = if (number == CARDS_CHAT) CARDS.getOrNull(38 - row) else null
+            if (card != null) {
+                val text = card.parts.joinToString("\n") { it.title }.ifEmpty { "Chào bạn, bạn cần gì?" }
+                message.copy(text = text, link = card.parts.firstOrNull()?.link.orEmpty(), picture = "", fromMe = false, canRecall = false, card = card)
+            } else if (file == null) message else message.copy(text = if (file.video) "[Video]" else "[File]", link = "", picture = "", file = file)
         },
         avatar = if (number % 2 == 0 && !isMyCloud) "made-up:avatar/$number" else "",
     )
