@@ -34,7 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** The user's friends. Call `load` only when the user asks for them: it is a request to Zalo. */
+/** The user's friends. The core loads them once a day, so call `load` only when the user asks: it is a request to Zalo. */
 class FriendsState(private val core: Core) {
     /** Null until Zalo has sent it once. A load that fails keeps it. */
     var list by mutableStateOf<List<Friend>?>(null)

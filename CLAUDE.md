@@ -170,10 +170,10 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 
 ### Friends list (`mobile::parse_friends` + `load_friends` and `start_chat` in `src/app_core.rs`)
 
-Untried against Zalo. One request returns every friend, sent only when the user opens the list with none held, or taps its button. The screen is `Friends.kt`.
+Untried against Zalo. One request returns every friend. `open_friends` sends it at sign-in or app start when the saved list is a day old or missing; otherwise only the user does, by opening the list with none held or with its button. The screen is `Friends.kt`.
 
 - Zalo's entries also hold phone numbers, birthdays and last activity. `parse_friends` reads only `userId`, `displayName` and `avatar`; add nothing to `Friend`.
-- The list stays in memory. Only the name of a friend whose chat was started is saved, in `History.names`.
+- The list is saved as `friends.json` with the account's ID, and every way of signing out deletes it. The name of a friend whose chat was started is also saved, in `History.names`.
 - `start_chat` sends nothing. Do not ask for a profile per friend.
 - `message_rows` puts a friend's picture beside their group messages, as an address and never an ID. It shows only once the list is held, so `load_friends` reloads the inbox; anyone else gets the first letter of the name.
 - Only `friend.api.zaloapp.com`: the APK's other host, `friend.talk.zing.vn`, must not get the session key.

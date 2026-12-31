@@ -144,7 +144,7 @@ pub struct GroupMember {
 
 /// A person's profile. Text that is not shared is empty.
 /// Zalo's list also has phone numbers, birthdays and when people were active. Never add those here.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Friend {
     pub id: i64,
     pub name: String,

@@ -50,7 +50,7 @@ Signing in:
 
 Reading:
 
-- Recent conversations: one-to-one chats, groups and My Cloud, with the time of the last message and a crossed-out bell on those muted in Zalo. You can search them by name. The pictures of groups should show too, but that has not been tried with Zalo; those of people show only after you have opened the friends list, until the app closes.
+- Recent conversations: one-to-one chats, groups and My Cloud, with the time of the last message and a crossed-out bell on those muted in Zalo. You can search them by name. The pictures of groups should show too, but that has not been tried with Zalo; those of people show for your friends, also beside their messages in a group. For that zrust asks Zalo for your friends list at most once a day by itself, and keeps their IDs, names and picture addresses on the phone until you log out.
 - Unread conversations have a bold title and a dot. zrust keeps track of this only on the phone: opening a chat here does not mark it as read in Zalo's own apps. Answering on another device clears the dot here, and so should reading there, but that has not been tried yet.
 - Messages with times and day separators. Photos and stickers are shown, and a tap opens a photo full screen; voice is only labelled. Hold a message to copy its text, or one of your own for a menu; tap a link to see its full address, then copy or open it.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.

@@ -32,6 +32,9 @@ const INTERRUPTED: &str = "This sign-in was interrupted. Start over.";
 const SESSION_FILE: &str = "zalo-session.json";
 const DEVICE_ID_FILE: &str = "mobile-advertising-id";
 const HISTORY_FILE: &str = "messages.json";
+const FRIENDS_FILE: &str = "friends.json";
+/// Zalo's app also asks for the friends at most once a day.
+const FRIENDS_AGE_MS: i64 = 24 * 3_600_000;
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 static LIVE: LazyLock<watch::Sender<Live>> = LazyLock::new(Default::default);
@@ -57,6 +60,15 @@ enum CallCommand {
     Start(i64),
     Accept,
     HangUp,
+}
+
+/// What is in `FRIENDS_FILE`.
+#[derive(Serialize, Deserialize)]
+struct SavedFriends {
+    /// The account whose friends these are.
+    uid: i64,
+    loaded_ms: i64,
+    friends: Vec<Friend>,
 }
 
 struct Outgoing {
@@ -544,6 +556,7 @@ impl Core {
             );
         }
         lock(&self.flags).signed_in = true;
+        self.open_friends();
         self.load_messages();
         LIVE.send_modify(|live| live.signed_in = true);
         Some(session.account_name().to_string())
@@ -620,6 +633,7 @@ impl Core {
                 if signed_in {
                     log::info!("Phone sign-in succeeded");
                     LIVE.send_modify(|live| live.signed_in = true);
+                    core.open_friends();
                     core.load_messages();
                 }
             });
@@ -745,6 +759,13 @@ impl Core {
             task.abort(); // the next account must not get this list
         }
         flags.friends.clear();
+        if let Err(reason) = std::fs::remove_file(self.env.data_dir.join(FRIENDS_FILE))
+            && reason.kind() != std::io::ErrorKind::NotFound
+        {
+            log::error!("Could not delete the friends: {:?}", reason.kind());
+            note.push_str(" The saved friends list could not be deleted. To remove it, clear zrust's storage in Android settings.");
+            error = true;
+        }
         self.set_call(&mut flags, None);
         flags.takes_calls = false;
         flags.sticker_packs.clear();
@@ -926,7 +947,7 @@ impl Core {
             let env = core.env.clone();
             let result = tokio::spawn(async move {
                 let chat = read_chat_session(&env)?;
-                MobileClient::new()?.chat_friends(&chat).await
+                Ok((chat.uid, MobileClient::new()?.chat_friends(&chat).await?))
             })
             .await
             .unwrap_or_else(|error| Err(crashed("Friends", &error)));
@@ -935,9 +956,13 @@ impl Core {
                 return;
             }
             flags.friends_task = None;
+            let mut changed = false;
             let error = match result {
-                Ok(friends) => {
-                    flags.friends = friends;
+                Ok((uid, friends)) => {
+                    changed = flags.friends != friends;
+                    flags.friends = friends.clone();
+                    // While `flags` is locked, so that signing out deletes it afterwards.
+                    save_friends(&core.env, &SavedFriends { uid, loaded_ms: mobile::unix_ms() as i64, friends });
                     None
                 }
                 Err(error) => {
@@ -945,14 +970,27 @@ impl Core {
                     Some(error)
                 }
             };
-            let loaded = error.is_none();
             core.emit(UiEvent::Friends { friends: flags.friends.clone(), error });
             drop(flags);
-            if loaded {
+            if changed {
                 core.load_messages(); // the messages on screen have no pictures of their senders yet
             }
         });
         flags.friends_task = Some(task.abort_handle());
+    }
+
+    /// Shows the saved friends, and asks Zalo for them if they are a day old or there are none.
+    fn open_friends(self: &Arc<Self>) {
+        let saved = read_friends(&self.env);
+        let age = saved.as_ref().map(|saved| mobile::unix_ms() as i64 - saved.loaded_ms);
+        if let Some(SavedFriends { friends, .. }) = saved {
+            let mut flags = lock(&self.flags);
+            flags.friends = friends.clone();
+            self.emit(UiEvent::Friends { friends, error: None });
+        }
+        if !age.is_some_and(|age| (0..FRIENDS_AGE_MS).contains(&age)) {
+            self.load_friends();
+        }
     }
 
     /// Keeps the friend's name for the title of their conversation, and sends nothing. `false` if they
@@ -1421,6 +1459,23 @@ fn held_message(thread_id: i64, id: i64) -> (i64, Option<ChatMessage>) {
 /// In Android's cache folder, which is beside the data folder.
 fn downloads_dir(env: &Env) -> PathBuf {
     env.data_dir.with_file_name("cache").join("downloads")
+}
+
+fn save_friends(env: &Env, saved: &SavedFriends) {
+    let text = serde_json::to_vec(saved).expect("friends are plain data");
+    if let Err(error) = write_private(&env.data_dir.join(FRIENDS_FILE), &text) {
+        log::warn!("Could not save the friends: {:?}", error.kind());
+    }
+}
+
+/// `None` if there are none for the account that is signed in.
+fn read_friends(env: &Env) -> Option<SavedFriends> {
+    let text = read_text(&env.data_dir.join(FRIENDS_FILE)).ok()??;
+    let mut saved: SavedFriends = serde_json::from_str(&text).ok()?;
+    for friend in &mut saved.friends {
+        friend.name = mobile::shown_name(&friend.name);
+    }
+    (read_chat_session(env).ok()?.uid == saved.uid).then_some(saved)
 }
 
 fn clear_downloads(env: &Env) -> std::io::Result<()> {
@@ -3414,6 +3469,34 @@ mod tests {
 
         core.leave_account(String::new(), false);
         assert!(!core.start_chat(7) && lock(&core.flags).friends.is_empty());
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    /// An old or missing list would ask Zalo, because this session has a user ID.
+    #[test]
+    fn saved_friends_show_without_a_request_and_only_to_their_account() {
+        let (core, events, dir) = start("saved-friends");
+        let session = r#"{"session_key":"k","zcid":"z","data":{"user_id":"5"}}"#;
+        write_private(&dir.join(SESSION_FILE), session.as_bytes()).unwrap();
+        let friend = |name: &str| Friend { id: 7, name: name.to_string(), avatar: "a.jpg".to_string() };
+        let save = |uid| {
+            let friends = vec![friend("0900000001")];
+            save_friends(&core.env, &SavedFriends { uid, loaded_ms: mobile::unix_ms() as i64, friends });
+        };
+        save(6);
+        assert!(read_friends(&core.env).is_none());
+        save(5);
+        lock(&core.flags).signed_in = true;
+        core.open_friends();
+        let shown = wait(&events, |event| match event {
+            UiEvent::Friends { friends, error: None } => Some(friends),
+            _ => None,
+        });
+        assert_eq!(shown, [friend(mobile::UNKNOWN_CONTACT)]);
+        assert!(lock(&core.flags).friends_task.is_none());
+
+        core.leave_account(String::new(), false);
+        assert!(!dir.join(FRIENDS_FILE).exists());
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
