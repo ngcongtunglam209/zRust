@@ -159,7 +159,7 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
 mod tests {
     use super::*;
     use crate::{
-        app_core::{Conversation, FileInfo, Message, QuoteInfo, ReactionCount},
+        app_core::{CallInfo, Conversation, FileInfo, Message, QuoteInfo, ReactionCount},
         mobile::{Choice, Friend, GroupMember, GroupMembers, Profile, Sticker},
     };
 
@@ -286,6 +286,8 @@ mod tests {
                 error: None,
             },
             UiEvent::Friends { friends: Vec::new(), error: Some("No".to_string()) },
+            UiEvent::Call(CallInfo { peer: 9_007_199_254_740_993, outgoing: true, state: State::Ringing }),
+            UiEvent::Call(CallInfo { peer: 7, outgoing: false, state: State::Ended(End::Refused(-1)) }),
         ];
         let mut lines = String::new();
         let mut sizes = Vec::new();

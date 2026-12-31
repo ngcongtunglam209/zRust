@@ -80,6 +80,8 @@ sealed interface Event {
     data class Profile(val id: Long, val profile: app.zrust.unofficial.Profile?, val error: String?) : Event
     /** By name. With an `error` it is the list from before, if there was one. */
     data class Friends(val friends: List<Friend>, val error: String?) : Event
+    /** The voice call with `peer` changed. There is one at a time. */
+    data class Call(val peer: Long, val outgoing: Boolean, val step: CallStep) : Event
     /** With an `error` there is only the built-in pack. */
     data class StickerPacks(val packs: List<Int>, val error: String?) : Event
     data class StickerPack(
@@ -265,6 +267,7 @@ fun readEvent(json: String, pixels: ByteArray): Event {
             },
             error = event.text("error"),
         )
+        "Call" -> Event.Call(event.getLong("peer"), event.getBoolean("outgoing"), CallStep.valueOf(event.getString("state")))
         "StickerPacks" -> {
             val packs = event.getJSONArray("packs")
             Event.StickerPacks(List(packs.length()) { packs.getInt(it) }, event.text("error"))

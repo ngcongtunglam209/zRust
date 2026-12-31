@@ -4,6 +4,9 @@ import android.content.Context
 
 fun createCore(): Core = RustCore
 
+/** Calls have no sound yet, so nobody may ring or be rung from the release build: turn it on there when they do. */
+const val HAS_CALLS = false
+
 @Suppress("UNUSED_PARAMETER") // the debug build needs it
 fun openUpdate(context: Context, address: String) = openGitHub(address)
 
@@ -33,6 +36,10 @@ object RustCore : Core {
     external override fun loadProfile(id: Long)
     external override fun loadFriends()
     external override fun startChat(id: Long): Boolean
+    external override fun startCall(peer: Long, isGroup: Boolean): Boolean
+    external override fun acceptCall()
+    external override fun hangUp()
+    external override fun setTakesCalls(on: Boolean)
     external override fun loadMembers(groupId: Long): Boolean
     external override fun loadOlder(threadId: Long, isGroup: Boolean): Boolean
     external override fun download(threadId: Long, id: Long, tsMs: Long): Boolean

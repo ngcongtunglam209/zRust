@@ -48,6 +48,7 @@ class AppState(
     val attach = AttachState()
     val downloads = DownloadState(core)
     val stickers = StickerState(core)
+    val calls = CallState(core)
     val notify = NotifyState(notifier)
     val update = UpdateState(updater)
     private var visible = false
@@ -97,6 +98,7 @@ class AppState(
         profile.onEvent(event)
         settings.onEvent(event)
         friends.onEvent(event)
+        calls.onEvent(event)
         notify.onEvent(event, ::isOnScreen)
     }
 
@@ -108,7 +110,7 @@ class AppState(
     }
 
     /** The user sees new messages of this conversation without a notification. */
-    private fun isOnScreen(id: Long) = visible && !lock.locked && when (screen) {
+    private fun isOnScreen(id: Long) = visible && !lock.locked && calls.call == null && when (screen) {
         Screen.INBOX -> true
         Screen.THREAD, Screen.MEMBERS -> chat.open?.id == id
         Screen.ME, Screen.SETTINGS, Screen.FRIENDS -> false

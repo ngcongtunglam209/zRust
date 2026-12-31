@@ -69,6 +69,7 @@ object Symbols {
     val logOut = symbol("M 13 4 L 5 4 L 5 20 L 13 20 M 10 12 L 20 12 M 16 8 L 20 12 L 16 16")
     val forward = symbol("M 9 5.5 L 15.5 12 L 9 18.5")
     val search = symbol("M 10.5 17 A 6.5 6.5 0 1 0 10.5 4 A 6.5 6.5 0 1 0 10.5 17 M 15.5 15.5 L 20.5 20.5")
+    val call = symbol("M 6 3.5 L 9.5 3.5 L 11 8.5 L 8.5 10 A 12 12 0 0 0 14 15.5 L 15.5 13 L 20.5 14.5 L 20.5 18 A 2.5 2.5 0 0 1 18 20.5 A 14.5 14.5 0 0 1 3.5 6 A 2.5 2.5 0 0 1 6 3.5 Z")
     val send = symbol("M 3.5 11 L 20.5 3.5 L 13 20.5 L 10.5 13.5 Z M 10.5 13.5 L 20.5 3.5")
     val back = symbol("M 20 12 L 5 12 M 11 6 L 5 12 L 11 18")
 

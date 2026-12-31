@@ -79,6 +79,7 @@ class SettingsState {
 enum class SettingsPage(@StringRes val title: Int, val icon: ImageVector) {
     NOTIFICATIONS(R.string.notifications, Symbols.bell),
     LOCK(R.string.app_lock, Symbols.lock),
+    CALLS(R.string.calls, Symbols.call),
     BACKUP(R.string.backup, Symbols.backup),
     UPDATES(R.string.updates, Symbols.download),
     ABOUT(R.string.about, Symbols.about),
@@ -114,12 +115,14 @@ fun SettingsScreen(state: AppState) {
             ) {
                 when (page) {
                     null -> for (row in SettingsPage.entries) {
+                        if (row == SettingsPage.CALLS && !HAS_CALLS) continue
                         val loggingOut = row == SettingsPage.LOG_OUT && settings.loggingOut
                         if (row.ordinal > 0) HorizontalDivider(Modifier.padding(start = 40.dp)) // from where the names start
                         PageRow(row.icon, stringResource(if (loggingOut) R.string.logging_out else row.title), !loggingOut) { page = row }
                     }
                     SettingsPage.NOTIFICATIONS -> NotifySettings(state)
                     SettingsPage.LOCK -> LockSettings(state.lock)
+                    SettingsPage.CALLS -> if (HAS_CALLS) CallSettings(state.calls)
                     SettingsPage.BACKUP -> {
                         if (settings.restoreOpen) Restore(state)
                         WideButton(

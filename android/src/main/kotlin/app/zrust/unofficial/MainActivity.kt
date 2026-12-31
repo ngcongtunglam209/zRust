@@ -76,7 +76,8 @@ fun App(state: AppState) {
                 val places = rememberSaveableStateHolder()
                 BackHandler(state.screen != Screen.INBOX, state::back)
                 val hasTabs = state.hasTabs
-                Column(if (hasTabs) Modifier.imePadding() else Modifier) {
+                val call = state.calls.call
+                if (call != null) CallScreen(state, call) else Column(if (hasTabs) Modifier.imePadding() else Modifier) {
                     // The bar already keeps clear of Android's own.
                     Box(Modifier.weight(1f).then(if (hasTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier)) {
                         places.SaveableStateProvider(state.screen) {

@@ -46,6 +46,19 @@ interface Core {
      */
     fun startChat(id: Long): Boolean
 
+    /**
+     * Rings the phone of a real person. `false` means that there is no connection or already a call; otherwise
+     * `Event.Call` follows, up to a step that is over.
+     */
+    fun startCall(peer: Long, isGroup: Boolean): Boolean
+    fun acceptCall()
+
+    /** Also declines or cancels. */
+    fun hangUp()
+
+    /** Off until this turns it on. A phone that takes calls rings for the caller. */
+    fun setTakesCalls(on: Boolean)
+
     // `false` means refused, and then no event follows.
     fun loadMembers(groupId: Long): Boolean
     fun loadOlder(threadId: Long, isGroup: Boolean): Boolean

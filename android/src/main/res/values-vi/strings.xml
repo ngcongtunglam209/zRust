@@ -108,6 +108,27 @@
     <string name="locked">zrust đang khóa</string>
     <string name="unlock">Mở khóa</string>
 
+    <!-- Calls, only in the test build until they have sound -->
+    <string name="calls">Cuộc gọi</string>
+    <string name="call_take">Nhận cuộc gọi</string>
+    <string name="call_take_note">Cuộc gọi chưa có âm thanh. Khi bật, người gọi sẽ nghe máy bạn đổ chuông.</string>
+    <string name="call_start">Gọi</string>
+    <string name="calling">Đang gọi…</string>
+    <string name="call_connecting">Đang kết nối…</string>
+    <string name="call_ringing">Đang đổ chuông…</string>
+    <string name="call_incoming">Cuộc gọi thoại đến</string>
+    <string name="call_active">Đã kết nối</string>
+    <string name="call_ended">Cuộc gọi đã kết thúc</string>
+    <string name="call_they_hung_up">Người kia đã kết thúc cuộc gọi</string>
+    <string name="call_declined">Cuộc gọi bị từ chối</string>
+    <string name="call_busy">Đang bận một cuộc gọi khác</string>
+    <string name="call_no_answer">Không trả lời</string>
+    <string name="call_failed">Cuộc gọi không thực hiện được</string>
+    <string name="call_disconnected">Chưa kết nối với Zalo</string>
+    <string name="call_accept">Nghe</string>
+    <string name="call_decline">Từ chối</string>
+    <string name="call_hang_up">Kết thúc</string>
+
     <!-- Updates -->
     <string name="version">zrust %s</string>
     <string name="update_note">zrust chỉ tìm phiên bản mới trên GitHub khi bạn chạm nút này. Khi đó GitHub thấy địa chỉ IP của bạn.</string>

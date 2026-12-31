@@ -112,6 +112,27 @@
     <string name="locked">zrust is locked</string>
     <string name="unlock">Unlock</string>
 
+    <!-- Calls, only in the test build until they have sound -->
+    <string name="calls">Calls</string>
+    <string name="call_take">Take calls</string>
+    <string name="call_take_note">Calls have no sound yet. While this is on, the caller hears your phone ring.</string>
+    <string name="call_start">Call</string>
+    <string name="calling">Calling…</string>
+    <string name="call_connecting">Connecting…</string>
+    <string name="call_ringing">Ringing…</string>
+    <string name="call_incoming">Incoming voice call</string>
+    <string name="call_active">Connected</string>
+    <string name="call_ended">Call ended</string>
+    <string name="call_they_hung_up">The other person ended the call</string>
+    <string name="call_declined">Call declined</string>
+    <string name="call_busy">Busy with another call</string>
+    <string name="call_no_answer">No answer</string>
+    <string name="call_failed">The call did not work</string>
+    <string name="call_disconnected">Not connected to Zalo</string>
+    <string name="call_accept">Accept</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_hang_up">Hang up</string>
+
     <!-- Updates -->
     <string name="version">zrust %s</string>
     <string name="update_note">zrust looks for a new version on GitHub only when you tap this. GitHub then sees your IP address.</string>

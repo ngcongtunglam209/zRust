@@ -1,0 +1,170 @@
+package app.zrust.unofficial
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** What a call is doing, in words for an outgoing and an incoming one. The names are those in `src/events.rs`. */
+enum class CallStep(@StringRes val outgoing: Int, @StringRes val incoming: Int = outgoing) {
+    CONNECTING(R.string.calling, R.string.call_connecting),
+    RINGING(R.string.call_ringing, R.string.call_incoming),
+    ACTIVE(R.string.call_active),
+    HUNG_UP(R.string.call_ended),
+    THEY_HUNG_UP(R.string.call_they_hung_up),
+    DECLINED(R.string.call_declined),
+    BUSY(R.string.call_busy),
+    NO_ANSWER(R.string.call_no_answer),
+    FAILED(R.string.call_failed),
+    DISCONNECTED(R.string.call_disconnected);
+
+    /** It says why the call ended. */
+    val isOver get() = this > ACTIVE
+}
+
+/** The one voice call there can be. It has no sound yet, so only the debug build uses it: see `HAS_CALLS`. */
+class CallState(private val core: Core) {
+    /** Stays after its end, to say why, until the user closes it. */
+    var call by mutableStateOf<Event.Call?>(null)
+        private set
+
+    /** Whether this phone takes calls. Off at each start. */
+    var takesCalls by mutableStateOf(false)
+        private set
+
+    fun takeCalls(on: Boolean) {
+        takesCalls = on
+        core.setTakesCalls(on)
+    }
+
+    fun start(peer: Long) {
+        if (!core.startCall(peer, isGroup = false)) call = Event.Call(peer, outgoing = true, CallStep.DISCONNECTED)
+    }
+
+    /** Leaves the screen of a call that is over. One that is not over stays. */
+    fun close() {
+        if (call?.step?.isOver == true) call = null
+    }
+
+    fun onEvent(event: Event) {
+        when (event) {
+            // Whoever hangs up knows why it ended.
+            is Event.Call -> call = event.takeUnless { it.step == CallStep.HUNG_UP }
+            Event.SignedOut -> {
+                call = null
+                takesCalls = false
+            }
+            else -> {}
+        }
+    }
+}
+
+/** Covers every other screen during a call. */
+@Composable
+fun CallScreen(state: AppState, call: Event.Call) {
+    val calls = state.calls
+    // Back never ends a call, which only the buttons do.
+    BackHandler(onBack = calls::close)
+    val name = state.nameOf(call.peer)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .screenPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+            .padding(24.dp),
+    ) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Avatar(name, picture = loaded(state.pictures, state.friends.avatar(call.peer)), size = 112.dp)
+            Text(
+                name,
+                Modifier.semantics { heading() },
+                fontSize = 24.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                stringResource(call.step.run { if (call.outgoing) outgoing else incoming }),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 17.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            val red = MaterialTheme.colorScheme.error
+            when {
+                call.step.isOver ->
+                    CallButton(Symbols.close, stringResource(R.string.close), MaterialTheme.colorScheme.outline, calls::close)
+                call.outgoing && call.step < CallStep.ACTIVE ->
+                    CallButton(Symbols.close, stringResource(R.string.cancel), red, state.core::hangUp)
+                call.step == CallStep.RINGING -> {
+                    CallButton(Symbols.close, stringResource(R.string.call_decline), red, state.core::hangUp)
+                    CallButton(Symbols.call, stringResource(R.string.call_accept), MaterialTheme.colorScheme.primary, state.core::acceptCall)
+                }
+                else -> CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, state.core::hangUp)
+            }
+        }
+    }
+}
+
+/** The text below names the button, so TalkBack reads it only there. */
+@Composable
+private fun CallButton(icon: ImageVector, name: String, color: Color, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledIconButton(
+            onClick,
+            Modifier.size(64.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(color, MaterialTheme.colorScheme.surface),
+        ) { Icon(icon, name) }
+        Text(name, Modifier.clearAndSetSemantics {}, fontSize = 14.sp)
+    }
+}
+
+private fun AppState.nameOf(id: Long) = inbox.conversations.find { !it.isGroup && it.id == id }?.title
+    ?: chat.newChats[id]?.title
+    ?: friends.list?.find { it.id == id }?.name
+    ?: UNKNOWN_CONTACT
+
+@Composable
+fun CallSettings(calls: CallState) =
+    Setting(stringResource(R.string.call_take), stringResource(R.string.call_take_note), calls.takesCalls, calls::takeCalls)

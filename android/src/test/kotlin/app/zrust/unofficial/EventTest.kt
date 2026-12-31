@@ -92,6 +92,10 @@ class EventTest {
         )
         val friend = Friend(9_007_199_254_740_993, "Bạn Thử", "https://example.com/a.jpg")
         assertEquals(listOf(Event.Friends(listOf(friend), null), Event.Friends(emptyList(), "No")), all<Event.Friends>())
+        assertEquals(
+            listOf(Event.Call(9_007_199_254_740_993, true, CallStep.RINGING), Event.Call(7, false, CallStep.FAILED)),
+            all<Event.Call>(),
+        )
         val (loaded, failed) = all<Event.Picture>()
         assertEquals(listOf(1, 2, 640), listOf(loaded.picture!!.width, loaded.picture.height, loaded.maxSize))
         assertNull(failed.picture)
@@ -110,6 +114,7 @@ class EventTest {
         assertNull(state.chat.open)
         assertTrue(state.inbox.conversations.isEmpty())
         assertEquals(false, state.inbox.loadFailed)
+        assertNull(state.calls.call)
         assertEquals(Screen.INBOX, state.screen)
     }
 }

@@ -14,6 +14,9 @@ import org.json.JSONObject
 
 fun createCore(): Core = FakeCore()
 
+/** Only made-up calls here. The release build has none until they have sound. */
+const val HAS_CALLS = true
+
 private var updateFailed = false
 
 /**
@@ -58,6 +61,7 @@ const val FAKE_ACCOUNT = "a made-up account"
  * big ones take a while.
  * The friends list fails the first time, works the second time, is empty the third time, and so on.
  * The profile of chat 2 shares nothing, and that of chat 5 fails every other time.
+ * The first call is answered, the second one declined, and so on. Turning on "Take calls" brings one from chat 1.
  */
 class FakeCore : Core {
     private val thread by lazy { Handler(HandlerThread("fake core").apply { start() }.looper) }
@@ -75,6 +79,9 @@ class FakeCore : Core {
     private lateinit var downloads: File
     private var download = 0 // number of the running one, or 0
     private var downloadsStarted = 0
+    private var call: Event.Call? = null
+    private var callsPlayed = 0
+    private var callsStarted = 0
 
     private fun later(run: () -> Unit) {
         thread.postDelayed(run, 700)
@@ -208,6 +215,36 @@ class FakeCore : Core {
     }
 
     override fun startChat(id: Long) = friends.any { it.id == id }
+
+    override fun startCall(peer: Long, isGroup: Boolean): Boolean {
+        if (isGroup || call != null) return false
+        play(Event.Call(peer, outgoing = true, CallStep.CONNECTING), CallStep.RINGING, if (callsStarted++ % 2 == 0) CallStep.ACTIVE else CallStep.DECLINED)
+        return true
+    }
+
+    override fun acceptCall() = show(CallStep.ACTIVE)
+
+    override fun hangUp() = show(CallStep.HUNG_UP)
+
+    override fun setTakesCalls(on: Boolean) {
+        if (on && call == null) play(Event.Call(1, outgoing = false, CallStep.CONNECTING), CallStep.RINGING)
+    }
+
+    /** One step after another, unless another call began meanwhile. */
+    private fun play(started: Event.Call, vararg steps: CallStep) {
+        val number = ++callsPlayed
+        call = started
+        emit(started)
+        steps.forEachIndexed { i, step ->
+            thread.postDelayed({ if (number == callsPlayed) show(step) }, 2000L * (i + 1))
+        }
+    }
+
+    private fun show(step: CallStep) {
+        val next = call?.copy(step = step) ?: return
+        call = next.takeUnless { step.isOver }
+        emit(next)
+    }
 
     override fun loadMembers(groupId: Long): Boolean {
         emit(Event.Busy(true))
