@@ -1,6 +1,6 @@
 //! The relay of a voice call: signing in to it, its packets, and the SRTP that carries the sound.
 //!
-//! Read from the APK. Only signing in was tried against Zalo, not sound. Only the relay is supported: a direct connection
+//! Read from the APK. Only signing in was tried against Zalo, not the sound. Only the relay is supported: a direct connection
 //! would show this phone's IP address to the other person.
 
 use std::{
@@ -186,7 +186,8 @@ pub async fn join(
 /// What a call did with the packets it got. For the log.
 #[derive(Debug, Default)]
 struct Received {
-    played: u32,
+    /// Opus of the other phone, on time or not.
+    sound: u32,
     own: u32,
     /// Not Opus, such as RTCP.
     other: u32,
@@ -234,11 +235,11 @@ fn hear(packet: &[u8], media: &mut Media, received: &mut Received) {
         received.refused += 1;
         return;
     };
-    if received.played == 0 {
-        log::info!("The first sound arrived: header={header}, opus={}", rtp.len() - header);
+    if lock(&media.speaker).push(ssrc, sequence, &rtp[header..]) {
+        received.sound += 1;
+    } else {
+        received.other += 1;
     }
-    received.played += 1;
-    lock(&media.speaker).push(ssrc, sequence, &rtp[header..]);
 }
 
 fn ssrc_of(rtp: &[u8]) -> u32 {

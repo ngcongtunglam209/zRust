@@ -84,16 +84,18 @@ impl Speaker {
         self.packets.len() * self.packet_len
     }
 
-    pub fn push(&mut self, source: u32, sequence: u16, opus: &[u8]) {
-        let Ok(packet_len @ 1..=LONGEST) = opus::packet::get_nb_samples(opus, RATE) else { return };
+    /// `false` if it is not an Opus packet.
+    pub fn push(&mut self, source: u32, sequence: u16, opus: &[u8]) -> bool {
+        let Ok(packet_len @ 1..=LONGEST) = opus::packet::get_nb_samples(opus, RATE) else { return false };
         if self.source != Some(source) {
+            log::info!("Sound from a new source: bytes={}, samples={packet_len}", opus.len());
             self.packets.clear();
             (self.source, self.next, self.is_playing) = (Some(source), sequence.into(), false);
         }
         self.packet_len = packet_len;
         let number = self.next + i64::from(sequence.wrapping_sub(self.next as u16) as i16);
         if number < self.next {
-            return; // too late
+            return true; // too late
         }
         self.packets.entry(number).or_insert_with(|| opus.to_vec());
         if self.held() > MOST {
@@ -102,6 +104,7 @@ impl Speaker {
             }
             self.next = *self.packets.keys().next().unwrap_or(&self.next);
         }
+        true
     }
 
     /// Fills `frame`, with silence if there is nothing to play.
@@ -276,7 +279,7 @@ pub mod tests {
     #[test]
     fn it_goes_silent_when_nothing_comes_and_never_holds_much() {
         let (packets, mut speaker) = packets(1);
-        let push = |speaker: &mut Speaker, sequence| speaker.push(7, sequence, &packets[0]);
+        let push = |speaker: &mut Speaker, sequence| assert!(speaker.push(7, sequence, &packets[0]));
         for sequence in 0..3 {
             push(&mut speaker, sequence);
         }
@@ -301,9 +304,8 @@ pub mod tests {
         assert!(speaker.next > 8980);
 
         // Another source starts anew, and neither an empty packet nor a wrong one counts.
-        speaker.push(8, 3, &packets[0]);
-        speaker.push(8, 4, &[]);
-        speaker.push(8, 5, &[0xff; 3]);
+        assert!(speaker.push(8, 3, &packets[0]));
+        assert!(!speaker.push(8, 4, &[]) && !speaker.push(8, 5, &[0xff; 3]));
         assert_eq!((speaker.packets.len(), speaker.next, speaker.is_playing), (1, 3, false));
     }
 
