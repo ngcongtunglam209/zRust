@@ -1683,6 +1683,7 @@ enum Wake {
     Send(ToSocket),
     Call(Option<OutgoingBody>),
     Reload,
+    Reloaded(Result<(Vec<ChatPreview>, String, bool), String>),
 }
 
 async fn run_live(
@@ -1710,6 +1711,8 @@ async fn run_live(
     // The first reload catches anything that arrived while disconnected.
     let mut reload_at = Some(Instant::now());
     let mut last_reload = None;
+    // Beside the loop, so that it holds up neither a call nor a message.
+    let mut reload = None;
     // Before `outbox`, so that it is dropped after it: a call that was still queued ends too.
     let mut line = Line::new(core, chat.uid as u32);
     let (sender, mut outbox) = mpsc::unbounded_channel();
@@ -1717,14 +1720,13 @@ async fn run_live(
     let mut unconfirmed = HashMap::new();
     let mut unanswered = HashMap::new();
     loop {
-        // shortcut: a reload holds up this loop, so new messages show after the call, and a running one
-        // delays its first steps; let it run beside the loop before calls are released.
-        let reload_at_free = reload_at.filter(|_| line.call.is_none());
+        let is_reloading = reload.is_some();
         let wake = async {
             tokio::select! {
                 Some(outgoing) = outbox.recv() => Wake::Send(outgoing),
                 message = line.next() => Wake::Call(message),
-                _ = reload_due(LIVE.subscribe(), reload_at_free.unwrap_or_else(Instant::now), last_reload), if reload_at_free.is_some() => Wake::Reload,
+                _ = reload_due(LIVE.subscribe(), reload_at.unwrap_or_else(Instant::now), last_reload), if reload_at.is_some() && !is_reloading => Wake::Reload,
+                result = async { reload.as_mut().expect("checked below").await }, if is_reloading => Wake::Reloaded(result),
             }
         };
         let event = match socket.next(wake).await? {
@@ -1738,7 +1740,7 @@ async fn run_live(
             continue;
         }
         if let Event::Woken(Wake::Send(ToSocket::Request(to, request, reply))) = event {
-            // After a long reload the user may already have been told that Zalo did not answer.
+            // The user may already have been told that Zalo did not answer.
             if !reply.is_closed() {
                 unanswered.insert(socket.request(to, &request).await?, reply);
             }
@@ -1880,9 +1882,14 @@ async fn run_live(
             }
             continue;
         }
-        // shortcut: every push reloads the whole inbox; show pushed messages directly if busy groups make this slow.
-        last_reload = Some(Instant::now());
-        reload_at = match finish_load_messages(env.clone()).await {
+        let Event::Woken(Wake::Reloaded(result)) = event else {
+            // shortcut: every push reloads the whole inbox; show pushed messages directly if busy groups make this slow.
+            (reload_at, last_reload) = (None, Some(Instant::now()));
+            reload = Some(Box::pin(finish_load_messages(env.clone())));
+            continue;
+        };
+        reload = None;
+        match result {
             Ok((items, note, true)) => {
                 let items = conversations(items);
                 let flags = lock(&core.flags);
@@ -1891,16 +1898,15 @@ async fn run_live(
                     core.emit_inbox(&flags, items);
                     core.emit(UiEvent::Status { text: note, error: false });
                 }
-                None
             }
             Err(error) if error == mobile::SESSION_OVER => return Err(SocketError::Rejected(102)),
             Ok((_, note, false)) | Err(note) => {
                 log::warn!("Live reload failed: {note}");
                 core.emit(UiEvent::LoadFailed(true));
                 core.note("New messages could not be loaded. Trying again soon.");
-                Some(Instant::now() + Duration::from_secs(10))
+                reload_at = Some(Instant::now() + Duration::from_secs(10));
             }
-        };
+        }
     }
 }
 
