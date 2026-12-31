@@ -6,11 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`zrust`: an unofficial, Android-only (arm64-v8a) Zalo client in Rust with a Slint UI. The current milestone is phone + password login and a read-only recent-conversations main screen; README.md lists what is and is not supported.
+`zrust`: an unofficial, Android-only (arm64-v8a) Zalo client: a Rust core with a Kotlin (Jetpack Compose) interface in `android/`. README.md lists what is and is not supported.
 
 ## Commands
 
-Windows, PowerShell. Build and sign the release APK, copied to `dist\zrust.apk`:
+Windows, PowerShell. Build `dist\zrust.apk`, and `dist\zrust-test.apk`, the same interface on made-up data (`FakeCore`), which installs beside it:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
@@ -36,31 +36,28 @@ cargo test                          # app crate
 cargo test password_encryption      # APK password-padding vector
 ```
 
-- Host `cargo test` compiles everything except `src/slint_ui.rs`, which is `cfg(target_os = "android")`. Only the APK build type-checks that file. The chat socket loop, the answers of the real Zalo and the interface need a physical device.
+- Host `cargo test` compiles all the Rust code; the Kotlin unit tests run in `build.ps1`. The chat socket loop, the answers of the real Zalo and the interface need a physical device.
 - Tests of `src/app_core.rs` must not reach Zalo: a session without a user ID stops every request before the network.
-- The host build's ~11 dead-code warnings are expected: no screen uses those items yet, or only `src/slint_ui.rs` does. Do not delete "unused" items there on the strength of those warnings.
+- The APK build warns that `FILE_NOTE` and `VIDEO_NOTE` are unused. Keep both: a Kotlin test compares them with `strings.xml`.
 - `analysis/`, `tools/`, `signing/`, `dist/` and `target/` are git-ignored, so a root search skips them. To search the decompiled APK, pass `analysis/` as the path.
 
 ## Architecture
 
-- `src/lib.rs`: `android_main` entry point (NativeActivity, no Java/Kotlin code). The Android manifest is generated from `[package.metadata.android]` in `Cargo.toml` by `cargo apk2`.
+- `src/lib.rs`: only the module list. The manifest and the activity are in `android/`; Gradle builds the app, and `cargo apk2` only finds the NDK for the library.
 - `src/store.rs`: platform-neutral private file I/O (mode 0600), used for the mobile advertising ID and `zalo-session.json` in the app's internal data directory.
-- `ui/app.slint`: a single `AppWindow`. Screens are switched by the `signed-in`, `show-question` and `show-captcha` properties; `busy`, `error` and `status` drive feedback.
 - `src/mobile.rs`: host-testable mobile protocol client. It handles ZAID Android device registration, request signing/encryption, the password cipher, native security questions, H5 friend verification, captcha parsing, response parsing, and the mobile chat REST inbox. Keep crypto/message-parser vectors in its tests.
 - `src/socket.rs`: host-testable chat socket (X25519 + AES-256-GCM sign-in, pings, decoded pushed frames). `mobile::parse_pushed_messages` reads the messages in them.
 - `src/media.rs`: host-testable photo, video and file sending: what leaves the phone, the upload over HTTP, and the message body.
-- `src/times.rs`: host-testable times and day labels, in the phone's own time zone (`chrono::Local`).
-- `src/app_core.rs`: host-testable state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. Any interface can drive it, so keep Slint and Android types out of it.
-- `src/slint_ui.rs`: Android-only Slint side: the window, its callbacks, and turning messages, choices and pictures into models.
-- `src/bridge.rs` + `src/events.rs`: the core for the Kotlin interface in `android/`, built only with `--no-default-features --features kotlin-ui` (`.\android\build.ps1` makes `dist\zrust-kotlin.apk` and the made-up-data `dist\zrust-kotlin-test.apk`). `events.rs` is host-tested; the JSON carries names and messages, so never log it. Read `android/README.md` before adding a screen. Slint stays the default build until the Kotlin interface has been tried on a phone. In `android/`, `ChatState.kt` holds the drafts, the sending state and paging: a failed message goes back in front of its own conversation's draft and is never resent, and `chatRows` gives every message its own key, because several can have the ID 0 and two equal keys crash the list.
+- `src/app_core.rs`: host-testable state machine on top of `src/mobile.rs`. It owns the login `Attempt`, the inbox load, and session persistence. Any interface can drive it, so keep Android and Kotlin types out of it.
+- `src/bridge.rs` + `src/events.rs`: the JNI side of the core and the JSON of its events, for the interface in `android/`. `events.rs` is host-tested; the JSON carries names and messages, so never log it. Read `android/README.md` before adding a screen. In `android/`, `ChatState.kt` holds the drafts, the sending state and paging: a failed message goes back in front of its own conversation's draft and is never resent, and `chatRows` gives every message its own key, because several can have the ID 0 and two equal keys crash the list.
 - `vendor/zalo-proto`: old desktop/web implementation, retained for reference; do not link it. `analysis/` holds the APK decompile and mobile reference material.
 - `APK_ANALYSIS.md`: protocol findings behind `src/mobile.rs` (request fields, Zalo error codes, live-login observations). Read it before changing a request or challenge.
 
 ### Login flow (`src/app_core.rs`)
 
-UI callback -> `Core::sign_in`, `answer_question` or `answer_captcha` -> `start_attempt(Step)` -> Tokio `RUNTIME` -> `finish_attempt` -> `handle_response` -> `UiEvent` -> `Core::emit` -> `apply_event` on the UI thread. Async code never touches the UI directly; it emits a `UiEvent`.
+UI callback -> `Core::sign_in`, `answer_question` or `answer_captcha` -> `start_attempt(Step)` -> Tokio `RUNTIME` -> `finish_attempt` -> `handle_response` -> `UiEvent` -> `Core::emit` -> `events::encode` in `src/bridge.rs` -> `AppState.onEvent` on the main thread. Async code never touches the UI directly; it emits a `UiEvent`.
 
-`Core`'s methods are the commands of any interface. `Core.flags` decides whether a command is refused; the window's `busy`, `sending` and similar properties only mirror it. `on_event` can run with `flags` locked, so it must only post the event to the UI thread.
+`Core`'s methods are the commands of any interface. `Core.flags` decides whether a command is refused; `AppState.busy`, `ChatState.sending` and the like only mirror it. `on_event` can run with `flags` locked, so it must only post the event to the UI thread.
 
 On every fresh attempt the app registers a ZAID Android device identity. It then sends a `GET` to `/api/register/activeAccountByPassword` with Android app parameters. Zalo can answer with a native security question, an H5 friend-selection challenge, or a captcha bitmap. Challenge state (device profile, question choices, selected answers, `pwd_token`, captcha token/answer, H5 secure URL/session token, verification token) is carried between steps in `Core.attempt`, in memory only.
 
@@ -77,7 +74,7 @@ A restored session is only read from disk, not revalidated with Zalo.
 
 ### Inbox flow (`src/app_core.rs` + `src/mobile.rs`)
 
-After sign-in or session restore, `load_messages` reads the saved session and calls `mobile::MobileClient` to load the group list, recent one-to-one messages (`femc`), and preload previews. Group names and message sender names become conversation titles; a profile lookup fills unresolved one-to-one titles, and `History.names` keeps the result. Message text with `mcrypt=1` is decrypted with the session's `CrypKey`. The UI gets `UiEvent::Messages` and renders `MessageItem` previews. Each `MessageItem` also carries its thread's messages, so opening a conversation is UI-only state in `ui/app.slint` (`thread-open`, `open-thread`).
+After sign-in or session restore, `load_messages` reads the saved session and calls `mobile::MobileClient` to load the group list, recent one-to-one messages (`femc`), and preload previews. Group names and message sender names become conversation titles; a profile lookup fills unresolved one-to-one titles, and `History.names` keeps the result. Message text with `mcrypt=1` is decrypted with the session's `CrypKey`. The UI gets `UiEvent::Messages` and renders `MessageItem` previews. Each `MessageItem` also carries its thread's messages, so opening a conversation is state in `ChatState.kt` only.
 
 The Members button on a group calls `load_members`, which requests `/group/info` with `filterType=3` (members + admins) and merges `admins` with `currentMems`. Its noised reply uses the key `md5(uid + group ID + public key)`; `/group/list` leaves out the group ID. When `setting.lockViewMember` is 1, `parse_group_members` drops ordinary members unless the user is the owner or an admin; keep that filter.
 
@@ -87,10 +84,10 @@ Chat REST uses the mobile session's `session_key` and `zcid`, not the desktop we
 
 `keep_live` holds one chat socket open while `LIVE` says the app is visible (Android `Start`/`Stop`) or stays connected, and is signed in, and reconnects with backoff. A pushed message command only triggers `finish_load_messages`; `UiEvent::Inbox` then replaces the inbox and the open thread. Zalo returns only the latest messages, so `HISTORY` keeps everything loaded so far.
 
-- Zalo allows one socket per session and kicks the older one with command 3. Android can reopen the activity in the same process, so `Core::stop` aborts the `keep_live` task when the UI loop ends; statics such as `LIVE` and `HISTORY` survive.
+- Zalo allows one socket per session and kicks the older one with command 3. `src/bridge.rs` starts one `Core` per process, so there is one `keep_live` task however often Android reopens the activity.
 - `femc` and `preload` leave out ordinary one-to-one messages. `run_live` therefore saves those from the pushed frame itself (`keep_pushed`), and on connect asks for missed ones with command 121 (`request_missed`). Group and My Cloud pushes only trigger the reload, so `note_latest` can still see holes.
-- For notifications the Kotlin interface keeps the socket open off screen: `WaitService` in `android/` holds the process and calls `set_stay_connected`. It is off until the user turns it on, because the ping (2/2) may show them as online. Off screen the inbox reloads at most every `HIDDEN_RELOAD_GAP`, and after `LONG_AWAY` the socket is opened anew, because a phone that slept can hold a dead one.
-- With `kotlin-ui`, `run_live` asks for the muted conversations once per connection (command 620, untried against Zalo) and keeps them in `Flags::mutes`; `emit_inbox` sets `Conversation.muted` from it. The request only reads; send nothing that changes a mute. A failed answer keeps the last list, or none, so everything notifies.
+- For notifications the app keeps the socket open off screen: `WaitService` in `android/` holds the process and calls `set_stay_connected`. It is off until the user turns it on, because the ping (2/2) may show them as online. Off screen the inbox reloads at most every `HIDDEN_RELOAD_GAP`, and after `LONG_AWAY` the socket is opened anew, because a phone that slept can hold a dead one.
+- `run_live` asks for the muted conversations once per connection (command 620) and keeps them in `Flags::mutes`; `emit_inbox` sets `Conversation.muted` from it. The request only reads; send nothing that changes a mute. A failed answer keeps the last list, or none, so everything notifies.
 - Zalo allows one phone app per account: the later sign-in ends the other, in both directions. Only code 102 from `/group/list` may sign the user out (`session_is_over`); a socket refusal, any other code or a network failure only makes zrust ask. That sign-out keeps `messages.json` and sends no log-out request.
 - Refresh shows only while `live-down` (from a failed connection until the next one works) or `load-failed` is set. Closing the socket with the screen is not a failure.
 - The socket sends no delivered or seen receipts.
@@ -101,14 +98,13 @@ The UI calls `Core::send_text`, which calls `deliver`: it hands the message and 
 
 - Only an answer of message type 4 with code 0 and the same `seq` means sent. Anything else is shown as refused or unconfirmed, and the draft stays; never resend automatically.
 - A confirmed one-to-one message is saved with `id` 0, because `femc` does not return it; `add_pushed` fills in the ID by `cli_id` when Zalo sends it back. Group and My Cloud messages come back with the reload instead.
-- The open conversation's draft is the `draft` property; the others are in `DRAFTS` in `src/slint_ui.rs`, in memory only. A failed message goes back to the draft of its own conversation. If that one is open, take the focus from the box before changing `draft` (`show_sent`): Slint puts the word being composed at the old cursor, in the middle of the new text.
+- Drafts are in `ChatState.kt`, in memory only. A failed message goes back to the draft of its own conversation.
 - The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `Flags::sending_in` adds it again to every `Inbox` and `Older` event. If the message fails, the bubble goes and the text returns to the draft.
-- `TextEdit.text` (and `LineEdit.text`) leaves out the word an Android keyboard is still composing. Move the focus away before reading it, as `send()` in `ui/app.slint` does.
 - Never send a test message without the user choosing the chat.
 
 ### Sending stickers (`sticker_packs`, `sticker_pack`, `send_sticker` in `src/app_core.rs`)
 
-Pack requests go over the chat socket through `ask`; a sticker goes through `deliver` like text. Only the Kotlin interface has a screen for them (`Stickers.kt`), `load_sticker_pack` refuses a pack that was not in Zalo's last list, and nothing has been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
+Pack requests go over the chat socket through `ask`; a sticker goes through `deliver` like text. Their screen is `Stickers.kt`, `load_sticker_pack` refuses a pack that was not in Zalo's last list, and nothing has been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
 
 - Never send command 1412: it replaces the account's pack list.
 - Command 172 always has position -1, and only for packs from `sticker_packs`. Another position may add the pack to the account.
@@ -117,20 +113,20 @@ Pack requests go over the chat socket through `ask`; a sticker goes through `del
 
 ### Sending photos, videos and files (`src/media.rs` + `send_media` in `src/app_core.rs`)
 
-`send_media` takes a path, a `SendAs` value, and a chat, reports the uploaded bytes as `UiEvent::UploadProgress`, and returns whether it was accepted; `UiEvent::SendDone` has no error only when Zalo confirmed the message. Text, stickers and media share `start_sending`: one message at a time. Only the Kotlin interface has a screen for it (`Attach.kt`, which copies the picked item to the app's cache and deletes it afterwards), and only a small file to My Cloud has been proven (2026-12-31, opened in Zalo on a computer). Zalo's Android app shows no message sent from zrust after it signs in again, text included, so judge a send by the recipient or by Zalo on a computer; APK_ANALYSIS.md says which parts are unproven.
+`send_media` takes a path, a `SendAs` value, and a chat, reports the uploaded bytes as `UiEvent::UploadProgress`, and returns whether it was accepted; `UiEvent::SendDone` has no error only when Zalo confirmed the message. Text, stickers and media share `start_sending`: one message at a time. Its screen is `Attach.kt`, which copies the picked item to the app's cache and deletes it afterwards. Only a small file to My Cloud has been proven (2026-12-31, opened in Zalo on a computer). Zalo's Android app shows no message sent from zrust after it signs in again, text included, so judge a send by the recipient or by Zalo on a computer; APK_ANALYSIS.md says which parts are unproven.
 
 - The upload carries the session key, so `upload_addresses` accepts only https on Zalo hosts, `photo.talk.zing.vn` and `*.dlmd.me`. Do not add those two to `is_zalo_url`: received pictures must not load from it.
 - Send a photo as the JPEG made by `prepare_photo`, never as the user's file, which can hold the place and the date. A file goes unchanged, so the screen must show its name and `media::FILE_NOTE` before it is sent; for a video, `media::VIDEO_NOTE`. The name of a video stays on the phone.
 - A failed upload sends no message. The only automatic retry is the next address in Zalo's own list. An unconfirmed message is reported and neither the upload nor the message is repeated.
 - Log no file name, address or chat.
 
-### Photos and stickers (`mobile::picture_url` + `picture` in `src/slint_ui.rs`)
+### Photos and stickers (`mobile::picture_url` + `PictureState` in `Pictures.kt`)
 
-`ChatMessage.picture` holds the picture's address. The thread view creates a picture only near the visible area and asks for it through the `picture` callback, which returns it from `PICTURES` or starts loading it and raises `picture-version` when it is there.
+`ChatMessage.picture` holds the picture's address. The thread view creates a picture only near the visible area and asks `PictureState` for it, which returns it or starts loading it.
 
 - The sender controls the address, so `picture_url` accepts only Zalo hosts. Keep that check: any other server would learn this phone's IP address and when a message is read.
 - A failed picture stays failed until the user taps it or the chat socket connects again; both retry every failed picture.
-- `open_photo` fetches the photo again at up to 2048 px for the full-screen view, and `PICTURES` keeps only the 640 px one.
+- `open_photo` fetches the photo again at up to 2048 px for the full-screen view, and `PictureState` keeps only the 640 px one.
 - The picture box has a fixed size, so loading does not move the scroll position.
 - `MobileClient` follows redirects only to Zalo hosts, for the same reason.
 - Files saved before pictures existed have no addresses; `History::refetch_for_pictures` makes paging fetch group and My Cloud messages again.
@@ -143,7 +139,6 @@ Near the top of a group or My Cloud thread, the thread view calls `load-older`, 
 - In `mfetch`, `fGmi`/`fCmi` are the newer end and the optional `tGmi`/`tCmi` the older end. ZolaKit has this reversed; see APK_ANALYSIS.md.
 - `History::read` renames a `messages.json` that does not parse to `messages.bad`. If the text could not be read or decrypted, return an error instead, so the good file is not set aside.
 - `finish_load_messages` runs on every push, so do not page from it. It saves only when every request succeeded: without the group list, group messages can be filed under their sender.
-- Prepending moves the view, so set `older-arrived` when adding older messages; the ScrollView then corrects `content-y`.
 
 ### Restoring a backup (`src/backup.rs` + `finish_restore` in `src/app_core.rs`)
 
@@ -158,8 +153,10 @@ Zalo's server gives no older one-to-one messages, so they come from the official
 
 - Never add trackers: no ads, analytics, crash-reporting or telemetry SDKs, and no calls to Zalo's logging hosts (such as `log.api.zaloapp.com` and `qos-talk.zaloapp.com`). Device fields sent to Zalo stay random or fixed, never read from the phone.
 - Log only response shapes (keys, lengths, counts) and prompt/error text, as `log_question_shape` does; never tokens, passwords or friend names.
-- `slint` and `slint-build` are pinned to the same exact version; bump them together.
-- App code is GPL-3.0-only because of Slint's GPL option.
+- After changing an Android dependency, write `android/gradle/verification-metadata.xml` again and keep the Linux `aapt2` entry, which the GitHub build needs.
+- The version is only in `Cargo.toml`; a release tag must match it, and the app offers only a higher one. `Update.kt` contacts GitHub only after the user taps "Check for updates".
+- Another person's phone number stays in the parser: never put it in an event, in state or on disk.
+- App code is GPL-3.0-only.
 - Never reuse Zalo's package name, signing key, icons, fonts or bundled native libraries. `analysis/` and the `.apkm` are reference material only.
 - Android TLS uses bundled Mozilla roots through `webpki-root-certs`; do not replace this with the JVM verifier without packaging its support.
-- `dist/zrust.apk` is signed with a local debug key and is not for distribution.
+- `dist/zrust.apk` is signed with a local debug key and is not for distribution. Releases are signed by the GitHub workflow, which never shows the key to the build.
