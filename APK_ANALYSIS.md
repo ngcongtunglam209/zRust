@@ -752,11 +752,11 @@ rang, one answered and then ended. Proven by them:
 Later calls with sound, the same day:
 
 - One lasted 36 seconds. zrust sent about 49 packets a second and got about 48, all of them readable Opus of
-  320 samples; none was refused, and none was RTCP or zrust's own. The caller heard the other person clearly.
+  320 samples; none was refused, and none was RTCP or zrust's own. Both people heard each other clearly.
 - 403 with status 3 came when the other person declined. 407 came between 0.4 and 4 seconds after 415, and
   once not within 17 seconds.
 
-Whether the other person hears zrust was not confirmed. Incoming calls and longer calls are untried. In the rest of this section, "Read" means it was followed in the
+Incoming calls and longer calls are untried. In the rest of this section, "Read" means it was followed in the
 code of version 261202911 (jadx output, and the disassembly of `libzrtc.so`, which has symbols).
 
 The desktop calls in `vendor/zalo-proto` use HTTP (`/api/voicecall/*`). The phone app does not: every
@@ -781,7 +781,7 @@ Commands (read: `frt`, `uot`, `brt`, `d6e`, `nr30`). The header names no recipie
   the header names its sender, and the app ignores one whose sender and `id` do not both match.
 - Any other `status` in the answer to 401 refuses the call. For 1, 5 to 7, 9, 11, 12, 14 and 15 the app shows
   Zalo's own text in `msg`, and for 2 that the person is not online. Status 1 was seen on a real account
-  (2027-01-01), but not its text.
+  (2027-01-01) for a call to an official account, which Zalo does not allow; its text was not kept.
 - The answer to 401 has `status` (0, 3 and 4 go on), `protocol` (must be 3), `sessId`, `servers`,
   `zrtc_config`, `timeoutNotRingring` (default 20 s) and `timeoutRinging` (default 35 s).
 - Status in 402 and 403: 0 accepted, 1 busy (read, `uot.s2`), 3 declined, 5 the callee's relay sign-in
@@ -861,5 +861,5 @@ Sound (read: `AudioRtpRtcp`, `AudioDevice`, `Peer`, `CallController` in `libzrtc
 
 Not known:
 
-- Whether the other app hears zrust. Whether a relay drops a phone after some time.
+- Whether a relay drops a phone after some time.
 - Whether a relay that refuses a sign-in would accept a later one. zrust does not ask it again.

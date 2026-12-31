@@ -4,7 +4,7 @@ import android.content.Context
 
 fun createCore(): Core = RustCore
 
-/** Off until both people were heard in a real call and incoming calls work. */
+/** Off until incoming calls work on a real account. */
 const val HAS_CALLS = false
 
 @Suppress("UNUSED_PARAMETER") // the debug build needs it
