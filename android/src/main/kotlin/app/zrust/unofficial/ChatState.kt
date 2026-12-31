@@ -47,7 +47,7 @@ class ChatState(private val core: Core) {
     private val drafts = HashMap<Long, TextFieldState>()
 
     /** The chats begun from the friends list. The inbox has one only after its first message is confirmed. */
-    val started = HashMap<Long, Conversation>()
+    val newChats = HashMap<Long, Conversation>()
 
     /** The ID of the message that the draft replies to, by conversation. */
     private val replies = mutableStateMapOf<Long, Long>()
@@ -140,7 +140,7 @@ class ChatState(private val core: Core) {
     /** `conversations` already has what the event changed in them. */
     fun onEvent(event: Event, conversations: List<Conversation>) {
         open = conversations.find { it.id == open?.id } ?: open?.after(event)
-        started.replaceAll { _, chat -> chat.after(event) }
+        newChats.replaceAll { _, chat -> chat.after(event) }
         when (event) {
             is Event.Sending -> sending = true
             is Event.UploadProgress ->
@@ -151,7 +151,7 @@ class ChatState(private val core: Core) {
                 // Unless the user chose another message meanwhile.
                 if (event.error != null) replying?.let { replies.putIfAbsent(event.threadId, it) }
                 replying = null
-                notSent(event, (conversations.find { it.id == event.threadId } ?: started[event.threadId])?.title.orEmpty())
+                notSent(event, (conversations.find { it.id == event.threadId } ?: newChats[event.threadId])?.title.orEmpty())
             }
             is Event.ChangeDone -> {
                 recalling = null
@@ -179,7 +179,7 @@ class ChatState(private val core: Core) {
                 uploaded = null
                 failure = null
                 drafts.clear()
-                started.clear()
+                newChats.clear()
                 replies.clear()
                 replying = null
             }
