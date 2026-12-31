@@ -1,6 +1,7 @@
 package app.zrust.unofficial
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class NotifyTest {
@@ -25,5 +26,31 @@ class NotifyTest {
         // Another account.
         notify.onEvent(Event.SignedOut) { false }
         assertEquals(emptyList<Long>(), news(chat(9, 200)))
+    }
+
+    @Test
+    fun aReplyEndsInItsOwnNotification() {
+        val notify = NotifyState(null)
+        val sent = Event.SendDone(1, "Chào", null)
+        val failed = sent.copy(error = "No")
+        fun end(event: Event.SendDone, onScreen: Boolean = false) = notify.replyEnded(event) { onScreen }
+        assertNull(end(failed)) // sent from the chat screen
+        notify.replying(1, "A")
+        assertNull(end(sent.copy(threadId = 2)))
+        assertEquals(ReplyEnd("A", removesMessage = true, warns = false), end(sent))
+        assertNull(end(sent)) // only once
+        notify.replying(1, "A")
+        assertEquals(ReplyEnd("A", removesMessage = true, warns = true), end(failed))
+        notify.replying(1, "A")
+        assertEquals(ReplyEnd("A", removesMessage = true, warns = false), end(failed, onScreen = true))
+        // A newer message in the same place has not been seen yet.
+        notify.turnOn(true, signedIn = true)
+        notify.onEvent(Event.Inbox(listOf(chat(1, 100)))) { false }
+        notify.replying(1, "A")
+        notify.onEvent(Event.Inbox(listOf(chat(1, 110)))) { false }
+        assertEquals(ReplyEnd("A", removesMessage = false, warns = false), end(sent))
+        notify.replying(1, "A")
+        notify.onEvent(Event.SignedOut) { false }
+        assertNull(end(failed))
     }
 }

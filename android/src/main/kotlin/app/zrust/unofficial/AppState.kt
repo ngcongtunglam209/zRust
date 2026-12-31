@@ -108,6 +108,16 @@ class AppState(val core: Core, notifier: Notifier? = null) {
         notify.opened(id)
     }
 
+    /** Sends the text typed into a notification. With `refusal` as the error if the core does not take it. */
+    fun reply(threadId: Long, isGroup: Boolean, title: String, text: String, refusal: String) {
+        if (account == null) return
+        notify.stayForReply()
+        if (core.sendText(threadId, isGroup, text)) return notify.replying(threadId, title)
+        val refused = Event.SendDone(threadId, text, refusal)
+        chat.notSent(refused, title)
+        notify.refused(title, refused, ::isOnScreen)
+    }
+
     /** What the Back button does on every screen but the inbox. */
     fun back() {
         screen = if (screen == Screen.MEMBERS) Screen.THREAD else Screen.INBOX

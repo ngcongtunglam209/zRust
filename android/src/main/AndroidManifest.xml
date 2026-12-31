@@ -27,6 +27,9 @@
             android:name=".WaitService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <receiver
+            android:name=".ReplyReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.startup.InitializationProvider"
