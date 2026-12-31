@@ -193,8 +193,10 @@ and `/api/cm/femc` answered -96. What they mean:
 - Wire types 5 and 6, proven in the APK (`ZaloSocketUtils::decryptMsgV2x` in
   `libznetwork.so`): the same frames as 3 and 4, but opened with the X25519 key of
   the sign-in instead of the key set. That Zalo uses them when it cannot use the
-  key set is a guess that fits. zrust now opens them; the code inside the one seen
-  on the phone is not known yet, because that build refused the type.
+  key set is a guess that fits. zrust opens them, which worked on the phone.
+- Socket code -1, seen live once (2026-12-31): the refusal inside that type 6 frame for
+  the ended session. `/group/list` answered 102 right after it, and zrust signed out.
+  Whether -1 has other causes is not known, so it only makes zrust ask.
 - Socket code -67, proven in the APK (`ZaloProcessMsg::Handle`): the app drops its
   key set and asks for a new one. So it does not mean that the session is over.
 - 102 from a REST request, proven in the APK (`kem.M`, `RequestBase`, and the socket's
