@@ -25,7 +25,7 @@ class ZrustApp : Application() {
         val main = Handler(mainLooper)
         attachFolder(this).deleteRecursively() // left if the process ended while sending
         val updater = Updater(this).apply { clear() } // also left if the process ended
-        AppState(createCore(), notifier, updater).apply { start(filesDir.path) { main.post(it) } }
+        AppState(createCore(), notifier, updater, lockState(this)).apply { start(filesDir.path) { main.post(it) } }
     }
 }
 
@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { ZrustTheme { App(state) } }
+        setContent { ZrustTheme { Locked(state.lock) { App(state) } } }
     }
 
     override fun onStart() {

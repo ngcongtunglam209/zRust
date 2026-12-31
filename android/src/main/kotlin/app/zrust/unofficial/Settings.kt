@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Restoring a backup and logging out. Notifications and updates have their own files. */
+/** Restoring a backup and logging out. Notifications, the lock and updates have their own files. */
 class SettingsState {
     var loggingOut by mutableStateOf(false)
         private set
@@ -116,7 +116,9 @@ fun SettingsScreen(state: AppState) {
             )
             Section(R.string.notifications)
             NotifySettings(state)
-            // A switch for "seen" receipts and an app lock would be a section here; neither is decided.
+            // A switch for "seen" receipts would be a section here; it is not decided.
+            Section(R.string.app_lock)
+            LockSettings(state.lock)
             Section(R.string.backup)
             if (settings.restoreOpen) Restore(state)
             WideButton(

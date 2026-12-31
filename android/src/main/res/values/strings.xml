@@ -98,6 +98,15 @@
     <string name="log_out_and_delete">Log out and delete saved messages</string>
     <string name="stay_signed_in">Stay signed in</string>
 
+    <!-- App lock -->
+    <string name="app_lock">App lock</string>
+    <string name="lock_on">Lock zrust</string>
+    <string name="lock_note">zrust then asks for your fingerprint, face or the phone\'s screen lock when it opens, and again after 30 seconds away. It keeps out someone who holds your unlocked phone. It does not encrypt your messages or your sign-in. Screenshots of zrust are blocked. Notifications can still show messages and take replies, unless you hide the sender and message.</string>
+    <string name="no_screen_lock">This phone has no screen lock, so it cannot check who you are. Set a PIN, pattern or password in the phone\'s settings, then try again here.</string>
+    <string name="lock_check">Confirm that it is you</string>
+    <string name="locked">zrust is locked</string>
+    <string name="unlock">Unlock</string>
+
     <!-- Updates -->
     <string name="version">zrust %s</string>
     <string name="update_note">zrust looks for a new version on GitHub only when you tap this. GitHub then sees your IP address.</string>

@@ -87,9 +87,19 @@ Display:
 
 Known limits:
 
-- Saved messages are stored unencrypted in the app's private storage. They hold one account: if you keep them when logging out, they are replaced when another account signs in.
+- Saved messages are stored unencrypted in the app's private storage, also with the [app lock](#app-lock). They hold one account: if you keep them when logging out, they are replaced when another account signs in.
 - Zalo refused the first log-out request tried on a real account. The request has been corrected since and not tried again, so the app tells you when Zalo did not confirm a log-out.
 - Zalo may refuse a device it does not trust, or ask for a check zrust does not know. The app then shows Zalo's error and you start over.
+
+## App lock
+
+"Lock zrust" in the Settings screen is off until you turn it on. It has not been tried on a phone.
+
+- zrust then shows nothing until you pass the phone's own check: fingerprint, face, or its PIN, pattern or password. It asks each time it starts, and again after 30 seconds or more away. zrust has no PIN of its own and learns only whether the check was passed.
+- It keeps out someone who holds your unlocked phone. It does not encrypt the saved messages or the sign-in, and someone who knows the phone's PIN can open it.
+- Android then blocks screenshots of zrust and hides it in the list of recent apps.
+- Notifications still show messages, and can be answered without the check. Turn on "Hide sender and message" to stop both.
+- If you remove the phone's screen lock, zrust stays locked until you set one again.
 
 ## Notifications
 
