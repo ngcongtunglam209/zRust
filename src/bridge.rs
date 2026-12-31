@@ -2,7 +2,7 @@
 //! events back to its listener.
 
 use crate::{
-    app_core::{Core, set_visible},
+    app_core::{Core, set_stay_connected, set_visible},
     events,
     media::SendAs,
     mobile::Sticker,
@@ -109,6 +109,15 @@ pub extern "system" fn Java_app_zrust_unofficial_RustCore_setVisible(
     visible: jboolean,
 ) {
     set_visible(visible);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_zrust_unofficial_RustCore_setStayConnected(
+    _env: EnvUnowned,
+    _this: JObject,
+    on: jboolean,
+) {
+    set_stay_connected(on);
 }
 
 fn string(env: &Env, value: &JString) -> Result<String, Error> {

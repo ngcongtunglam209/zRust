@@ -14,8 +14,9 @@ interface Core {
     /** The account's name if there is a saved sign-in, which also starts loading its messages. */
     fun restoreSession(): String?
 
-    /** The chat connection is open only while the app is visible. */
+    /** The chat connection is open only while the app is visible, or stays connected. */
     fun setVisible(visible: Boolean)
+    fun setStayConnected(on: Boolean)
 
     fun signIn(phone: String, password: String)
     fun toggleChoice(index: Int)

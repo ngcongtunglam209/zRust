@@ -65,6 +65,17 @@
     <string name="log_out_and_delete">Log out and delete saved messages</string>
     <string name="stay_signed_in">Stay signed in</string>
 
+    <!-- Notifications -->
+    <string name="notify_on">Notify me of new messages</string>
+    <string name="notify_note">zrust then stays connected in the background. This uses more battery, shows a permanent notice, and friends may see you as online all day.</string>
+    <string name="notify_blocked">Android blocks notifications from zrust. Allow them in the phone\'s settings, then come back here.</string>
+    <string name="notify_hide">Hide sender and message</string>
+    <string name="notify_hide_note">Notifications then only say \"New message\". Otherwise the lock screen may show them too, as set in the phone\'s settings.</string>
+    <string name="new_message">New message</string>
+    <string name="waiting_channel">Background connection</string>
+    <string name="waiting">Waiting for new messages</string>
+    <string name="waiting_offline">Not connected to Zalo. Trying again…</string>
+
     <!-- Conversation -->
     <string name="today">Today</string>
     <string name="see_members">See members</string>
