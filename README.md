@@ -46,6 +46,7 @@ Signing in:
 - The session is saved on the phone and restored at the next launch.
 - Log out asks Zalo to end the session and removes it from the phone. You choose whether to keep the saved messages.
 - Zalo allows one phone app per account: signing in to Zalo's own app on a phone ends zrust's session, and signing in to zrust ends that one. zrust then says so and asks you to sign in again; the saved messages stay.
+- Messages you send from zrust reach the other person and show in Zalo on a computer, but Zalo's own Android app does not show them when you sign in to it again later.
 
 Reading:
 
