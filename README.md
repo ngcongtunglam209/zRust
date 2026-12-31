@@ -51,7 +51,7 @@ Signing in:
 Reading:
 
 - Recent conversations: one-to-one chats, groups and My Cloud, with the time of the last message. You can search them by name.
-- Unread conversations have a bold title and a dot. zrust keeps track of this only on the phone: opening a chat here does not mark it as read in Zalo's own apps, and reading it there does not clear the dot here, but answering there does.
+- Unread conversations have a bold title and a dot. zrust keeps track of this only on the phone: opening a chat here does not mark it as read in Zalo's own apps. Answering on another device clears the dot here, and so should reading there, but that has not been tried yet.
 - Messages with times and day separators. Photos and stickers are shown, and a tap opens a photo full screen; files, voice and video are only labelled. Hold a message to copy its text, or one of your own for a menu; tap a link to see its full address, then copy or open it.
 - Older messages in groups and My Cloud, as far back as Zalo keeps them.
 - Older one-to-one messages, restored from a message backup made in Zalo's own app. Backups protected by your Zalo account need no code; a 6-digit PIN or 64-character code is asked for. Their photos are only labelled, and hidden chats are skipped.

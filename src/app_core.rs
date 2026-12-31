@@ -1428,6 +1428,12 @@ async fn run_live(
             if frame.is_receipt {
                 continue;
             }
+            if socket::is_read_command(frame.cmd) && !frame.is_answer {
+                if keep_reads(env, &chat, &frame).map_err(SocketError::Lost)? {
+                    reload_at.get_or_insert(Instant::now() + Duration::from_millis(300));
+                }
+                continue;
+            }
             let mut is_message = socket::is_message_command(frame.cmd);
             log::info!("Pushed command {}, message={is_message}", frame.cmd);
             let one_to_one = socket::is_one_to_one_command(frame.cmd);
@@ -1686,6 +1692,35 @@ fn keep_pushed(
     Ok(history.newest_pushed())
 }
 
+/// Clears the unread marks of what was read on another device. Zalo gets no answer.
+/// Returns whether the inbox has to be shown again.
+fn keep_reads(env: &Env, chat: &mobile::ChatSession, frame: &Frame) -> Result<bool, String> {
+    let Some(reads) = mobile::parse_reads(frame) else {
+        // Not `describe_object`, which shows some values.
+        log::info!("Read elsewhere: command={}, unknown shape {}", frame.cmd, type_description(&frame.body));
+        return Ok(false);
+    };
+    let mut history = lock(&HISTORY);
+    if !is_current_session(env, chat) {
+        return Err("the account changed".to_string());
+    }
+    open_history(&mut history, env, chat.uid)?;
+    let named = reads.len();
+    let (opened, waiting) = (history.opened.clone(), history.reads.clone());
+    history.read_elsewhere(reads);
+    let changed = history.opened != opened;
+    if changed || history.reads != waiting {
+        save_history(env, &history);
+    }
+    log::info!(
+        "Read elsewhere: command={}, type={:?}, conversations={named}, changed={changed}, waiting={}",
+        frame.cmd,
+        mobile::value_to_i64(&frame.body["type"]),
+        history.reads.len()
+    );
+    Ok(changed)
+}
+
 /// How the account protects its backup, as Zalo said at sign-in.
 fn backup_lock(env: &Env) -> Option<i64> {
     let text = read_text(&env.data_dir.join(SESSION_FILE)).ok()??;
@@ -1929,6 +1964,7 @@ async fn finish_load_messages(env: Env) -> Result<(Vec<ChatPreview>, String, boo
             next.note_latest(&latest);
             next.messages = items.iter().flat_map(|item| item.messages.clone()).collect();
             next.start_unread();
+            next.settle_reads();
             if next != *history {
                 *history = next;
                 save_history(&env, &history);

@@ -412,8 +412,8 @@ Nothing here has been tried against Zalo yet. `run_live` in `src/app_core.rs` us
 
 ### Read state and receipts (read from the APK, 2026-12-31)
 
-Research only: zrust sends none of this and reads none of it, and nothing here has been tried
-against Zalo. The requests and field names are from the APK. What Zalo's server does with them is
+zrust sends none of this, also no answer to a push. It only reads commands 135 and 109 to clear its
+own unread marks (`parse_reads` in `src/mobile.rs`), and nothing here has been tried against Zalo. The requests and field names are from the APK. What Zalo's server does with them is
 a guess wherever it says so. All of it goes over the chat socket, as JSON unless noted.
 
 **No separate "I read this" request for the user's own devices was found** in the APK's Java code.
