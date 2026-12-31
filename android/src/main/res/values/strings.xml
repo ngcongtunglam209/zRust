@@ -39,6 +39,18 @@
     <string name="start_over_question">Start over? This ends the security check, and you will have to enter your password again.</string>
     <string name="continue_check">Continue the check</string>
 
+    <!-- Friends -->
+    <string name="new_chat">New chat</string>
+    <string name="open_chat">Open the chat</string>
+    <string name="search_friends">Search friends</string>
+    <string name="loading_friends">Loading friends…</string>
+    <plurals name="friend_count">
+        <item quantity="one">%d friend</item>
+        <item quantity="other">%d friends</item>
+    </plurals>
+    <string name="no_friends">Zalo returned no friends for this account.</string>
+    <string name="no_friend_match">No friend has this name.</string>
+
     <!-- Members -->
     <string name="members">Members</string>
     <string name="loading_members">Loading members…</string>
