@@ -95,6 +95,15 @@
     <string name="log_out_and_delete">Đăng xuất và xóa tin nhắn đã lưu</string>
     <string name="stay_signed_in">Không đăng xuất</string>
 
+    <!-- App lock -->
+    <string name="app_lock">Khóa ứng dụng</string>
+    <string name="lock_on">Khóa zrust</string>
+    <string name="lock_note">Khi bật, zrust hỏi vân tay, khuôn mặt hoặc mã khóa màn hình mỗi khi mở, và hỏi lại nếu bạn rời ứng dụng từ 30 giây. Khóa này ngăn người đang cầm điện thoại đã mở khóa của bạn xem zrust. Nó không mã hóa tin nhắn hay phiên đăng nhập. Bạn sẽ không chụp được màn hình zrust. Thông báo vẫn có thể hiện tin nhắn và cho trả lời, trừ khi bạn ẩn người gửi và nội dung.</string>
+    <string name="no_screen_lock">Điện thoại này chưa có khóa màn hình nên không thể xác nhận đó là bạn. Hãy đặt mã PIN, hình vẽ hoặc mật khẩu trong phần cài đặt của điện thoại, rồi thử lại ở đây.</string>
+    <string name="lock_check">Xác nhận đó là bạn</string>
+    <string name="locked">zrust đang khóa</string>
+    <string name="unlock">Mở khóa</string>
+
     <!-- Updates -->
     <string name="version">zrust %s</string>
     <string name="update_note">zrust chỉ tìm phiên bản mới trên GitHub khi bạn chạm nút này. Khi đó GitHub thấy địa chỉ IP của bạn.</string>

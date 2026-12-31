@@ -406,7 +406,7 @@ fun NotifySettings(state: AppState) {
 
 /** A switch with its name and an explanation, which TalkBack reads as one. */
 @Composable
-private fun Setting(name: String, note: String, on: Boolean, onChange: (Boolean) -> Unit) {
+fun Setting(name: String, note: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = onChange),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

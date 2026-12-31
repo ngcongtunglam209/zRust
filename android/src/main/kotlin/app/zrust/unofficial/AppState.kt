@@ -10,7 +10,12 @@ enum class Screen { INBOX, THREAD, MEMBERS, SETTINGS, PROFILE, FRIENDS }
  * What the screens show. It lives as long as the process, because the core cannot be asked for its
  * state again, and an activity can come and go. Use it on the main thread only.
  */
-class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = null) {
+class AppState(
+    val core: Core,
+    notifier: Notifier? = null,
+    updater: Updater? = null,
+    val lock: LockState = LockState(),
+) {
     /** The storage could not be used, so nothing else works. */
     var startFailed by mutableStateOf(false)
         private set
@@ -91,12 +96,13 @@ class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = n
 
     fun setVisible(on: Boolean) {
         visible = on
+        if (on) lock.returned() else lock.left()
         core.setVisible(on)
         if (on) notify.refresh(account != null)
     }
 
     /** The user sees new messages of this conversation without a notification. */
-    private fun isOnScreen(id: Long) = visible && when (screen) {
+    private fun isOnScreen(id: Long) = visible && !lock.locked && when (screen) {
         Screen.INBOX -> true
         Screen.THREAD, Screen.MEMBERS -> chat.open?.id == id
         Screen.SETTINGS, Screen.FRIENDS -> false
