@@ -164,6 +164,8 @@ private const val WAITING_ID = 1
 private const val MESSAGE_ID = 2 // with the conversation as its tag
 private const val NOT_SENT_ID = 3 // the same
 private const val SESSION_OVER_ID = 4
+private const val CALLS = "calls"
+private const val CALL_ID = 5
 private const val REPLY = "reply"
 private const val IS_GROUP = "is_group"
 private const val TITLE = "title"
@@ -202,6 +204,18 @@ class Notifier(private val context: Context) {
     fun startWaiting(service: Service) {
         service.startForeground(WAITING_ID, waiting())
         isWaiting = true
+    }
+
+    /** Shows that a call is going on, without saying with whom. Throws if Android does not allow it now. */
+    fun startCall(service: Service, hangUp: Intent) {
+        val end = PendingIntent.getService(context, 0, hangUp, PendingIntent.FLAG_IMMUTABLE)
+        val notice = builder(CALLS, R.string.calls, NotificationManager.IMPORTANCE_LOW)
+            .setContentTitle(context.getString(R.string.call_going_on))
+            .setCategory(Notification.CATEGORY_CALL)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.call_hang_up), end).build())
+            .build()
+        service.startForeground(CALL_ID, notice)
     }
 
     fun stoppedWaiting() {

@@ -166,7 +166,7 @@ private fun ChatTitle(state: AppState, thread: Conversation) {
             }
         }
         if (HAS_CALLS && !thread.isGroup && thread.title != UNKNOWN_CONTACT) {
-            IconButton({ state.calls.start(thread.id) }, Modifier.size(48.dp)) {
+            IconButton(askMicrophone { state.calls.start(thread.id, allowed = it) }, Modifier.size(48.dp)) {
                 Icon(Symbols.call, stringResource(R.string.call_start))
             }
         }

@@ -19,6 +19,7 @@ interface Core {
     /** The chat connection is open only while the app is visible, or stays connected. */
     fun setVisible(visible: Boolean)
     fun setStayConnected(on: Boolean)
+    fun setInCall(on: Boolean)
 
     fun signIn(phone: String, password: String)
     fun toggleChoice(index: Int)
@@ -58,6 +59,10 @@ interface Core {
 
     /** Off until this turns it on. A phone that takes calls rings for the caller. */
     fun setTakesCalls(on: Boolean)
+
+    // For the threads of the microphone and the earpiece: 20 ms each. `false` while no call is active.
+    fun speak(frame: ShortArray): Boolean
+    fun listen(frame: ShortArray): Boolean
 
     // `false` means refused, and then no event follows.
     fun loadMembers(groupId: Long): Boolean

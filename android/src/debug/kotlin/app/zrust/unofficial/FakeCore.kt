@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 fun createCore(): Core = FakeCore()
 
-/** Only made-up calls here. The release build has none until they have sound. */
+/** Only made-up calls here, and silent ones. The release build has none until their sound was heard. */
 const val HAS_CALLS = true
 
 private var updateFailed = false
@@ -245,6 +245,13 @@ class FakeCore : Core {
         call = next.takeUnless { step.isOver }
         emit(next)
     }
+
+    override fun setInCall(on: Boolean) {}
+
+    // No sound: the microphone is asked for, but never used.
+    override fun speak(frame: ShortArray) = false
+
+    override fun listen(frame: ShortArray) = false
 
     override fun loadMembers(groupId: Long): Boolean {
         emit(Event.Busy(true))

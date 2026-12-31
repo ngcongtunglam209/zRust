@@ -15,6 +15,7 @@ class AppState(
     notifier: Notifier? = null,
     updater: Updater? = null,
     val lock: LockState = LockState(),
+    phone: CallPhone? = null,
 ) {
     /** The storage could not be used, so nothing else works. */
     var startFailed by mutableStateOf(false)
@@ -48,7 +49,7 @@ class AppState(
     val attach = AttachState()
     val downloads = DownloadState(core)
     val stickers = StickerState(core)
-    val calls = CallState(core)
+    val calls = CallState(core, phone)
     val notify = NotifyState(notifier)
     val update = UpdateState(updater)
     private var visible = false

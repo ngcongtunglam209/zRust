@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <!-- Voice calls: the user is asked when they start or accept one, and only an active call listens. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Lets a call go on while the app is not on screen, with a notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Switches the phone to call sound, and between the earpiece and the loudspeaker. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- The app lock, only after the user turns it on. Android does the check and tells zrust only the result. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Updates from GitHub, only when the user asks for one. Android asks again before it installs. -->
@@ -31,6 +37,10 @@
             android:name=".WaitService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <service
+            android:name=".CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <receiver
             android:name=".ReplyReceiver"
             android:exported="false" />

@@ -70,6 +70,9 @@ object Symbols {
     val forward = symbol("M 9 5.5 L 15.5 12 L 9 18.5")
     val search = symbol("M 10.5 17 A 6.5 6.5 0 1 0 10.5 4 A 6.5 6.5 0 1 0 10.5 17 M 15.5 15.5 L 20.5 20.5")
     val call = symbol("M 6 3.5 L 9.5 3.5 L 11 8.5 L 8.5 10 A 12 12 0 0 0 14 15.5 L 15.5 13 L 20.5 14.5 L 20.5 18 A 2.5 2.5 0 0 1 18 20.5 A 14.5 14.5 0 0 1 3.5 6 A 2.5 2.5 0 0 1 6 3.5 Z")
+    val microphone = symbol("M 9 6 A 3 3 0 0 1 15 6 L 15 11 A 3 3 0 0 1 9 11 Z M 5.5 11 A 6.5 6.5 0 0 0 18.5 11 M 12 17.5 L 12 21")
+    val microphoneOff = symbol("M 9 6 A 3 3 0 0 1 15 6 L 15 11 A 3 3 0 0 1 9 11 Z M 5.5 11 A 6.5 6.5 0 0 0 18.5 11 M 12 17.5 L 12 21 M 3 3 L 21 21")
+    val loudspeaker = symbol("M 4 9.5 L 7.5 9.5 L 12 5 L 12 19 L 7.5 14.5 L 4 14.5 Z M 15 9 A 4 4 0 0 1 15 15 M 17.5 6 A 8.5 8.5 0 0 1 17.5 18")
     val send = symbol("M 3.5 11 L 20.5 3.5 L 13 20.5 L 10.5 13.5 Z M 10.5 13.5 L 20.5 3.5")
     val back = symbol("M 20 12 L 5 12 M 11 6 L 5 12 L 11 18")
 
