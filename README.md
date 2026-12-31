@@ -192,7 +192,7 @@ If an ad blocker blocks `centralized.zaloapp.com`, sign-in stops before the pass
 
 ## Tested on
 
-One phone, a Samsung SM-G998U with Android 15, and one real account. On it, sign-in with the friend check, the inbox, live one-to-one messages, sending to a one-to-one chat and a group, photos, stickers and an older group page have worked. That was with the earlier Slint interface on the same Rust core; of the Kotlin interface, only opening it with a saved session and sending a small file to My Cloud have been tried on a phone.
+One phone, a Samsung SM-G998U with Android 15, and one real account. On it, sign-in with the friend check, the inbox, live one-to-one messages, sending to a one-to-one chat and a group, photos, stickers and an older group page have worked. That was with the earlier Slint interface on the same Rust core. With the Kotlin interface, the one that is released, these have worked on that phone: opening with a saved session, signing in again, text, notifications with a quick reply, a muted group staying silent, sending a small file to My Cloud, and noticing that Zalo ended the session.
 
 Not yet seen on a real account: the security question, the captcha, and a group message arriving live.
 
