@@ -102,6 +102,14 @@ The UI calls `Core::send_text`, which calls `deliver`: it hands the message and 
 - The message being sent has a bubble labelled "Sending...". It is not in `HISTORY`, so `Flags::sending_in` adds it again to every `Inbox` and `Older` event. If the message fails, the bubble goes and the text returns to the draft.
 - Never send a test message without the user choosing the chat.
 
+### Recalling (`Core::recall` + `History::recall`)
+
+Untried against Zalo; APK_ANALYSIS.md has the commands (114 and 204).
+
+- Only a clear yes from Zalo counts as recalled; never retry. It shares the one-at-a-time gate with sending.
+- Every new way into `HISTORY` must call `hide_recalled`, and every new content field of `ChatMessage` must be cleared there.
+- Delete-for-me (118/205) is not implemented: one wrong field deletes for everyone or the whole conversation. The deletion of a whole conversation that Zalo pushes is ignored.
+
 ### Sending stickers (`sticker_packs`, `sticker_pack`, `send_sticker` in `src/app_core.rs`)
 
 Pack requests go over the chat socket through `ask`; a sticker goes through `deliver` like text. Their screen is `Stickers.kt`, `load_sticker_pack` refuses a pack that was not in Zalo's last list, and nothing has been tried against Zalo; APK_ANALYSIS.md says which parts are unproven.
