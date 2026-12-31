@@ -65,6 +65,24 @@
     <string name="log_out_and_delete">Log out and delete saved messages</string>
     <string name="stay_signed_in">Stay signed in</string>
 
+    <!-- Updates -->
+    <string name="version">zrust %s</string>
+    <string name="update_note">zrust looks for a new version on GitHub only when you tap this. GitHub then sees your IP address.</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="up_to_date">This is the newest version.</string>
+    <string name="no_release">zrust has no release on GitHub yet.</string>
+    <string name="check_failed">zrust could not read the releases on GitHub. Try again later.</string>
+    <string name="new_version">Version %s is available:</string>
+    <string name="download_update">Download and install (%.1f MB)</string>
+    <string name="downloading">Downloading… %d%%</string>
+    <string name="download_failed">The download failed or was damaged, and was deleted. Nothing was installed.</string>
+    <string name="download_cancelled">Download cancelled. Nothing was installed.</string>
+    <string name="allow_install">Allow zrust to install apps in the phone\'s settings, then tap the button again.</string>
+    <string name="confirm_install">Android now asks whether to install it.</string>
+    <string name="not_installed">Not installed. You keep the version you have.</string>
+    <string name="other_key">Android refused this update: it is signed with another key than the zrust on this phone. You keep the version you have. Changing to the new key means removing zrust first, which deletes its sign-in and saved messages.</string>
+    <string name="install_failed">Android did not install the update. You keep the version you have.</string>
+
     <!-- Notifications -->
     <string name="notify_on">Notify me of new messages</string>
     <string name="notify_note">zrust then stays connected in the background. This uses more battery, shows a permanent notice, and friends may see you as online all day.</string>

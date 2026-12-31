@@ -10,7 +10,7 @@ enum class Screen { INBOX, THREAD, MEMBERS, ACCOUNT }
  * What the screens show. It lives as long as the process, because the core cannot be asked for its
  * state again, and an activity can come and go. Use it on the main thread only.
  */
-class AppState(val core: Core, notifier: Notifier? = null) {
+class AppState(val core: Core, notifier: Notifier? = null, updater: Updater? = null) {
     /** The storage could not be used, so nothing else works. */
     var startFailed by mutableStateOf(false)
         private set
@@ -38,6 +38,7 @@ class AppState(val core: Core, notifier: Notifier? = null) {
     val attach = AttachState()
     val stickers = StickerState(core)
     val notify = NotifyState(notifier)
+    val update = UpdateState(updater)
     private var visible = false
 
     /** `post` must run its argument later, on the main thread, in order. */
