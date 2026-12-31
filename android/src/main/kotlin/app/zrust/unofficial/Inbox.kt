@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -123,11 +124,6 @@ fun InboxScreen(state: AppState) {
                 Icon(Symbols.settings, stringResource(R.string.settings))
             }
         }
-        Text(
-            stringResource(R.string.signed_in_as, state.account.orEmpty()),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 14.sp,
-        )
         val canRefresh = inbox.liveDown || inbox.loadFailed
         if (state.status.isNotEmpty() || canRefresh) {
             Row(
@@ -164,25 +160,34 @@ fun InboxScreen(state: AppState) {
         if (shown.isEmpty() && inbox.conversations.isNotEmpty()) {
             Text(stringResource(R.string.no_match))
         }
+        // Messages come without the picture of a person, so it shows only once the friends list is held.
+        val friends = state.friends.list
+        val faces = remember(friends) { friends.orEmpty().associate { it.id to it.avatar } }
         LazyColumn(
             state = list,
             // Rows pass behind the navigation bar, and the last one stops above it or the keyboard.
             contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues(),
         ) {
             items(shown, key = { "${it.isGroup} ${it.id}" }) {
-                ConversationRow(it, now) { state.openThread(it) }
+                val avatar = if (it.isGroup) it.avatar else faces[it.id].orEmpty()
+                // Not for the rows that only pass by.
+                ConversationRow(it, now, loaded(state.pictures, avatar, afterMs = 300)) { state.openThread(it) }
             }
         }
     }
 }
 
-/** TalkBack reads a row as one button: title, unread, last message, time. */
+/** TalkBack reads a row as one button: title, muted, unread, last message, time. */
 @Composable
-private fun ConversationRow(item: Conversation, now: ZonedDateTime, onClick: () -> Unit) {
+private fun ConversationRow(item: Conversation, now: ZonedDateTime, picture: ImageBitmap?, onClick: () -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val time = timeLabel(item.lastTsMs, now, stringResource(R.string.yesterday))
     val spoken = listOfNotNull(
-        item.title, if (item.unread) stringResource(R.string.unread) else null, item.preview, time,
+        item.title,
+        if (item.muted) stringResource(R.string.muted) else null,
+        if (item.unread) stringResource(R.string.unread) else null,
+        item.preview,
+        time,
     ).joinToString()
     Column(
         Modifier
@@ -201,6 +206,7 @@ private fun ConversationRow(item: Conversation, now: ZonedDateTime, onClick: () 
                     item.loadsOlder -> Symbols.myCloud // of the chats that are not groups, only My Cloud does
                     else -> null
                 },
+                picture,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
@@ -215,6 +221,7 @@ private fun ConversationRow(item: Conversation, now: ZonedDateTime, onClick: () 
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (item.muted) Icon(Symbols.muted, contentDescription = null, Modifier.size(16.dp), tint = quiet)
                     if (item.unread) {
                         Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                     }

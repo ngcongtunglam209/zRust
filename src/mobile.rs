@@ -130,6 +130,8 @@ pub struct ChatSession {
 pub struct GroupInfo {
     pub id: i64,
     pub name: String,
+    /// Address on a Zalo host, or empty.
+    pub avatar: String,
 }
 
 #[derive(Clone, Debug)]
@@ -303,6 +305,8 @@ pub struct OlderPage {
 #[derive(Clone, Debug)]
 pub struct ChatPreview {
     pub title: String,
+    /// Only for groups: messages do not carry the picture of a person.
+    pub avatar: String,
     pub preview: String,
     pub last_ts_ms: i64,
     pub thread_id: i64,
@@ -1687,15 +1691,18 @@ pub fn parse_friends(data: &Value, own_id: i64) -> Option<Vec<Friend>> {
 /// For the log: how many friends, and the fields of the first one, but no values.
 fn friends_shape(data: &Value) -> String {
     let entries = friend_entries(data);
-    let first = entries.map_or(Some(data), |entries| entries.first());
-    // A key that is a number could be an ID.
-    let keys: Vec<_> = first
+    let keys = field_names(entries.map_or(Some(data), |entries| entries.first()));
+    format!("Friends answer: count={:?} keys={keys:?}", entries.map(Vec::len))
+}
+
+/// For the log. A key that is a number could be an ID, so it is left out.
+fn field_names(entry: Option<&Value>) -> Vec<&String> {
+    entry
         .and_then(Value::as_object)
         .into_iter()
-        .flat_map(|first| first.keys())
+        .flat_map(|entry| entry.keys())
         .filter(|key| key.parse::<i64>().is_err())
-        .collect();
-    format!("Friends answer: count={:?} keys={keys:?}", entries.map(Vec::len))
+        .collect()
 }
 
 /// `None` without a name, as every account has one.
@@ -1899,14 +1906,25 @@ fn parse_group_infos(data: &Value) -> Vec<GroupInfo> {
             raw.push(data);
         }
     }
-    raw.into_iter()
+    let groups: Vec<_> = raw
+        .iter()
         .filter_map(|item| {
             let id = i64_field(item, &["groupId", "group_id", "grid", "id"])?;
             let name = text_field(item, &["name", "groupName", "displayName"])
                 .unwrap_or_else(|| UNNAMED_GROUP.to_string());
-            (id > 0).then_some(GroupInfo { id, name })
+            // Not seen yet which of these Zalo sends; the log line below tells if it is none.
+            let avatar = ["avt", "avatar", "fullAvt"]
+                .map(|key| zalo_picture(&text_field(item, &[key]).unwrap_or_default()))
+                .into_iter()
+                .find(|link| !link.is_empty())
+                .unwrap_or_default();
+            (id > 0).then_some(GroupInfo { id, name, avatar })
         })
-        .collect()
+        .collect();
+    if !groups.is_empty() && groups.iter().all(|group| group.avatar.is_empty()) {
+        log::info!("No group has a picture. Fields: {:?}", field_names(raw.first().copied()));
+    }
+    groups
 }
 
 fn parse_group_members(data: &Value, self_uid: i64) -> Option<GroupMembers> {
@@ -2898,8 +2916,7 @@ pub fn build_chat_previews(
     groups: &[GroupInfo],
     limit: usize,
 ) -> Vec<ChatPreview> {
-    let group_names: HashMap<i64, String> =
-        groups.iter().map(|group| (group.id, group.name.clone())).collect();
+    let groups: HashMap<i64, &GroupInfo> = groups.iter().map(|group| (group.id, group)).collect();
     let mut by_thread: HashMap<i64, Vec<ChatMessage>> = HashMap::new();
     for message in messages {
         by_thread.entry(message.thread_id).or_default().push(message);
@@ -2922,11 +2939,9 @@ pub fn build_chat_previews(
         let Some(last) = messages.last() else {
             continue;
         };
+        let group = groups.get(&thread_id).filter(|_| last.is_group);
         let title = if last.is_group {
-            group_names
-                .get(&thread_id)
-                .cloned()
-                .unwrap_or_else(|| UNNAMED_GROUP.to_string())
+            group.map_or_else(|| UNNAMED_GROUP.to_string(), |group| group.name.clone())
         } else {
             messages
                 .iter()
@@ -2937,6 +2952,7 @@ pub fn build_chat_previews(
         };
         previews.push(ChatPreview {
             title,
+            avatar: group.map(|group| group.avatar.clone()).unwrap_or_default(),
             preview: chat_preview_text(last),
             last_ts_ms: last.ts_ms,
             thread_id,
@@ -3419,6 +3435,7 @@ mod tests {
             &[GroupInfo {
                 id: 900,
                 name: "Team".to_string(),
+                avatar: "https://s120-ava-grp-talk.zadn.vn/a.jpg".to_string(),
             }],
             50,
         );
@@ -3428,6 +3445,7 @@ mod tests {
             .find(|preview| preview.thread_id == 200)
             .unwrap();
         assert_eq!(direct.title, "An");
+        assert_eq!(direct.avatar, "");
         assert_eq!(direct.preview, "my reply");
         let texts: Vec<String> = direct.messages.iter().map(chat_message_text).collect();
         assert_eq!(texts, ["hello", "my reply"]);
@@ -3436,7 +3454,19 @@ mod tests {
             .find(|preview| preview.thread_id == 900)
             .unwrap();
         assert_eq!(group.title, "Team");
+        assert_eq!(group.avatar, "https://s120-ava-grp-talk.zadn.vn/a.jpg");
         assert_eq!(group.preview, "group hello");
+    }
+
+    #[test]
+    fn group_pictures_come_only_from_zalo() {
+        let groups = parse_group_infos(&json!([
+            { "groupId": 1, "name": "A", "avt": "", "fullAvt": "http://s120-ava-grp-talk.zadn.vn/a.jpg" },
+            { "groupId": 2, "name": "B", "avatar": "https://example.com/b.jpg" },
+            { "groupId": 3, "name": "C", "avt": null },
+        ]));
+        let avatars: Vec<_> = groups.iter().map(|group| group.avatar.as_str()).collect();
+        assert_eq!(avatars, ["https://s120-ava-grp-talk.zadn.vn/a.jpg", "", ""]);
     }
 
     #[test]

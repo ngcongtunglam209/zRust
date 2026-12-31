@@ -132,6 +132,8 @@ data class Conversation(
     val muted: Boolean,
     /** Oldest first. */
     val messages: List<Message>,
+    /** Only for groups, and empty if there is none. */
+    val avatar: String = "",
 )
 
 data class Message(
@@ -298,6 +300,7 @@ private fun conversation(json: JSONObject) = Conversation(
     loadsOlder = json.getBoolean("loads_older"),
     muted = json.getBoolean("muted"),
     messages = json.getJSONArray("messages").objects(::message),
+    avatar = json.getString("avatar"),
 )
 
 private fun message(json: JSONObject) = Message(

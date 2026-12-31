@@ -136,6 +136,10 @@ session:
 - `GET https://group.api.zaloapp.com/group/list`
 - `GET https://tapi.api.zaloapp.com/api/contact/getProfile`
 
+`/group/list` is asked with `avatar_size` 120. Not seen yet: the field of the group's picture. zrust
+tries `avt`, `avatar` and `fullAvt`; if no group has one, the log line `No group has a picture` names
+the fields that came, without values.
+
 The last one also fills the profile screen. The official app reads profiles
 over the socket instead (command 151, sub-command 4). The field names are those of the APK's
 `ContactProfile` and of ZolaKit's recorded answer: `dpn` (name), `uname` or `usr`, `stt`

@@ -6,6 +6,7 @@
     <string name="no_match">Không có cuộc trò chuyện nào có tên này.</string>
     <string name="loading">Đang tải cuộc trò chuyện</string>
     <string name="unread">chưa đọc</string>
+    <string name="muted">đã tắt thông báo</string>
     <string name="yesterday">Hôm qua</string>
     <string name="settings">Cài đặt</string>
     <string name="refresh">Tải lại</string>

@@ -180,6 +180,7 @@ mod tests {
             id: 9_007_199_254_740_993, // does not fit a double
             is_group: true,
             title: "Nhóm thử 👋🏽".to_string(),
+            avatar: "https://example.com/g.jpg".to_string(),
             preview: "Dòng 1\nDòng 2".to_string(),
             last_ts_ms: 1_900_000_000_123,
             unread: true,

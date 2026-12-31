@@ -57,6 +57,7 @@ fun madeUpConversations(now: ZonedDateTime): List<Conversation> = List(200) { i 
             val file = if (number == FILES_CHAT) FILES.getOrNull(38 - row) else null
             if (file == null) message else message.copy(text = if (file.video) "[Video]" else "[File]", link = "", picture = "", file = file)
         },
+        avatar = if (isGroup && number % 2 == 0) "made-up:avatar/$number" else "",
     )
 }
 

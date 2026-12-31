@@ -34,6 +34,7 @@ class EventTest {
             loadsOlder = true,
             muted = true,
             messages = listOf(hello, sending, hello.copy(id = 6, text = "[File]", file = file, canRecall = false, canReply = false, quote = quote, reactions = listOf(Reaction("❤️", 2, mine = true)))),
+            avatar = "https://example.com/g.jpg",
         )
         assertEquals(listOf(Event.Inbox(listOf(conversation))), all<Event.Inbox>())
         assertEquals(listOf(Event.Sending(7, sending)), all<Event.Sending>())

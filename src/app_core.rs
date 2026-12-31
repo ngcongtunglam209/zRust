@@ -304,6 +304,8 @@ pub struct Conversation {
     pub id: i64,
     pub is_group: bool,
     pub title: String,
+    /// Address of the group's picture, or empty.
+    pub avatar: String,
     pub preview: String,
     pub last_ts_ms: i64,
     pub unread: bool,
@@ -1253,6 +1255,7 @@ fn conversations(items: Vec<ChatPreview>) -> Vec<Conversation> {
             last_ts_ms: item.last_ts_ms,
             messages: message_rows(&history, &item.messages),
             title: item.title,
+            avatar: item.avatar,
             preview: item.preview,
         })
         .collect()
@@ -2930,6 +2933,7 @@ mod tests {
         flags.sending = Some((7, Message { text: "again".to_string(), ..sent }));
         let preview = |thread_id| ChatPreview {
             title: String::new(),
+            avatar: String::new(),
             preview: String::new(),
             last_ts_ms: 0,
             thread_id,
@@ -3178,6 +3182,7 @@ mod tests {
                 id,
                 is_group,
                 title: String::new(),
+                avatar: String::new(),
                 preview: String::new(),
                 last_ts_ms: 0,
                 unread: true,
