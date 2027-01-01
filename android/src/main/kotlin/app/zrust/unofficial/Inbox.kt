@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -149,7 +150,7 @@ fun InboxScreen(state: AppState) {
         if (shown.isEmpty() && inbox.conversations.isNotEmpty()) {
             Text(stringResource(R.string.no_match), Modifier.padding(horizontal = 16.dp))
         }
-        LazyColumn(state = list) {
+        LazyColumn(state = list, contentPadding = PaddingValues(top = 4.dp)) {
             items(shown, key = { "${it.isGroup} ${it.id}" }) {
                 ConversationRow(it, now, state)
             }

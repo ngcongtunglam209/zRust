@@ -1,7 +1,9 @@
 package app.zrust.unofficial
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,8 +14,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -31,6 +33,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -77,35 +80,65 @@ fun FriendsScreen(state: AppState) {
     val friends = state.friends
     val all = friends.list.orEmpty()
     val error = friends.error
+    val tg = LocalTelegram.current
     var search by rememberSaveable { mutableStateOf("") }
     val list = rememberLazyListState()
     val shown = remember(all, search) { all.filter { titleMatches(it.name, search) } }
-    Column(
-        Modifier.screenPadding().padding(start = 16.dp, top = 8.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (all.isNotEmpty()) {
-            SearchField(search, stringResource(R.string.search_friends)) {
-                search = it
-                list.requestScrollToItem(0)
+    Column {
+        // Telegram iOS Contacts header
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(tg.headerBg)
+                .screenPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.fillMaxWidth()) {
+                Text(
+                    stringResource(R.string.tab_contacts),
+                    Modifier.align(Alignment.Center),
+                    color = tg.headerFg,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(
+                    friends::load,
+                    Modifier.align(Alignment.CenterEnd),
+                    enabled = !friends.loading,
+                ) {
+                    Text(
+                        stringResource(if (error != null) R.string.load_again else R.string.refresh),
+                        color = tg.headerAccent,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            if (all.isNotEmpty()) {
+                SearchField(search, stringResource(R.string.search_friends)) {
+                    search = it
+                    list.requestScrollToItem(0)
+                }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                when {
-                    friends.loading -> stringResource(R.string.loading_friends)
-                    error != null -> error
-                    all.isEmpty() -> stringResource(R.string.no_friends)
-                    shown.isEmpty() -> stringResource(R.string.no_friend_match)
-                    else -> pluralStringResource(R.plurals.friend_count, shown.size, shown.size)
-                },
-                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                color = MaterialTheme.colorScheme.run { if (error != null) this.error else onSurfaceVariant },
-            )
-            OutlinedButton(friends::load, enabled = !friends.loading) {
-                Text(stringResource(if (error != null) R.string.load_again else R.string.refresh))
-            }
-        }
+        HorizontalDivider(thickness = 0.5.dp, color = tg.divider)
+        Text(
+            when {
+                friends.loading -> stringResource(R.string.loading_friends)
+                error != null -> error
+                all.isEmpty() -> stringResource(R.string.no_friends)
+                shown.isEmpty() -> stringResource(R.string.no_friend_match)
+                else -> pluralStringResource(R.plurals.friend_count, shown.size, shown.size).uppercase()
+            },
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.run { if (error != null) this.error else onSurfaceVariant },
+        )
         LazyColumn(state = list) {
             items(shown, key = { it.id }) { friend ->
                 FriendRow(friend, state.pictures) { state.openFriend(friend) }
@@ -117,20 +150,21 @@ fun FriendsScreen(state: AppState) {
 /** TalkBack reads a row as one button with the friend's name. */
 @Composable
 private fun FriendRow(friend: Friend, pictures: PictureState, onClick: () -> Unit) {
+    val tg = LocalTelegram.current
     Column(
         Modifier
             .clickable(onClickLabel = stringResource(R.string.open_chat), role = Role.Button, onClick = onClick)
             .clearAndSetSemantics { contentDescription = friend.name },
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Not for the rows that only pass by.
-            Avatar(friend.name, picture = loaded(pictures, friend.avatar, afterMs = 300))
-            Text(friend.name, Modifier.weight(1f), fontSize = 17.sp)
+            Avatar(friend.name, picture = loaded(pictures, friend.avatar, afterMs = 300), size = 44.dp)
+            Text(friend.name, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
         }
-        HorizontalDivider()
+        HorizontalDivider(Modifier.padding(start = 70.dp), thickness = 0.5.dp, color = tg.divider)
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
@@ -14,15 +15,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,14 +106,33 @@ class ProfileState(private val core: Core) {
 fun ProfileScreen(state: AppState) {
     val profile = state.profile.profile
     val error = state.profile.error
-    Column(Modifier.screenPadding().padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
-        TitleBar(stringResource(R.string.profile), state::back)
+    val tg = LocalTelegram.current
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().background(colors.surfaceContainer)) {
+        // Telegram iOS navigation bar
+        Column(Modifier.fillMaxWidth().background(tg.headerBg)) {
+            Box(
+                Modifier.fillMaxWidth().screenPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+            ) {
+                CompositionLocalProvider(LocalContentColor provides tg.headerAccent) {
+                    BackButton(state::back)
+                }
+                Text(
+                    stringResource(R.string.profile),
+                    Modifier.align(Alignment.Center).semantics { heading() },
+                    color = tg.headerFg,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = tg.divider)
+        }
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                .padding(vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -116,9 +140,9 @@ fun ProfileScreen(state: AppState) {
             Text(
                 profile?.name ?: state.profile.title,
                 Modifier.semantics { heading() },
-                fontSize = 22.sp,
-                lineHeight = 28.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 24.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
             when {
@@ -126,14 +150,14 @@ fun ProfileScreen(state: AppState) {
                     Text(
                         error,
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        color = MaterialTheme.colorScheme.error,
+                        color = colors.error,
                     )
                     WideButton(stringResource(R.string.load_again), state.profile::retry)
                 }
                 profile == null -> Text(
                     stringResource(R.string.loading_profile),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                 )
                 else -> Details(profile)
             }
@@ -187,16 +211,33 @@ fun loaded(pictures: PictureState, url: String, afterMs: Long = 0): ImageBitmap?
 
 @Composable
 private fun Details(profile: Profile) {
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    if (profile.username.isNotEmpty()) Text("@${profile.username}", color = quiet)
+    val colors = MaterialTheme.colorScheme
+    val quiet = colors.onSurfaceVariant
+    val tg = LocalTelegram.current
+    if (profile.username.isNotEmpty()) {
+        Surface(shape = RoundedCornerShape(16.dp), color = colors.surface) {
+            Text(
+                "@${profile.username}",
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                color = colors.primary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
     if (profile.official || profile.business) {
         Text(
             stringResource(if (profile.official) R.string.official_account else R.string.business_account),
-            color = MaterialTheme.colorScheme.primary,
+            color = colors.primary,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
         )
     }
-    if (profile.bio.isNotEmpty()) Text(profile.bio, textAlign = TextAlign.Center)
+    if (profile.bio.isNotEmpty()) {
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = colors.surface) {
+            Text(profile.bio, Modifier.padding(14.dp), fontSize = 15.sp, textAlign = TextAlign.Center)
+        }
+    }
     val rows = listOf(
         R.string.gender to when (profile.gender) {
             "Male" -> stringResource(R.string.male)
@@ -206,12 +247,28 @@ private fun Details(profile: Profile) {
         R.string.birthday to profile.birthday,
         R.string.phone_number to profile.phone,
     ).filter { (_, value) -> value.isNotEmpty() }
-    if (rows.isEmpty()) Text(stringResource(R.string.nothing_shared), color = quiet, textAlign = TextAlign.Center)
-    for ((name, value) in rows) {
-        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
-            Text(stringResource(name), color = quiet, fontSize = 14.sp)
-            Text(value, Modifier.padding(bottom = 12.dp), fontSize = 17.sp)
-            HorizontalDivider()
+    if (rows.isEmpty()) {
+        Text(stringResource(R.string.nothing_shared), color = quiet, textAlign = TextAlign.Center)
+    } else {
+        // iOS Grouped Inset Card
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = colors.surface) {
+            Column {
+                rows.forEachIndexed { index, (name, value) ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .semantics(mergeDescendants = true) {},
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(stringResource(name), color = quiet, fontSize = 13.sp)
+                        Text(value, color = colors.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    }
+                    if (index < rows.lastIndex) {
+                        HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = tg.divider)
+                    }
+                }
+            }
         }
     }
 }
