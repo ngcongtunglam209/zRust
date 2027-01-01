@@ -2802,6 +2802,7 @@ fn read_chat_item(
         .or_else(|| map_text(item_object, &["fromD", "dName"]))
         .unwrap_or_default();
     let is_self = from_uid > 0 && from_uid == self_uid;
+    let call = attachments().find_map(|content| call_label(&kind, content, is_self));
     let is_group = group_ids.contains(&to_id)
         || value_to_i64(inner.get("isGroup").unwrap_or(&Value::Null)).unwrap_or(0) == 1
         || item_object
@@ -2828,7 +2829,7 @@ fn read_chat_item(
         is_self,
         ts_ms,
         sender_name: shown_name(&sender_name),
-        text,
+        text: call.map_or(text, str::to_string),
         kind,
         picture,
         file,
@@ -2836,6 +2837,20 @@ fn read_chat_item(
         quote: quote.and_then(|quote| parse_quote(quote, self_uid)),
         card,
     })
+}
+
+/// The text for what Zalo leaves in the conversation after a call, or `None` for any other message.
+fn call_label(kind: &str, content: &Value, is_self: bool) -> Option<&'static str> {
+    if !kind.eq_ignore_ascii_case("chat.recommended") {
+        return None;
+    }
+    match json_object(content)?.get("action")?.as_str()? {
+        "recommened.misscall" if is_self => Some("[Call not answered]"),
+        "recommened.misscall" => Some("[Missed call]"),
+        "recommened.calltime" => Some("[Call]"),
+        "recommened.groupcall" => Some("[Group call]"),
+        _ => None,
+    }
 }
 
 /// The parts of a card in `content`, an object, a list or its JSON text. None for other kinds of message.
@@ -3161,6 +3176,10 @@ pub fn chat_message_text(message: &ChatMessage) -> String {
         return lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
     }
     let text = message.text.trim();
+    // Saved by a version that did not know calls.
+    if let Some(call) = call_label(&message.kind, &Value::from(text), message.is_self) {
+        return call.to_string();
+    }
     let kind = message.kind.to_ascii_lowercase();
     // Attachments can carry their metadata as a JSON string in the text field.
     if !text.is_empty() && (kind == "webchat" || !text.starts_with('{')) {
@@ -3984,6 +4003,18 @@ mod tests {
         // A contact, whose phone number must not get out.
         let person = json!({"action": "recommened.user", "title": "Bạn", "description": "{\"phone\":\"0900\"}"});
         assert_eq!(chat_message_text(&read("chat.recommended", person)), "[Attachment]");
+
+        for (action, label) in [("misscall", "[Missed call]"), ("calltime", "[Call]"), ("groupcall", "[Group call]")] {
+            let call = json!({"action": format!("recommened.{action}"), "title": "", "description": "", "params": "{}"});
+            assert_eq!(chat_message_text(&read("chat.recommended", Value::from(call.to_string()))), label);
+            // As on the chat socket.
+            let pushed = json!({"text": {"type": "chat.recommended", "data": {"fromU": 42, "to": 7, "id": 5, "ts": 1, "msg": "", "attach": call}}});
+            let own = parse_chat_item(&pushed, 42, &HashSet::new(), &[]).unwrap();
+            assert_eq!(chat_message_text(&own), label.replace("[Missed call]", "[Call not answered]"));
+            let theirs = parse_chat_item(&pushed, 7, &HashSet::new(), &[]).unwrap();
+            assert_eq!(chat_message_text(&theirs), label);
+            assert_eq!(chat_message_text(&ChatMessage { text: call.to_string(), ..theirs }), label);
+        }
     }
 
     #[test]

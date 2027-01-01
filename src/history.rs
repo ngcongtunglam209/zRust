@@ -221,6 +221,9 @@ impl History {
                     }
             });
             if let Some(held) = known.as_deref_mut() {
+                if held.text.is_empty() {
+                    held.text.clone_from(&message.text);
+                }
                 if held.picture.is_empty() {
                     held.picture.clone_from(&message.picture);
                 }
@@ -229,6 +232,9 @@ impl History {
                 }
                 if held.quote.is_none() {
                     held.quote.clone_from(&message.quote);
+                }
+                if held.card == Card::default() {
+                    held.card.clone_from(&message.card);
                 }
             }
             match known {
@@ -581,6 +587,14 @@ mod tests {
         history.add_pushed(sent);
         history.add_pushed(messages(9, 4..=4)); // Zalo sends it back with its ID
         assert_eq!(shown(&history, 9), [1, 2, 3, 4]);
+
+        let mut card = messages(9, 2..=2); // saved by a version that did not know cards
+        card[0].card.buttons = vec![CardItem::default()];
+        card[0].text = "[Missed call]".to_string(); // nor calls
+        history.messages.iter_mut().for_each(|held| held.text.clear());
+        history.add_pushed(card);
+        let held = &history.thread(9)[1];
+        assert_eq!((held.card.buttons.len(), held.text.as_str()), (1, "[Missed call]"));
     }
 
     #[test]
