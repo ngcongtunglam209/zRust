@@ -299,7 +299,12 @@ private fun Messages(
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Top), // few messages start at the top
         ) {
-            items(rows, key = { it.key }) { row -> MessageRow(row, state, onLink, onForward) }
+            items(rows, key = { it.key }) { row ->
+                MessageRow(row, state, onLink, onForward) { quote ->
+                    val target = rows.indexOfFirst { it.message.text == quote.text }
+                    if (target >= 0) scope.launch { list.animateScrollToItem(target) }
+                }
+            }
             item(key = "older") { OlderNote(state.chat, thread) }
         }
         if (unseen) {
@@ -360,7 +365,13 @@ private fun OlderNote(chat: ChatState, thread: Conversation) {
 }
 
 @Composable
-private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit, onForward: (String) -> Unit) {
+private fun MessageRow(
+    row: ChatRow,
+    state: AppState,
+    onLink: (String) -> Unit,
+    onForward: (String) -> Unit,
+    onQuoteClick: (Quote) -> Unit,
+) {
     val fromMe = row.message.fromMe
     Column(Modifier.fillMaxWidth().padding(top = if (row.first) 6.dp else 0.dp)) {
         if (row.day.isNotEmpty()) {
@@ -388,6 +399,7 @@ private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit, 
                 state,
                 onLink,
                 onForward,
+                onQuoteClick,
                 Modifier
                     .fillMaxWidth()
                     // Beside the avatar a photo needs more of the width.
@@ -405,6 +417,7 @@ private fun Bubble(
     state: AppState,
     onLink: (String) -> Unit,
     onForward: (String) -> Unit,
+    onQuoteClick: (Quote) -> Unit,
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -484,7 +497,11 @@ private fun Bubble(
                 QuoteText(
                     quoteSender(quote),
                     quote.text,
-                    Modifier.background(colors.primary.copy(alpha = 0.10f), RoundedCornerShape(6.dp)).padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.primary.copy(alpha = 0.10f))
+                        .clickable { onQuoteClick(quote) }
+                        .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
                 )
             }
             if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures, onHold)
@@ -842,7 +859,7 @@ private fun ForwardDialog(state: AppState, text: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun PhotoView(photo: Photo, onClose: () -> Unit) {
+fun PhotoView(photo: Photo, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     var scale by remember(photo) { mutableFloatStateOf(1f) }

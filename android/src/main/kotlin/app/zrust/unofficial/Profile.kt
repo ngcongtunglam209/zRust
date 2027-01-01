@@ -3,6 +3,7 @@ package app.zrust.unofficial
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -163,6 +164,7 @@ fun ProfileScreen(state: AppState) {
             }
         }
     }
+    state.pictures.photo?.let { PhotoView(it, state.pictures::closePhoto) }
 }
 
 /** The photo, on the lower edge of the cover if there is one. */
@@ -184,12 +186,15 @@ private fun Pictures(state: AppState, profile: Profile?) {
                 }
             }
         }
-        val photo = loaded(state.pictures, profile?.avatar.orEmpty())
+        val avatarUrl = profile?.avatar.orEmpty()
+        val photo = loaded(state.pictures, avatarUrl)
         val label = stringResource(R.string.profile_photo)
         Box(
             Modifier
                 .border(4.dp, MaterialTheme.colorScheme.surface, CircleShape)
                 .padding(4.dp)
+                .clip(CircleShape)
+                .then(if (photo != null) Modifier.clickable { state.pictures.openPhoto(avatarUrl) } else Modifier)
                 .then(if (photo != null) Modifier.semantics { contentDescription = label } else Modifier),
         ) {
             Avatar(profile?.name ?: state.profile.title, picture = photo, size = 96.dp)

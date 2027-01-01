@@ -55,8 +55,8 @@ class AppearanceState(context: Context? = null) {
         MessageFontSize.entries.find { it.key == prefs?.getString("font_size", "medium") } ?: MessageFontSize.MEDIUM,
     )
         private set
-    var pinnedIds by mutableStateOf(
-        prefs?.getStringSet("pinned_chats", emptySet())?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet(),
+    var pinnedKeys by mutableStateOf(
+        prefs?.getStringSet("pinned_chat_keys", emptySet())?.toSet() ?: emptySet(),
     )
         private set
 
@@ -75,10 +75,10 @@ class AppearanceState(context: Context? = null) {
         prefs?.edit { putString("font_size", size.key) }
     }
 
-    fun togglePin(id: Long) {
-        val next = if (id in pinnedIds) pinnedIds - id else pinnedIds + id
-        pinnedIds = next
-        prefs?.edit { putStringSet("pinned_chats", next.map { it.toString() }.toSet()) }
+    fun togglePin(key: String) {
+        val next = if (key in pinnedKeys) pinnedKeys - key else pinnedKeys + key
+        pinnedKeys = next
+        prefs?.edit { putStringSet("pinned_chat_keys", next) }
     }
 }
 

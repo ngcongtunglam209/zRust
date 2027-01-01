@@ -185,7 +185,7 @@ fun InboxScreen(state: AppState) {
             LoadingRows()
             return@Column
         }
-        val pinned = appearance.pinnedIds
+        val pinned = appearance.pinnedKeys
         val shown = remember(inbox.conversations, search, filter, pinned) {
             inbox.conversations
                 .filter { titleMatches(it.title, search) }
@@ -197,14 +197,15 @@ fun InboxScreen(state: AppState) {
                         InboxFilter.PERSONAL -> !it.isGroup
                     }
                 }
-                .sortedByDescending { it.id in pinned }
+                .sortedByDescending { "${it.isGroup}_${it.id}" in pinned }
         }
         if (shown.isEmpty() && inbox.conversations.isNotEmpty()) {
             Text(stringResource(R.string.no_match), Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         }
         LazyColumn(state = list, contentPadding = PaddingValues(top = 4.dp)) {
             items(shown, key = { "${it.isGroup} ${it.id}" }) {
-                ConversationRow(it, it.id in pinned, now, state) { appearance.togglePin(it.id) }
+                val pinKey = "${it.isGroup}_${it.id}"
+                ConversationRow(it, pinKey in pinned, now, state) { appearance.togglePin(pinKey) }
             }
         }
     }
@@ -312,6 +313,14 @@ private fun ConversationRow(
                 onClick = {
                     menu = false
                     onTogglePin()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(if (item.unread) "Đánh dấu đã đọc" else "Đánh dấu chưa đọc") },
+                onClick = {
+                    menu = false
+                    if (item.unread) state.markOpened(item.id)
+                    else state.inbox.change(item.id) { it.copy(unread = true) }
                 },
             )
         }
