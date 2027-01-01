@@ -45,10 +45,12 @@ pub enum SendAs {
 }
 
 /// The user must see this before a file is sent. Photos do not need it.
+#[allow(dead_code)]
 pub const FILE_NOTE: &str =
     "The file is sent unchanged, with its name. It can contain your location, your name or other details.";
 
 /// The user must see this before a video is sent.
+#[allow(dead_code)]
 pub const VIDEO_NOTE: &str =
     "The video is sent unchanged. It can contain your location or other details.";
 

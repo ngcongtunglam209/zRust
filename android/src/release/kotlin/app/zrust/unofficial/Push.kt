@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -15,7 +16,6 @@ import android.os.RemoteException
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.edit
-import androidx.core.os.bundleOf
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -96,20 +96,24 @@ private fun askPlayServices(context: Context, id: String, auth: String, onEnd: (
         end(token)
         true
     })
-    val request = bundleOf(
-        "scope" to "*",
-        "sender" to SENDER,
-        "subtype" to SENDER,
-        "gmp_app_id" to APP_ID,
-        "appid" to id,
-        "Goog-Firebase-Installations-Auth" to auth,
-        "cliv" to "fcm-25.1.3",
-    )
+    val request = Bundle().apply {
+        putString("scope", "*")
+        putString("sender", SENDER)
+        putString("subtype", SENDER)
+        putString("gmp_app_id", APP_ID)
+        putString("appid", id)
+        putString("Goog-Firebase-Installations-Auth", auth)
+        putString("cliv", "fcm-25.1.3")
+    }
     val ask = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             val message = Message.obtain(null, 1, 1, 0) // a request that wants an answer, and its number
             message.replyTo = answers
-            message.data = bundleOf("oneWay" to false, "pkg" to context.packageName, "data" to request)
+            message.data = Bundle().apply {
+                putBoolean("oneWay", false)
+                putString("pkg", context.packageName)
+                putBundle("data", request)
+            }
             try {
                 Messenger(service).send(message)
             } catch (_: RemoteException) {
