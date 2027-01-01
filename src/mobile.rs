@@ -1547,17 +1547,28 @@ fn parse_two_step_ways(page: &str) -> Vec<Choice> {
     page.split("class=\"login-button")
         .skip(1)
         .filter_map(|part| {
-            let id = part.split('>').next()?.split_once("method=\"")?.1.split('"').next()?;
-            let text = |class: &str| {
-                let (_, rest) = part.split_once(&format!("class=\"{class}\">"))?;
-                Some(rest.split('<').next()?.trim().to_string())
+            let tag = part.split('>').next()?;
+            let id = tag
+                .split_once("method=\"")
+                .or_else(|| tag.split_once("data-method=\""))?
+                .1
+                .split('"')
+                .next()?;
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            let text = |class: &str| -> Option<String> {
+                let (_, after_class) = part.split_once(class)?;
+                let (_, inside) = after_class.split_once('>')?;
+                let value = inside.split('<').next()?.trim();
+                (!value.is_empty()).then(|| value.to_string())
             };
-            matches!(id, "1" | "2" | "3").then_some(())?;
-            Some(Choice {
-                id: id.to_string(),
-                label: format!("{}\n{}", text("button-title")?, text("button-description")?),
-                avatar_url: String::new(),
-            })
+            let title = text("button-title")?;
+            let label = match text("button-description") {
+                Some(desc) => format!("{title}\n{desc}"),
+                None => title,
+            };
+            Some(Choice { id: id.to_string(), label, avatar_url: String::new() })
         })
         .collect()
 }
