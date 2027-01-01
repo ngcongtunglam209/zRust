@@ -196,7 +196,7 @@ class Notifier(private val context: Context) {
     private val main = Handler(context.mainLooper)
     private var isConnected = true
     private var isWaiting = false
-    private var takesPushes = false
+    private var takesPushes: Boolean? = null
 
     /** Conversations whose notification only says how the reply ended, and goes in a moment. */
     private val leaving = HashSet<Long>()
@@ -210,13 +210,19 @@ class Notifier(private val context: Context) {
 
     fun allowed() = manager.areNotificationsEnabled()
 
-    /** Asks once for each process and account. The next time the app is opened tries again after a failure. */
+    /**
+     * Asks once for each process and account. The next time the app is opened tries again after a failure. Stops once
+     * for each process too, so that what failed without a network is done at the next start.
+     */
     fun takePushes(on: Boolean) {
         if (!on) context.stopService(Intent(context, WaitService::class.java))
-        if (on && !takesPushes) {
+        if (on && takesPushes != true) {
             askForPushes(context) { token ->
                 main.post { if (token == null) takesPushes = false else (context as ZrustApp).state.core.registerPush(token) }
             }
+        }
+        if (!on && takesPushes != false) {
+            stopPushes(context) { main.post { (context as ZrustApp).state.core.unregisterPush() } }
         }
         takesPushes = on
     }

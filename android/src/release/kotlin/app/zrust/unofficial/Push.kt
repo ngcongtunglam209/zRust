@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -16,11 +17,13 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.edit
 import androidx.core.os.bundleOf
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
-import kotlin.concurrent.thread
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -29,42 +32,90 @@ private const val PROJECT = "zalo-4ff16"
 private const val SENDER = "181370460807"
 private const val APP_ID = "1:181370460807:android:b620eaa00eaf2d72"
 private const val PLAY_SERVICES = "com.google.android.gms"
+private const val SDK = "a:18.0.0"
 private const val TAG = "zrust"
 private const val CALL = "402"
 private val TOKEN = Regex("[\\w-]{10,}:[\\w-]{50,}")
 
+/** In order, so that turning notifications off and on again cannot end with the address of before. */
+private val turns = Executors.newSingleThreadExecutor()
+
+private fun saved(context: Context) = context.getSharedPreferences("push", Context.MODE_PRIVATE)
+
 /** Gets the address where Firebase reaches this phone, or null. `onEnd` runs on any thread. */
-fun askForPushes(context: Context, onEnd: (String?) -> Unit) {
-    val saved = context.getSharedPreferences("push", Context.MODE_PRIVATE)
-    // shortcut: kept until the app's data is deleted; ask again if Google is seen to replace it.
-    saved.getString("fcm", null)?.takeIf(TOKEN::matches)?.let { return onEnd(it) }
+fun askForPushes(context: Context, onEnd: (String?) -> Unit) = turns.execute {
+    val saved = saved(context)
+    // shortcut: kept until notifications are turned off; ask again if Google is seen to replace it.
+    val kept = saved.getString("fcm", null)?.takeIf(TOKEN::matches)
+    // 0.2.0 kept no "refresh", and without it the address cannot be deleted.
+    if (kept != null && saved.contains("refresh")) return@execute onEnd(kept)
     if (BuildConfig.FIREBASE_KEY.isEmpty()) {
         Log.w(TAG, "This build has no Firebase key, so nothing wakes it")
-        return onEnd(null)
+        return@execute onEnd(null)
     }
-    thread {
+    onEnd(
         try {
-            val (id, auth) = register()
-            askPlayServices(context, id, auth) { token ->
-                if (token != null) saved.edit { putString("fcm", token) }
-                onEnd(token)
+            val random = ByteArray(17).also(SecureRandom()::nextBytes)
+            random[0] = (random[0].toInt() and 0x0f or 0x70).toByte() // marks an ID of this kind
+            val id = Base64.encodeToString(random, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING).take(22)
+            val request = mapOf("fid" to id, "appId" to APP_ID, "authVersion" to "FIS_v2", "sdkVersion" to SDK)
+            val answer = firebase("installations", JSONObject(request))
+            val fid = answer.getString("fid")
+            val token = askPlayServices(context, fid, answer.getJSONObject("authToken").getString("token"))
+                ?.getString("registration_id")?.takeIf(TOKEN::matches)
+            if (token != null) {
+                saved.edit {
+                    putString("fcm", token)
+                    putString("fid", fid)
+                    putString("refresh", answer.getString("refreshToken"))
+                }
             }
+            token
         } catch (error: IOException) {
             Log.w(TAG, "Firebase did not register this phone: $error")
-            onEnd(null)
+            null
         } catch (error: JSONException) {
             Log.w(TAG, "Firebase sent an unreadable answer")
-            onEnd(null)
-        }
-    }
+            null
+        },
+    )
 }
 
-/** A new random ID in the Firebase project, and what proves it. */
-private fun register(): Pair<String, String> {
-    val random = ByteArray(17).also(SecureRandom()::nextBytes)
-    random[0] = (random[0].toInt() and 0x0f or 0x70).toByte() // marks an ID of this kind
-    val id = Base64.encodeToString(random, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING).take(22)
-    val url = URL("https://firebaseinstallations.googleapis.com/v1/projects/$PROJECT/installations")
+/**
+ * Takes the address back from Zalo and from Google, so that nothing can come even if Zalo goes on sending.
+ * What is saved stays until Google has confirmed it, and without it there is nothing to stop.
+ */
+fun stopPushes(context: Context, tellZalo: () -> Unit) = turns.execute {
+    val saved = saved(context)
+    if (!saved.contains("fcm")) return@execute
+    tellZalo()
+    val fid = saved.getString("fid", null)
+    val refresh = saved.getString("refresh", null)
+    val deleted = try {
+        if (fid == null || refresh == null) {
+            true // an address of 0.2.0, which only Zalo can be told about
+        } else {
+            val installation = JSONObject(mapOf("installation" to JSONObject(mapOf("sdkVersion" to SDK))))
+            val auth = firebase("installations/$fid/authTokens:generate", installation, refresh).getString("token")
+            val answer = askPlayServices(context, fid, auth, delete = true)
+            answer != null && (answer.containsKey("registration_id") || answer.containsKey("unregistered"))
+        }
+    } catch (_: FileNotFoundException) {
+        true // Google no longer knows it
+    } catch (error: IOException) {
+        Log.w(TAG, "Firebase did not answer: $error")
+        false
+    } catch (_: JSONException) {
+        Log.w(TAG, "Firebase sent an unreadable answer")
+        false
+    }
+    Log.i(TAG, "The address for pushes is deleted: $deleted")
+    if (deleted) saved.edit { clear() }
+}
+
+/** Throws `FileNotFoundException` if Google does not know the installation that `refresh` belongs to. */
+private fun firebase(path: String, request: JSONObject, refresh: String? = null): JSONObject {
+    val url = URL("https://firebaseinstallations.googleapis.com/v1/projects/$PROJECT/$path")
     val connection = url.openConnection() as HttpURLConnection
     connection.connectTimeout = 20_000
     connection.readTimeout = 20_000
@@ -72,28 +123,30 @@ private fun register(): Pair<String, String> {
     connection.setRequestProperty("User-Agent", "zrust") // Android's own names the model of the phone
     connection.setRequestProperty("Content-Type", "application/json")
     connection.setRequestProperty("x-goog-api-key", BuildConfig.FIREBASE_KEY)
-    val request = JSONObject(mapOf("fid" to id, "appId" to APP_ID, "authVersion" to "FIS_v2", "sdkVersion" to "a:18.0.0"))
+    if (refresh != null) connection.setRequestProperty("Authorization", "FIS_v2 $refresh")
     connection.outputStream.use { it.write(request.toString().toByteArray()) }
-    if (connection.responseCode != 200) throw IOException("HTTP ${connection.responseCode}")
-    val answer = JSONObject(connection.inputStream.use { it.readBytes().decodeToString() })
-    return answer.getString("fid") to answer.getJSONObject("authToken").getString("token")
+    val code = connection.responseCode
+    if (refresh != null && (code == 401 || code == 404)) throw FileNotFoundException("HTTP $code")
+    if (code != 200) throw IOException("HTTP $code")
+    return JSONObject(connection.inputStream.use { it.readBytes().decodeToString() })
 }
 
-/** The way Google's own library asks since 2017. Older ones get no token. */
-private fun askPlayServices(context: Context, id: String, auth: String, onEnd: (String?) -> Unit) {
+/** The way Google's own library asks since 2017. Older ones get no token. Waits for the answer, so not on the main thread. */
+private fun askPlayServices(context: Context, id: String, auth: String, delete: Boolean = false): Bundle? {
     val main = Handler(Looper.getMainLooper())
+    val result = CompletableFuture<Bundle?>()
     var connection: ServiceConnection? = null
-    fun end(token: String?) {
+    fun end(answer: Bundle?) {
         val open = connection ?: return // ended before
         connection = null
         context.unbindService(open)
-        onEnd(token)
+        result.complete(answer)
     }
     val answers = Messenger(Handler(Looper.getMainLooper()) { message ->
         val answer = message.data.getBundle("data")
-        val token = answer?.getString("registration_id")?.takeIf(TOKEN::matches)
-        Log.i(TAG, "Play services answered: token=${token?.length}, error=${answer?.getString("error")}, unsupported=${message.data.getBoolean("unsupported")}")
-        end(token)
+        val token = answer?.getString("registration_id")
+        Log.i(TAG, "Play services answered: delete=$delete, token=${token?.length}, error=${answer?.getString("error")}, unsupported=${message.data.getBoolean("unsupported")}")
+        end(answer)
         true
     })
     val request = bundleOf(
@@ -105,6 +158,7 @@ private fun askPlayServices(context: Context, id: String, auth: String, onEnd: (
         "Goog-Firebase-Installations-Auth" to auth,
         "cliv" to "fcm-25.1.3",
     )
+    if (delete) request.putString("delete", "1")
     val ask = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             val message = Message.obtain(null, 1, 1, 0) // a request that wants an answer, and its number
@@ -128,6 +182,7 @@ private fun askPlayServices(context: Context, id: String, auth: String, onEnd: (
         if (connection != null) Log.w(TAG, "Play services did not answer")
         end(null)
     }, 30_000)
+    return result.get()
 }
 
 /** Only Play services may send to it. */
