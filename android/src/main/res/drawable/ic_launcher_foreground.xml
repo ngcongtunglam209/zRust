@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Main white paper-plane wing -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M27,53.5 L77.5,33.5 C79.5,32.7 81.5,34.4 80.9,36.5 L72.4,75.2 C71.9,77.3 69.5,78.1 67.8,76.9 L53.2,66.2 L45.8,73.1 C44.7,74.1 43,73.4 43,71.9 L43.4,60.8 L70.2,40.4 L39.2,57.5 L27.3,53.8 C25.9,53.4 25.8,51.5 27,53.5 Z" />
+    <!-- Subtle inner fold shadow -->
+    <path
+        android:fillColor="#C8E6F5"
+        android:pathData="M43.4,60.8 L43,71.9 C43,73.4 44.7,74.1 45.8,73.1 L53.2,66.2 L48.5,62.7 L70.2,40.4 Z" />
+</vector>

@@ -34,11 +34,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,9 +58,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -226,26 +231,39 @@ private fun SignInForm(state: AppState) {
     val submit = { state.core.signIn(normalizePhone(signIn.phone), signIn.password) }
     val colors = MaterialTheme.colorScheme
     val fieldShape = RoundedCornerShape(14.dp)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.surfaceContainer,
+        unfocusedContainerColor = colors.surfaceContainer,
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = colors.outlineVariant,
+    )
     val country = remember(signIn.phone) { detectCountry(signIn.phone) }
     var showPassword by rememberSaveable { mutableStateOf(false) }
 
     Page {
         Column(
-            Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                Modifier.size(76.dp).clip(CircleShape).background(colors.primary),
+                Modifier
+                    .size(88.dp)
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Color(0xFF37AEE2), Color(0xFF1E96C8)))),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Symbols.send, contentDescription = null, Modifier.size(38.dp), tint = Color.White)
+                Image(
+                    painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    Modifier.size(88.dp),
+                )
             }
             Text(
                 stringResource(R.string.app_name),
                 Modifier.semantics { heading() },
-                fontSize = 28.sp,
-                lineHeight = 34.sp,
+                fontSize = 30.sp,
+                lineHeight = 36.sp,
                 fontWeight = FontWeight.Bold,
             )
             Text(
@@ -256,15 +274,15 @@ private fun SignInForm(state: AppState) {
             )
         }
 
-        // Live auto-detected country badge
+        // Live auto-detected country strip
         Surface(
             Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
+            shape = fieldShape,
             color = colors.surfaceContainer,
-            border = BorderStroke(1.dp, if (country != null) colors.primary.copy(alpha = 0.35f) else colors.outlineVariant),
+            border = BorderStroke(1.dp, if (country != null) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant),
         ) {
             Row(
-                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -277,7 +295,7 @@ private fun SignInForm(state: AppState) {
                 if (country != null) {
                     Text(
                         "+${country.dial}",
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.primary,
                     )
@@ -291,6 +309,7 @@ private fun SignInForm(state: AppState) {
             modifier = Modifier.fillMaxWidth(),
             enabled = !state.busy,
             shape = fieldShape,
+            colors = fieldColors,
             label = { Text(stringResource(R.string.phone_number)) },
             placeholder = { Text("0912 345 678 hoặc +84...") },
             supportingText = { Text(stringResource(R.string.phone_abroad)) },
@@ -303,33 +322,45 @@ private fun SignInForm(state: AppState) {
             modifier = Modifier.fillMaxWidth(),
             enabled = !state.busy,
             shape = fieldShape,
+            colors = fieldColors,
             label = { Text(stringResource(R.string.password)) },
             singleLine = true,
             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 TextButton({ showPassword = !showPassword }) {
-                    Text(if (showPassword) "Ẩn" else "Hiện", fontSize = 13.sp)
+                    Text(if (showPassword) "Ẩn" else "Hiện", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { submit() }),
         )
         SignInStatus(state)
-        WideButton(
-            stringResource(if (state.busy) R.string.signing_in else R.string.sign_in),
-            submit,
-            primary = true,
+        Button(
+            onClick = submit,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
             enabled = !state.busy && signIn.phone.isNotBlank() && signIn.password.isNotEmpty(),
-        )
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = colors.surfaceContainer,
+            shape = fieldShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.primary,
+                contentColor = Color.White,
+                disabledContainerColor = colors.primary.copy(alpha = 0.35f),
+                disabledContentColor = Color.White.copy(alpha = 0.85f),
+            ),
         ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.no_trackers), fontSize = 13.sp, color = colors.onSurfaceVariant)
-                Text(stringResource(R.string.account_warning), fontSize = 12.sp, color = colors.onSurfaceVariant.copy(alpha = 0.85f))
-            }
+            Text(
+                stringResource(if (state.busy) R.string.signing_in else R.string.sign_in),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
+        Text(
+            "${stringResource(R.string.no_trackers)}\n${stringResource(R.string.account_warning)}",
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
