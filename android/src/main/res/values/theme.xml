@@ -4,5 +4,5 @@
     <style name="Theme.Zrust" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/page</item>
     </style>
-    <color name="page">#f4f7fb</color>
+    <color name="page">#ffffff</color>
 </resources>

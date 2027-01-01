@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,13 +47,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -101,32 +106,39 @@ fun ChatScreen(state: AppState) {
     LaunchedEffect(thread.id, thread.messages) {
         if (thread.isGroup) state.core.loadSenderPictures(thread.id)
     }
+    val tg = LocalTelegram.current
     Column(
         Modifier
-            .screenPadding()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .fillMaxSize()
+            .background(tg.chatBg)
             // TalkBack must not reach the messages behind a photo.
             .then(if (photo != null) Modifier.clearAndSetSemantics {} else Modifier),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ChatTitle(state, thread)
         if (state.inbox.liveDown || state.inbox.loadFailed) {
             Text(
                 stringResource(if (state.inbox.liveDown) R.string.live_down else R.string.load_failed),
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
             )
         }
         Messages(state, thread, Modifier.weight(1f)) { link = it }
-        SaveQuestion(state.downloads)
-        SendFailureText(state)
-        Attachment(state, thread)
-        ReplyStrip(state.chat, thread)
-        MessageBox(state, thread.id)
-        if (state.stickers.open) StickerPanel(state)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(tg.composerBg)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+        ) {
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            SaveQuestion(state.downloads)
+            SendFailureText(state)
+            Attachment(state, thread)
+            ReplyStrip(state.chat, thread)
+            MessageBox(state, thread.id)
+            if (state.stickers.open) StickerPanel(state)
+        }
     }
     if (link.isNotEmpty()) LinkDialog(link) { link = "" }
     if (photo != null) PhotoView(photo, state.pictures::closePhoto)
@@ -135,43 +147,61 @@ fun ChatScreen(state: AppState) {
 @Composable
 private fun ChatTitle(state: AppState, thread: Conversation) {
     val focus = LocalFocusManager.current
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        BackButton(state::back)
-        if (!thread.isGroup && thread.loadsOlder) { // My Cloud, which is no person
-            ConversationAvatar(state, thread, 40.dp)
-            Title(thread.title, Modifier.weight(1f).padding(start = 8.dp))
-            return@Row
-        }
+    val tg = LocalTelegram.current
+    CompositionLocalProvider(LocalContentColor provides tg.headerFg) {
         Row(
             Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(!thread.isGroup || !state.busy, role = Role.Button) {
-                    focus.clearFocus()
-                    if (!thread.isGroup) {
-                        state.openProfile(thread.id, thread.title)
-                    } else if (state.core.loadMembers(thread.id)) {
-                        state.members.loading()
-                        state.open(Screen.MEMBERS)
-                    }
-                }
-                .heightIn(min = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxWidth()
+                .background(tg.headerBg)
+                .screenPadding()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ConversationAvatar(state, thread, 40.dp)
-            Column {
-                Title(thread.title)
-                Text(
-                    stringResource(if (thread.isGroup) R.string.see_members else R.string.see_profile),
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 14.sp,
-                )
+            BackButton(state::back)
+            if (!thread.isGroup && thread.loadsOlder) { // My Cloud, which is no person
+                ConversationAvatar(state, thread, 40.dp)
+                Title(thread.title, Modifier.weight(1f).padding(start = 8.dp))
+                return@Row
             }
-        }
-        if (!thread.isGroup && thread.title != UNKNOWN_CONTACT) {
-            IconButton(askMicrophone { state.calls.start(thread.id, allowed = it) }, Modifier.size(48.dp)) {
-                Icon(Symbols.call, stringResource(R.string.call_start))
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(!thread.isGroup || !state.busy, role = Role.Button) {
+                        focus.clearFocus()
+                        if (!thread.isGroup) {
+                            state.openProfile(thread.id, thread.title)
+                        } else if (state.core.loadMembers(thread.id)) {
+                            state.members.loading()
+                            state.open(Screen.MEMBERS)
+                        }
+                    }
+                    .heightIn(min = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ConversationAvatar(state, thread, 40.dp)
+                Column {
+                    Text(
+                        thread.title,
+                        fontSize = 18.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        stringResource(if (thread.isGroup) R.string.see_members else R.string.see_profile),
+                        color = tg.headerFg.copy(alpha = 0.78f),
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+            if (!thread.isGroup && thread.title != UNKNOWN_CONTACT) {
+                IconButton(askMicrophone { state.calls.start(thread.id, allowed = it) }, Modifier.size(48.dp)) {
+                    Icon(Symbols.call, stringResource(R.string.call_start))
+                }
             }
         }
     }
@@ -209,8 +239,9 @@ private fun Messages(state: AppState, thread: Conversation, modifier: Modifier, 
         LazyColumn(
             Modifier.fillMaxSize(),
             list,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             reverseLayout = true,
-            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Top), // few messages start at the top
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Top), // few messages start at the top
         ) {
             items(rows, key = { it.key }) { row -> MessageRow(row, state, onLink) }
             item(key = "older") { OlderNote(state.chat, thread) }
@@ -266,13 +297,18 @@ private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) 
     val fromMe = row.message.fromMe
     Column(Modifier.fillMaxWidth().padding(top = if (row.first) 6.dp else 0.dp)) {
         if (row.day.isNotEmpty()) {
-            Text(
-                row.day,
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-            )
+            val tg = LocalTelegram.current
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    row.day,
+                    Modifier
+                        .background(tg.datePillBg, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 3.dp),
+                    color = tg.datePillFg,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
         Box {
             val inGroup = row.message.sender.isNotEmpty()
@@ -340,23 +376,30 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
     val reactions = spokenReactions(message)
     val spoken = listOf(spoken(message, message.text), quoted, reactions, time).filter { it.isNotEmpty() }.joinToString()
     val asOne = if (message.picture.isEmpty() && message.file == null && message.card == Card()) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
+    val tg = LocalTelegram.current
+    val bubbleShape = RoundedCornerShape(
+        topStart = 16.dp,
+        topEnd = 16.dp,
+        bottomStart = if (message.fromMe) 16.dp else 4.dp,
+        bottomEnd = if (message.fromMe) 4.dp else 16.dp,
+    )
     Box(modifier) {
         Column(
             Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (message.fromMe) colors.secondaryContainer else colors.surfaceContainer)
+                .clip(bubbleShape)
+                .background(if (message.fromMe) tg.outBubble else tg.inBubble)
                 .then(copyOrOpen)
                 .then(asOne)
-                .padding(10.dp),
+                .padding(horizontal = 11.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (first && message.sender.isNotEmpty()) {
                 Text(
                     message.sender,
                     Modifier.clearAndSetSemantics {}, // `spoken` says it
-                    color = colors.primary,
+                    color = telegramAvatarColor(message.sender),
                     fontSize = 14.sp,
-                    lineHeight = 20.sp,
+                    lineHeight = 19.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -366,16 +409,16 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
                 QuoteText(
                     quoteSender(quote),
                     quote.text,
-                    Modifier.background(colors.surface, RoundedCornerShape(8.dp)).padding(8.dp),
+                    Modifier.background(colors.primary.copy(alpha = 0.10f), RoundedCornerShape(6.dp)).padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
                 )
             }
             if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures, onHold)
             if (message.file != null) FileRow(message, message.file, state)
-            val textColor = if (message.fromMe) colors.onSecondaryContainer else colors.onSurface
+            val textColor = if (message.fromMe) tg.outText else tg.inText
             if (message.card.parts.isNotEmpty()) {
                 CardParts(message.card.parts, state.pictures, textColor, onLink)
             } else if (message.picture.isEmpty() && message.file == null || !onlyPicture) {
-                Text(message.text, color = textColor, fontSize = 17.sp)
+                Text(message.text, color = textColor, fontSize = 16.sp, lineHeight = 21.sp)
             }
             if (message.link.isNotEmpty()) {
                 Text(stringResource(R.string.show_link), color = colors.primary, fontWeight = FontWeight.SemiBold)
@@ -386,9 +429,9 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
                 Text(
                     time,
                     Modifier.align(Alignment.End),
-                    color = if (message.fromMe) textColor else colors.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
+                    color = if (message.fromMe) tg.outTime else tg.inTime,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
                 )
             }
         }
@@ -486,19 +529,22 @@ private fun quoteSender(quote: Quote) = if (quote.fromMe) stringResource(R.strin
 @Composable
 private fun QuoteText(sender: String, text: String, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    Column(modifier) {
-        if (sender.isNotEmpty()) {
-            Text(
-                sender,
-                color = colors.primary,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    Row(modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(colors.primary, RoundedCornerShape(2.dp)))
+        Column {
+            if (sender.isNotEmpty()) {
+                Text(
+                    sender,
+                    color = colors.primary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(text, color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Text(text, color = colors.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -574,7 +620,12 @@ private fun MessageBox(state: AppState, threadId: Long) {
     val chat = state.chat
     val focus = LocalFocusManager.current
     val draft = chat.draft(threadId)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
         // Text needs the width, only one message is sent at a time, and only text can be a reply.
         val empty = draft.text.isBlank() && !chat.isBusy && chat.replyTo == null
         if (empty) {
@@ -586,21 +637,34 @@ private fun MessageBox(state: AppState, threadId: Long) {
                 IconButton({
                     focus.clearFocus()
                     state.stickers.toggle()
-                }) { Icon(Symbols.sticker, stringResource(R.string.stickers)) }
+                }) { Icon(Symbols.sticker, stringResource(R.string.stickers), tint = colors.onSurfaceVariant) }
             }
         }
         TextField(
             draft,
             Modifier.weight(1f).heightIn(min = 48.dp).onFocusChanged { if (it.isFocused) state.stickers.close() },
-            placeholder = { Text(stringResource(R.string.message)) },
+            placeholder = { Text(stringResource(R.string.message), color = colors.onSurfaceVariant) },
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             shape = RoundedCornerShape(24.dp),
-            colors = filledFieldColors(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
         )
         if (!empty) {
-            FilledIconButton(chat::send, Modifier.size(48.dp), enabled = !chat.isBusy && draft.text.isNotBlank()) {
+            FilledIconButton(
+                chat::send,
+                Modifier.size(44.dp),
+                enabled = !chat.isBusy && draft.text.isNotBlank(),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = colors.primary,
+                    contentColor = Color.White,
+                ),
+            ) {
                 Icon(Symbols.send, stringResource(if (chat.sending) R.string.sending else R.string.send))
             }
         }

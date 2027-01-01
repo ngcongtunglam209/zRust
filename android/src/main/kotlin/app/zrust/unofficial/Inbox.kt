@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.ZonedDateTime
 
-private val AVATAR = 52.dp
+private val AVATAR = 54.dp
 
 class InboxState {
     /** Newest first. */
@@ -94,33 +94,50 @@ private fun sent(messages: List<Message>, confirmed: Boolean): List<Message> {
 @Composable
 fun InboxScreen(state: AppState) {
     val inbox = state.inbox
+    val tg = LocalTelegram.current
     var search by rememberSaveable { mutableStateOf("") }
     val list = rememberLazyListState()
     val now = remember(inbox.conversations) { ZonedDateTime.now() }
 
-    Column(
-        Modifier.screenPadding().padding(start = 16.dp, top = 8.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        SearchField(search, stringResource(R.string.search)) {
-            search = it
-            list.requestScrollToItem(0)
+    Column {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(tg.headerBg)
+                .screenPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Text(
+                stringResource(R.string.messages),
+                color = tg.headerFg,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
-        val canRefresh = inbox.liveDown || inbox.loadFailed
-        if (state.status.isNotEmpty() || canRefresh) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                StatusText(state, Modifier.weight(1f))
-                if (canRefresh) {
-                    OutlinedButton(state.core::loadMessages, enabled = !state.busy) {
-                        Text(stringResource(if (state.busy) R.string.refreshing else R.string.refresh))
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SearchField(search, stringResource(R.string.search)) {
+                search = it
+                list.requestScrollToItem(0)
+            }
+            val canRefresh = inbox.liveDown || inbox.loadFailed
+            if (state.status.isNotEmpty() || canRefresh) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusText(state, Modifier.weight(1f))
+                    if (canRefresh) {
+                        OutlinedButton(state.core::loadMessages, enabled = !state.busy) {
+                            Text(stringResource(if (state.busy) R.string.refreshing else R.string.refresh))
+                        }
                     }
                 }
             }
+            SendFailureText(state)
         }
-        SendFailureText(state)
         if (state.busy && inbox.conversations.isEmpty()) {
             LoadingRows()
             return@Column
@@ -129,7 +146,7 @@ fun InboxScreen(state: AppState) {
             inbox.conversations.filter { titleMatches(it.title, search) }
         }
         if (shown.isEmpty() && inbox.conversations.isNotEmpty()) {
-            Text(stringResource(R.string.no_match))
+            Text(stringResource(R.string.no_match), Modifier.padding(horizontal = 16.dp))
         }
         LazyColumn(state = list) {
             items(shown, key = { "${it.isGroup} ${it.id}" }) {
@@ -156,6 +173,7 @@ fun ConversationAvatar(state: AppState, item: Conversation, size: Dp) {
 @Composable
 private fun ConversationRow(item: Conversation, now: ZonedDateTime, state: AppState) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val tg = LocalTelegram.current
     val time = timeLabel(item.lastTsMs, now, stringResource(R.string.yesterday))
     val spoken = listOfNotNull(
         item.title,
@@ -170,34 +188,54 @@ private fun ConversationRow(item: Conversation, now: ZonedDateTime, state: AppSt
             .clearAndSetSemantics { contentDescription = spoken },
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 65.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 12.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ConversationAvatar(state, item, AVATAR)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         item.title,
                         Modifier.weight(1f),
-                        fontSize = 17.sp,
-                        fontWeight = if (item.unread) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (item.muted) Icon(Symbols.muted, contentDescription = null, Modifier.size(16.dp), tint = quiet)
-                    if (item.unread) {
-                        Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-                    }
-                    Text(time, color = quiet, fontSize = 14.sp)
+                    if (item.muted) Icon(Symbols.muted, contentDescription = null, Modifier.size(15.dp), tint = quiet)
+                    Text(time, color = quiet, fontSize = 13.sp)
                 }
-                Text(item.preview, color = quiet, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        item.preview,
+                        Modifier.weight(1f),
+                        color = quiet,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (item.unread) {
+                        Box(
+                            Modifier
+                                .size(11.dp)
+                                .background(if (item.muted) tg.unreadBadgeMuted else tg.unreadBadge, CircleShape),
+                        )
+                    }
+                }
             }
         }
-        HorizontalDivider(Modifier.padding(start = 4.dp + AVATAR + 12.dp)) // from where the names start
+        HorizontalDivider(
+            Modifier.padding(start = 12.dp + AVATAR + 12.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
     }
 }
 
