@@ -147,20 +147,26 @@ fun WideButton(text: String, onClick: () -> Unit, primary: Boolean = false, enab
 /** The picture, the symbol, or else the first letter of the name. Decoration: the name beside it says the same. */
 @Composable
 fun Avatar(name: String, symbol: ImageVector? = null, picture: ImageBitmap? = null, size: Dp = 40.dp) {
+    val bg = when {
+        picture != null -> MaterialTheme.colorScheme.outlineVariant
+        symbol == Symbols.myCloud -> Color(0xFF3390EC)
+        else -> telegramAvatarColor(name)
+    }
     Box(
-        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant),
+        Modifier.size(size).clip(CircleShape).background(bg),
         contentAlignment = Alignment.Center,
     ) {
         val trimmed = name.trim()
         if (picture != null) {
             Image(picture, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else if (symbol != null || trimmed.isEmpty() || trimmed == UNKNOWN_CONTACT) {
-            Icon(symbol ?: Symbols.person, contentDescription = null, Modifier.size(size * 0.6f))
+            Icon(symbol ?: Symbols.person, contentDescription = null, Modifier.size(size * 0.56f), tint = Color.White)
         } else {
             // The circle does not grow with the phone's text size, so the letter must not either.
-            val letter = with(LocalDensity.current) { (size * 0.475f).toSp() }
+            val letter = with(LocalDensity.current) { (size * 0.44f).toSp() }
             Text(
                 trimmed.substring(0, trimmed.offsetByCodePoints(0, 1)).uppercase(),
+                color = Color.White,
                 fontSize = letter,
                 lineHeight = letter,
                 fontWeight = FontWeight.SemiBold,

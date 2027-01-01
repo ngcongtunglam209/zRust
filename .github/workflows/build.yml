@@ -40,13 +40,25 @@ jobs:
       - name: Install cargo-apk2
         run: command -v cargo-apk2 || cargo install cargo-apk2 --version 1.7.0 --locked
 
-      # A new debug key on every run: the APK is for testing and cannot update an earlier build.
+      # Reuse a consistent debug keystore across runs so new APKs update in-place without wiping app data.
+      - name: Restore debug keystore
+        uses: actions/cache@v4
+        with:
+          path: signing/debug.keystore
+          key: zrust-debug-keystore-v1
+
       - name: Make a debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          mkdir signing # android/build.gradle.kts looks there
-          keytool -genkeypair -keystore signing/debug.keystore \
-            -storepass android -alias androiddebugkey -keypass android \
-            -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
+          mkdir -p signing # android/build.gradle.kts looks there
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            base64 -d <<< "$DEBUG_KEYSTORE_BASE64" > signing/debug.keystore
+          elif [ ! -f signing/debug.keystore ]; then
+            keytool -genkeypair -keystore signing/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
+          fi
 
       - name: Build the Rust core
         env:

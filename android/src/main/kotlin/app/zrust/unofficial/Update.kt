@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-const val LATEST_RELEASE = "https://api.github.com/repos/ngcongtunglam209/zrust/releases/latest"
+const val LATEST_RELEASE = "https://api.github.com/repos/teetan003/zrust-theme-telegram/releases/latest"
 private const val APK = "zrust.apk"
 
 class Release(val version: String, val notes: String, val url: String, val size: Long, val sha256: String)

@@ -74,7 +74,7 @@ class AndroidPhone(private val context: Context, private val core: Core, private
     private var ringtone: Ringtone? = null
 
     override var takesCalls
-        get() = settings.getBoolean("take", false)
+        get() = settings.getBoolean("take", true)
         set(value) = settings.edit { putBoolean("take", value) }
 
     override fun begin() {
