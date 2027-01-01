@@ -690,6 +690,66 @@ impl MobileClient {
         serde_json::from_str(&text).map_err(|e| bad_answer("security answer", e))
     }
 
+    /// The ways to receive a code that the page at `url` offers.
+    pub async fn two_step_ways(&self, user_agent: &str, url: &Url) -> Result<Vec<Choice>, String> {
+        let request = self.client.get(url.clone()).header("User-Agent", user_agent);
+        let ways = parse_two_step_ways(&read_body("two-step page", request).await?);
+        if ways.is_empty() {
+            return Err("Zalo offers no way to receive the code that zrust supports. Sign in with Zalo's own app first.".to_string());
+        }
+        Ok(ways)
+    }
+
+    /// Makes Zalo send a real code, and Zalo limits how often.
+    pub async fn send_two_step_code(&self, user_agent: &str, url: &Url, way: &str) -> Result<(), String> {
+        let body = json!({ "method": value_to_i64(&json!(way)) });
+        self.two_step_post("/api/v1/2fa/methods", user_agent, url.clone(), body).await?;
+        Ok(())
+    }
+
+    /// The token for `verify_account`, or `None` when Zalo wants the password once more.
+    pub async fn check_two_step_code(
+        &self,
+        user_agent: &str,
+        url: &Url,
+        way: &str,
+        code: &str,
+    ) -> Result<Option<String>, String> {
+        let mut url = url.clone();
+        url.query_pairs_mut().append_pair("method", way);
+        let body = json!({ "method": value_to_i64(&json!(way)), "code": code });
+        let answer = self.two_step_post("/api/v1/2fa/verify", user_agent, url, body).await?;
+        two_step_token(answer.data.as_ref().unwrap_or(&Value::Null))
+    }
+
+    async fn two_step_post(
+        &self,
+        path: &str,
+        user_agent: &str,
+        mut url: Url,
+        body: Value,
+    ) -> Result<MobileResponse, String> {
+        let referer = url.to_string();
+        url.set_path(path);
+        let request = self
+            .client
+            .post(url)
+            .header("User-Agent", user_agent)
+            .header("Referer", referer)
+            .json(&body);
+        let answer = read_response(path, request).await?;
+        if answer.code == 0 {
+            return Ok(answer);
+        }
+        log::warn!("{path}: Zalo error {}", answer.code);
+        Err(match answer.code {
+            -1003 => "Wrong code. Check it, then try again.".to_string(),
+            -1001 => "Zalo sent too many codes. Choose another way, or try again later.".to_string(),
+            BAD_SESSION => "This check has expired. Start over.".to_string(),
+            _ => answer.error_text(),
+        })
+    }
+
     /// Sends no cookies, tokens or device headers: the URL comes from server data and may be any host.
     /// The picture, shrunk to fit a square of `side` pixels.
     pub async fn fetch_picture(&self, url: &str, side: u32) -> Result<image::RgbaImage, String> {
@@ -1470,6 +1530,46 @@ pub fn h5_challenge(data: &Value) -> Option<(String, String)> {
         return None;
     }
     Some((secure_url, session_token))
+}
+
+/// The page of the two-step check, which comes without a session token. Only from Zalo's own host,
+/// because the code the user types goes there.
+pub fn two_step_url(data: &Value) -> Option<Url> {
+    let url = Url::parse(&text_field(data, &["secureUrl", "secure_url"])?).ok()?;
+    (url.scheme() == "https"
+        && url.host_str() == Some("zm-verification-center.zaloapp.com")
+        && url.path() == "/2fa")
+        .then_some(url)
+}
+
+/// shortcut: recent device, email and phone number only, add 6 to 8 (calling Zalo) when someone has no other way.
+fn parse_two_step_ways(page: &str) -> Vec<Choice> {
+    page.split("class=\"login-button")
+        .skip(1)
+        .filter_map(|part| {
+            let id = part.split('>').next()?.split_once("method=\"")?.1.split('"').next()?;
+            let text = |class: &str| {
+                let (_, rest) = part.split_once(&format!("class=\"{class}\">"))?;
+                Some(rest.split('<').next()?.trim().to_string())
+            };
+            matches!(id, "1" | "2" | "3").then_some(())?;
+            Some(Choice {
+                id: id.to_string(),
+                label: format!("{}\n{}", text("button-title")?, text("button-description")?),
+                avatar_url: String::new(),
+            })
+        })
+        .collect()
+}
+
+fn two_step_token(data: &Value) -> Result<Option<String>, String> {
+    match i64_field(data, &["verificationType"]) {
+        Some(1) => text_field(data, &["verificationToken"])
+            .map(Some)
+            .ok_or_else(|| bad_answer("two-step code", "no token")),
+        Some(2) => Ok(None),
+        other => Err(bad_answer("two-step code", format!("type {other:?}"))),
+    }
 }
 
 pub fn normalize_phone(phone: &str) -> String {
@@ -3562,6 +3662,47 @@ mod tests {
         .unwrap();
         let urls: Vec<&str> = question.choices.iter().map(|c| c.avatar_url.as_str()).collect();
         assert_eq!(urls, ["https://cdn/a.jpg", "https://cdn/b.jpg", ""]);
+    }
+
+    #[test]
+    fn two_step_check_is_read() {
+        let url = |url: &str| two_step_url(&json!({"secureUrl": url, "sessionToken": ""}));
+        assert!(url("https://zm-verification-center.zaloapp.com/2fa?session=a&lang=vi").is_some());
+        for other in [
+            "http://zm-verification-center.zaloapp.com/2fa?session=a",
+            "https://zm-verification-center.zaloapp.com.example.com/2fa?session=a",
+            "https://zm-verification-center.zaloapp.com@example.com/2fa?session=a",
+            "https://zm-verification-center.zaloapp.com/other?session=a",
+            "",
+        ] {
+            assert!(url(other).is_none(), "{other}");
+        }
+
+        let way = |id: &str, title: &str| {
+            format!(
+                r#"<div class="login-button recommend-button" {id} id="x"><img src="/a.svg" alt="">
+                <div class="button-title">{title}</div><div class="fee-label">Tính phí</div>
+                <div class="button-description"> Gửi đến a***@***.com </div></div>"#
+            )
+        };
+        let page = [
+            way(r#"method="1""#, "Thiết bị"),
+            way(r#"method="2""#, "Email"),
+            way(r#"method="6""#, "Tổng đài"),
+            way(r#"data-bs-toggle="offcanvas""#, ""),
+        ]
+        .concat();
+        let ways: Vec<_> = parse_two_step_ways(&page).into_iter().map(|way| (way.id, way.label)).collect();
+        let expected = [("1", "Thiết bị"), ("2", "Email")]
+            .map(|(id, title)| (id.to_string(), format!("{title}\nGửi đến a***@***.com")));
+        assert_eq!(ways, expected);
+        assert!(parse_two_step_ways("").is_empty());
+
+        let token = |data: Value| two_step_token(&data);
+        assert_eq!(token(json!({"verificationToken": "t", "verificationType": 1})), Ok(Some("t".to_string())));
+        assert_eq!(token(json!({"verificationType": 2})), Ok(None));
+        assert!(token(json!({"verificationToken": "", "verificationType": 1})).is_err());
+        assert!(token(json!("")).is_err());
     }
 
     #[test]

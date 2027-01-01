@@ -34,6 +34,12 @@
     <string name="submit_answer_of">Gửi câu trả lời (đã chọn %1$d/%2$d)</string>
     <string name="checking">Đang kiểm tra…</string>
     <string name="security_check">Kiểm tra bảo mật</string>
+    <string name="code_task">Nhập mã Zalo gửi cho bạn</string>
+    <string name="code_label">Mã xác thực (6 số)</string>
+    <string name="submit_code">Gửi mã xác thực</string>
+    <string name="resend_code">Gửi lại mã khác</string>
+    <string name="resend_wait">Có thể gửi lại mã sau %d phút</string>
+    <string name="other_way">Chọn cách khác</string>
     <string name="captcha_task">Nhập các ký tự trong hình.</string>
     <string name="captcha_needed">Zalo cần bạn nhập mã captcha để đăng nhập tiếp.</string>
     <string name="captcha_image">Hình captcha</string>

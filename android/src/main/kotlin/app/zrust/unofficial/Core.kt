@@ -24,6 +24,7 @@ interface Core {
     fun signIn(phone: String, password: String)
     fun toggleChoice(index: Int)
     fun answerQuestion(phone: String, password: String)
+    fun answerCode(phone: String, password: String, code: String)
     fun answerCaptcha(phone: String, password: String, answer: String)
     fun cancelSignIn()
     fun logOut(deleteMessages: Boolean)

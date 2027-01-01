@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.delay
 
 /** Longest side of a friend's picture in pixels, which also tells it apart from the pictures of chats. */
 private const val AVATAR_SIZE = 160
@@ -63,9 +66,13 @@ class SignInState(private val core: Core) {
     var phone by mutableStateOf("")
     var password by mutableStateOf("")
     var captchaAnswer by mutableStateOf("")
+    var code by mutableStateOf("")
 
-    /** At most one of these two is set; without them the form shows. */
+    /** The latest of these is the step that shows; without them the form does. */
     var question by mutableStateOf<Event.AskQuestion?>(null)
+        private set
+    /** The question stays below it, with the ways to receive a code. */
+    var codeStep by mutableStateOf<Event.AskCode?>(null)
         private set
     var captcha by mutableStateOf<Pixels?>(null)
         private set
@@ -81,6 +88,7 @@ class SignInState(private val core: Core) {
             is Event.AskQuestion -> {
                 question = event
                 selected = event.choices.map { false }
+                leaveCode()
                 captcha = null
                 avatars = emptyMap()
                 event.choices.map { it.avatarUrl }.filter { it.isNotEmpty() }.distinct()
@@ -91,7 +99,12 @@ class SignInState(private val core: Core) {
                     avatars += event.url to event.picture.toImage()
                 }
             is Event.ChoicesSelected -> selected = event.selected
+            is Event.AskCode -> {
+                codeStep = event
+                code = ""
+            }
             is Event.AskCaptcha -> {
+                leaveCode()
                 question = null
                 captcha = event.picture
                 captchaAnswer = ""
@@ -105,7 +118,14 @@ class SignInState(private val core: Core) {
         }
     }
 
+    /** Back to the ways to receive a code. */
+    fun leaveCode() {
+        codeStep = null
+        code = ""
+    }
+
     private fun clear() {
+        leaveCode()
         password = ""
         captchaAnswer = ""
         question = null
@@ -119,6 +139,7 @@ class SignInState(private val core: Core) {
 fun SignInScreen(state: AppState) {
     val signIn = state.signIn
     val question = signIn.question
+    val codeStep = signIn.codeStep
     val captcha = signIn.captcha
     var startOver by rememberSaveable { mutableStateOf(false) }
     BackHandler(question != null || captcha != null) { startOver = !startOver && !state.busy }
@@ -132,6 +153,7 @@ fun SignInScreen(state: AppState) {
                 state.core.cancelSignIn()
             })
         }
+        codeStep != null -> Code(state, codeStep)
         question != null -> key(question) { Question(state, question) } // a reloaded list starts at its top
         captcha != null -> Captcha(state, captcha)
     }
@@ -285,6 +307,57 @@ private fun ChoiceRow(
 }
 
 @Composable
+private fun Code(state: AppState, step: Event.AskCode) {
+    val signIn = state.signIn
+    val submit = { state.core.answerCode(signIn.phone, signIn.password, signIn.code) }
+    var canResend by remember(step) { mutableStateOf(false) }
+    LaunchedEffect(step) {
+        delay(step.waitMinutes.minutes)
+        canResend = true
+    }
+    Page {
+        Text(stringResource(R.string.security_check), color = MaterialTheme.colorScheme.primary)
+        Text(
+            stringResource(R.string.code_task),
+            Modifier.semantics { heading() },
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(step.way, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(
+            value = signIn.code,
+            onValueChange = { text -> signIn.code = text.filter { it in '0'..'9' }.take(6) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !state.busy,
+            label = { Text(stringResource(R.string.code_label)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { submit() }),
+        )
+        SignInStatus(state)
+        WideButton(
+            stringResource(if (state.busy) R.string.checking else R.string.submit_code),
+            submit,
+            primary = true,
+            enabled = !state.busy && signIn.code.length == 6,
+        )
+        WideButton(
+            if (canResend) stringResource(R.string.resend_code) else stringResource(R.string.resend_wait, step.waitMinutes),
+            { state.core.answerQuestion(signIn.phone, signIn.password) },
+            enabled = !state.busy && canResend,
+        )
+        WideButton(stringResource(R.string.other_way), signIn::leaveCode, enabled = !state.busy)
+        WideButton(stringResource(R.string.start_over), state.core::cancelSignIn, enabled = !state.busy)
+        Text(
+            stringResource(R.string.password_in_memory),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 14.sp,
+        )
+    }
+}
+
+@Composable
 private fun Captcha(state: AppState, captcha: Pixels) {
     val signIn = state.signIn
     val submit = { state.core.answerCaptcha(signIn.phone, signIn.password, signIn.captchaAnswer) }
@@ -338,6 +411,7 @@ private fun Captcha(state: AppState, captcha: Pixels) {
 private fun SignInStatus(state: AppState) {
     val rejection = state.signIn.question?.rejection
     val hint = when {
+        state.signIn.codeStep != null -> ""
         rejection != null -> stringResource(R.string.answer_rejected, rejection)
         state.signIn.question != null -> stringResource(R.string.question_needed)
         state.signIn.captcha != null -> stringResource(R.string.captcha_needed)

@@ -27,6 +27,7 @@ class SignInTest {
         signIn.phone = "0900000000"
         signIn.password = "x"
         signIn.captchaAnswer = "abc"
+        signIn.code = "123456"
     }
 
     @Test
@@ -53,13 +54,35 @@ class SignInTest {
     }
 
     @Test
+    fun theWaysStayBelowTheCode() {
+        state.onEvent(question)
+        state.onEvent(Event.ChoicesSelected(List(4) { it == 1 }))
+        type()
+        state.onEvent(Event.AskCode("Email", 15))
+        assertEquals("", signIn.code)
+        // A wrong code keeps the step, and another way keeps the choice that the core also keeps.
+        state.onEvent(Event.Failed("No"))
+        assertNotNull(signIn.codeStep)
+        type()
+        signIn.leaveCode()
+        assertNull(signIn.codeStep)
+        assertEquals("", signIn.code)
+        assertEquals(listOf(false, true, false, false), signIn.selected)
+        for (next in listOf(question, captcha, Event.SignInCancelled)) {
+            state.onEvent(Event.AskCode("Email", 15))
+            state.onEvent(next)
+            assertNull(signIn.codeStep)
+        }
+    }
+
+    @Test
     fun secretsDoNotOutliveTheirStep() {
         for (end in listOf(Event.SignedIn("made up"), Event.SignInCancelled, Event.SignedOut)) {
             type()
             state.onEvent(captcha)
             type()
             state.onEvent(end)
-            assertEquals("", signIn.password + signIn.captchaAnswer)
+            assertEquals("", signIn.password + signIn.captchaAnswer + signIn.code)
             assertNull(signIn.captcha)
         }
         val account = state.settings

@@ -25,7 +25,7 @@ Also true, but secondary: it sends no "received" or "seen" receipts, it contains
 ## Operating Context
 
 - Used on a personal phone with the user's real Zalo account. The conversations are private.
-- First use is a phone number and password sign-in. Zalo may interrupt it with a security question, a "pick your friends" check or a captcha, and a wrong answer means trying again.
+- First use is a phone number and password sign-in. Zalo may interrupt it with a security question, a "pick your friends" check, a two-step verification code or a captcha, and a wrong answer means trying again.
 - After that, the routine is: open the app, scan recent conversations, open one, read, reply.
 - Conversations are one-to-one chats, groups, and My Cloud (the user's own notes and files).
 

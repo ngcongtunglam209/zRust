@@ -24,6 +24,7 @@ object RustCore : Core {
     external override fun signIn(phone: String, password: String)
     external override fun toggleChoice(index: Int)
     external override fun answerQuestion(phone: String, password: String)
+    external override fun answerCode(phone: String, password: String, code: String)
     external override fun answerCaptcha(phone: String, password: String, answer: String)
     external override fun cancelSignIn()
     external override fun logOut(deleteMessages: Boolean)

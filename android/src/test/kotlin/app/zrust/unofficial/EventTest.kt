@@ -81,6 +81,7 @@ class EventTest {
             listOf(Event.AskQuestion("Ai là bạn?", "Chọn 1", listOf(choice), 1, null)),
             all<Event.AskQuestion>(),
         )
+        assertEquals(listOf("Email\na***@***.com" to 15), all<Event.AskCode>().map { it.way to it.waitMinutes })
         assertEquals(1, all<Event.SessionOver>().size)
         assertEquals(listOf(Event.ChoicesSelected(listOf(true, false))), all<Event.ChoicesSelected>())
         assertEquals(

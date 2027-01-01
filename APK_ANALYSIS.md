@@ -124,6 +124,24 @@ makes `seq/answer` return `error_code: -1003` with an empty message and no data.
 Calling `check-session` and `seq/get-question` again on the same session returns
 a fresh question, and a correct answer to that one completes the sign-in.
 
+### Two-step verification (2027-01-02)
+
+Seen on a real account with a new device: `error_code: 2048`, message "Need verify account", and `data` with only
+`secureUrl` and an **empty** `sessionToken`. The address is `https://zm-verification-center.zaloapp.com/2fa?session=…&lang=vi`.
+Zalo's app opens it in a web view; its scripts are `/static/js/2fa.js`, `otp_input.js` and `zotp.js`. Every request
+keeps the query of the address.
+
+- `GET /2fa`: HTML with one `login-button` per way to receive a code, its number in `method`. 1 is a recently used
+  device, 2 the email, 3 the phone number, 6 to 8 calling Zalo (the number to call is only in the page `/otp-input`).
+  There is no request that lists them as JSON.
+- `POST /api/v1/2fa/methods` with `{"method": 2}` sends a code, and another one when repeated. `data` is an empty string.
+- `POST /api/v1/2fa/verify` (the page adds `method=2` to the query) with `{"method": 2, "code": "123456"}` returns
+  `{"verificationToken", "verificationType": 1}`.
+- Type 1: the token goes to `/api/register/verifyAccount`. Type 2: Zalo's app sends the password again. Only type 1 was seen.
+  zrust signed in this way, with an empty `pwd_token`, because Zalo sent none.
+- From the scripts, not seen: -1003 wrong code, 102 expired, -1001 too many codes, -1002 blocked. The page offers another
+  code after 15 minutes for the email and 5 for the others.
+
 ### Mobile inbox (main screen, 2026-12-30)
 
 The APK's chat path is implemented mostly in native/socket code, so the Rust

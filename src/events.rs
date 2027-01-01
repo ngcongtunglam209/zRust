@@ -28,6 +28,9 @@ pub fn encode(event: UiEvent) -> (String, Vec<u8>) {
             })
         }
         UiEvent::ChoicesSelected(selected) => json!({ "type": "ChoicesSelected", "selected": selected }),
+        UiEvent::AskCode { way, wait_minutes } => {
+            json!({ "type": "AskCode", "way": way, "wait_minutes": wait_minutes })
+        }
         UiEvent::AskCaptcha { width, height, rgba } => {
             pixels = rgba;
             json!({ "type": "AskCaptcha", "width": width, "height": height })
@@ -254,6 +257,7 @@ mod tests {
                 rejection: None,
             },
             UiEvent::ChoicesSelected(vec![true, false]),
+            UiEvent::AskCode { way: "Email\na***@***.com".to_string(), wait_minutes: 15 },
             UiEvent::AskCaptcha { width: 1, height: 1, rgba: vec![9, 8, 7, 255] },
             UiEvent::SignedIn { account: "Tài khoản thử".to_string() },
             UiEvent::SignInCancelled,
@@ -324,7 +328,7 @@ mod tests {
             lines.push('\n');
             sizes.push(pixels.len());
         }
-        assert_eq!((sizes[4], sizes[28], sizes.iter().sum::<usize>()), (4, 8, 12));
+        assert_eq!((sizes[5], sizes[29], sizes.iter().sum::<usize>()), (4, 8, 12));
         if let Some(path) = std::env::var_os("ZRUST_WRITE_EVENTS") {
             std::fs::write(path, &lines).unwrap();
         }

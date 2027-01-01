@@ -42,7 +42,8 @@ Not found in Zalo's app: the Facebook SDK, AppsFlyer, Adjust and Sentry. Whether
 Signing in:
 
 - Phone number and password, through the endpoints of Zalo's Android app.
-- The checks Zalo may add: a security question, choosing your friends from pictures, or a captcha. A wrong answer lets you try again.
+- The checks Zalo may add: a security question, choosing your friends from pictures, two-step verification, or a captcha. A wrong answer lets you try again.
+- Two-step verification: Zalo sends the code to your email, your phone number or a device you used recently, whichever it offers. Calling Zalo to get a code is not supported.
 - The session is saved on the phone and restored at the next launch.
 - Log out asks Zalo to end the session and removes it from the phone. You choose whether to keep the saved messages.
 - Zalo allows one phone app per account: signing in to Zalo's own app on a phone ends zrust's session, and signing in to zrust ends that one. zrust then says so and asks you to sign in again; the saved messages stay.
@@ -221,9 +222,9 @@ If an ad blocker blocks `centralized.zaloapp.com`, sign-in stops before the pass
 
 ## Tested on
 
-One phone, a Samsung SM-G998U with Android 15, and one real account. On it, sign-in with the friend check, the inbox, live one-to-one messages, sending to a one-to-one chat and a group, photos, stickers and an older group page have worked. That was with the earlier Slint interface on the same Rust core. With the Kotlin interface, the one that is released, these have worked on that phone: opening with a saved session, signing in again, text, notifications with a quick reply, a muted group staying silent, sending a small file to My Cloud, noticing that Zalo ended the session, recalling a message, replying, reactions, downloading a received file, a chat read on another device losing its dot, and the app lock.
+One phone, a Samsung SM-G998U with Android 15, and one real account. On it, sign-in with the friend check, the inbox, live one-to-one messages, sending to a one-to-one chat and a group, photos, stickers and an older group page have worked. That was with the earlier Slint interface on the same Rust core. With the Kotlin interface, the one that is released, these have worked on that phone: opening with a saved session, signing in again, two-step verification, text, notifications with a quick reply, a muted group staying silent, sending a small file to My Cloud, noticing that Zalo ended the session, recalling a message, replying, reactions, downloading a received file, a chat read on another device losing its dot, and the app lock.
 
-Not yet seen on a real account: the security question, the captcha, and a group message arriving live.
+Not yet seen on a real account: the security question, the captcha, a wrong two-step code, and a group message arriving live.
 
 ## Licence
 

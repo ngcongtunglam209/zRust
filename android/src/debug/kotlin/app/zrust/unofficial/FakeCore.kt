@@ -160,9 +160,14 @@ class FakeCore : Core {
     override fun answerQuestion(phone: String, password: String) {
         val right = selected.withIndex().all { (i, on) -> on == (i < 2) }
         work("Checking the security answer...") {
-            if (right) emit(Event.AskCaptcha(madeUpPicture(200, 80))) else ask("That answer is wrong.")
+            if (right) emit(Event.AskCode("Email\na***@example.com", 1)) else ask("That answer is wrong.")
         }
     }
+
+    override fun answerCode(phone: String, password: String, code: String) =
+        work("Checking the code...") {
+            emit(if (code == "000000") Event.Failed("Wrong code.") else Event.AskCaptcha(madeUpPicture(200, 80)))
+        }
 
     override fun answerCaptcha(phone: String, password: String, answer: String) =
         work("Checking the captcha...") {

@@ -67,6 +67,7 @@ On every fresh attempt the app registers a ZAID Android device identity. It then
 - `finish_attempt` works on a clone of `Attempt` and writes it back only when the final request returns a response, so a transport error leaves the previous step's state for a retry. The exception is an accepted H5 answer: its token is saved before `verifyAccount`, and changing the selection discards it (`VerifyAccount` goes back to `H5`).
 - A wrong H5 answer comes back as `error_code: -1003` with an empty message. `ask_h5_question` then fetches the question again on the same H5 session and replaces the list.
 - Choice pictures (`thumb`/`avatar`) load after the question is shown and are matched to rows by URL. They are optional: a failure must never block sign-in.
+- Two-step verification (`Mode::TwoStep`) reuses the question: its choices are the ways to receive a code. `Step::Question` makes Zalo send a real one and `Step::Code` checks it. Never send or check a code without the user's tap, and never repeat either: Zalo counts them. `two_step_url` accepts only Zalo's own host, because the code goes there. The address holds the session of the check: never log it.
 - `handle_response` recognises challenges by the fields in the response, not by error code: the same H5 challenge has been seen under different codes.
 - The interface passes phone and password again with every step, so do not clear them while a challenge is showing.
 

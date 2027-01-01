@@ -2,6 +2,7 @@
 {"error":false,"text":"Loading","type":"Status"}
 {"choices":[{"avatar_url":"https://example.com/1.jpg","label":"Bạn thử \"1\""}],"message":"Chọn 1","rejection":null,"required":1,"title":"Ai là bạn?","type":"AskQuestion"}
 {"selected":[true,false],"type":"ChoicesSelected"}
+{"type":"AskCode","wait_minutes":15,"way":"Email\na***@***.com"}
 {"height":1,"type":"AskCaptcha","width":1}
 {"account":"Tài khoản thử","type":"SignedIn"}
 {"type":"SignInCancelled"}

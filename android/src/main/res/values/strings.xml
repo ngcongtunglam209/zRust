@@ -36,6 +36,12 @@
     <string name="submit_answer_of">Submit answer (%1$d of %2$d selected)</string>
     <string name="checking">Checking…</string>
     <string name="security_check">Security check</string>
+    <string name="code_task">Enter the code from Zalo</string>
+    <string name="code_label">Verification code (6 digits)</string>
+    <string name="submit_code">Submit code</string>
+    <string name="resend_code">Send another code</string>
+    <string name="resend_wait">Another code can be sent after %d minutes</string>
+    <string name="other_way">Choose another way</string>
     <string name="captcha_task">Type the characters shown in the image.</string>
     <string name="captcha_needed">Zalo needs a captcha before this sign-in can continue.</string>
     <string name="captcha_image">Captcha image</string>

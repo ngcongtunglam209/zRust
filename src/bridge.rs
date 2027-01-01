@@ -208,6 +208,9 @@ commands! {
     Java_app_zrust_unofficial_RustCore_answerQuestion(phone: text, password: text) {
         core => core.answer_question(&phone, &password)
     }
+    Java_app_zrust_unofficial_RustCore_answerCode(phone: text, password: text, code: text) {
+        core => core.answer_code(&phone, &password, &code)
+    }
     Java_app_zrust_unofficial_RustCore_answerCaptcha(phone: text, password: text, answer: text) {
         core => core.answer_captcha(&phone, &password, &answer)
     }

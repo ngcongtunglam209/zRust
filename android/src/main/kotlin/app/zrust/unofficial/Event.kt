@@ -21,6 +21,8 @@ sealed interface Event {
         val rejection: String?,
     ) : Event
     data class ChoicesSelected(val selected: List<Boolean>) : Event
+    /** Zalo sent a code. Not a data class, because a second code can look the same. */
+    class AskCode(val way: String, val waitMinutes: Int) : Event
     class AskCaptcha(val picture: Pixels) : Event
     data class SignedIn(val account: String) : Event
     data object SignInCancelled : Event
@@ -210,6 +212,7 @@ fun readEvent(json: String, pixels: ByteArray): Event {
             val selected = event.getJSONArray("selected")
             Event.ChoicesSelected(List(selected.length()) { selected.getBoolean(it) })
         }
+        "AskCode" -> Event.AskCode(event.getString("way"), event.getInt("wait_minutes"))
         "AskCaptcha" -> Event.AskCaptcha(Pixels(event.getInt("width"), event.getInt("height"), pixels))
         "SignedIn" -> Event.SignedIn(event.getString("account"))
         "SignInCancelled" -> Event.SignInCancelled

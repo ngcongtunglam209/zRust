@@ -148,6 +148,8 @@ enum Mode {
     Password,
     Question,
     H5,
+    /// The choices of `question` are the ways to receive a code.
+    TwoStep,
     VerifyAccount,
 }
 
@@ -168,6 +170,8 @@ struct Attempt {
     pwd_token: String,
     verification_token: String,
     h5: Option<H5State>,
+    two_step: Option<reqwest::Url>,
+    code: String,
 }
 
 impl Attempt {
@@ -205,7 +209,7 @@ impl Attempt {
         self.selected[index] = !selected;
         // A changed answer has to be sent again instead of reusing the old answer's token.
         if self.mode == Mode::VerifyAccount {
-            self.mode = Mode::H5;
+            self.mode = if self.two_step.is_some() { Mode::TwoStep } else { Mode::H5 };
             self.verification_token.clear();
         }
         Some(self.selected.clone())
@@ -216,6 +220,7 @@ impl Attempt {
 enum Step {
     Fresh,
     Question,
+    Code,
     Captcha,
 }
 
@@ -235,6 +240,13 @@ pub enum UiEvent {
     },
     /// Which choices are selected now, in the order of the question.
     ChoicesSelected(Vec<bool>),
+    /// Zalo sent a code the way the user chose. Submitting the same choice again sends another one.
+    AskCode {
+        /// The choice, in Zalo's words.
+        way: String,
+        /// How long Zalo's own page waits before it offers another code.
+        wait_minutes: u32,
+    },
     AskCaptcha {
         width: u32,
         height: u32,
@@ -621,6 +633,11 @@ impl Core {
         self.start_attempt(Step::Question, phone, password, None);
     }
 
+    /// Submits the code of the two-step check.
+    pub fn answer_code(self: &Arc<Self>, phone: &str, password: &str, code: &str) {
+        self.start_attempt(Step::Code, phone, password, Some(code));
+    }
+
     pub fn answer_captcha(self: &Arc<Self>, phone: &str, password: &str, answer: &str) {
         log::info!("Captcha answer received ({} characters)", answer.chars().count());
         self.start_attempt(Step::Captcha, phone, password, Some(answer));
@@ -631,7 +648,7 @@ impl Core {
         step: Step,
         phone: &str,
         password: &str,
-        captcha_answer: Option<&str>,
+        answer: Option<&str>,
     ) {
         let phone = phone.trim().to_string();
         let password = password.to_string();
@@ -644,8 +661,13 @@ impl Core {
             if step == Step::Fresh {
                 attempt.clear();
             }
-            if let Some(answer) = captcha_answer {
-                attempt.captcha_answer = answer.to_string();
+            if let Some(answer) = answer {
+                let answer = answer.trim().to_string();
+                if step == Step::Code {
+                    attempt.code = answer;
+                } else {
+                    attempt.captcha_answer = answer;
+                }
             }
             if let Err(message) = validate_input(&phone, &password, &attempt, step) {
                 log::warn!("Sign-in input rejected: {message}");
@@ -655,7 +677,9 @@ impl Core {
             self.set_busy(&mut flags, true);
             let text = match step {
                 Step::Fresh => "Signing in with your phone and password...",
+                Step::Question if attempt.mode == Mode::TwoStep => "Asking Zalo to send a code...",
                 Step::Question => "Checking the security answer...",
+                Step::Code => "Checking the code...",
                 Step::Captcha => "Checking the captcha...",
             };
             self.emit(UiEvent::Status { text: text.to_string(), error: false });
@@ -2908,6 +2932,12 @@ fn validate_input(
             }
             Ok(())
         }
+        Step::Code => {
+            if attempt.code.len() != 6 || !attempt.code.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err("Enter the 6 digits of the code.".into());
+            }
+            Ok(())
+        }
         Step::Captcha => {
             if attempt.captcha_answer.trim().is_empty() {
                 return Err("Enter the characters in the image.".into());
@@ -2961,7 +2991,44 @@ async fn finish_attempt(
         String::new()
     };
 
+    if state.mode == Mode::TwoStep {
+        let way = state.question.as_ref().and_then(|question| {
+            let index = state.selected.iter().position(|selected| *selected)?;
+            question.choices.get(index).cloned()
+        });
+        let (Some(url), Some(way)) = (state.two_step.clone(), way) else {
+            return UiEvent::Failed {
+                message: INTERRUPTED.to_string(),
+            };
+        };
+        if step != Step::Code {
+            return match api.send_two_step_code(&device.user_agent, &url, &way.id).await {
+                Ok(()) => UiEvent::AskCode {
+                    wait_minutes: if way.id == "2" { 15 } else { 5 },
+                    way: way.label,
+                },
+                Err(message) => UiEvent::Failed { message },
+            };
+        }
+        match api.check_two_step_code(&device.user_agent, &url, &way.id, &state.code).await {
+            Ok(Some(token)) => {
+                state.verification_token = token;
+                state.mode = Mode::VerifyAccount;
+            }
+            // With the same device, which Zalo now knows.
+            Ok(None) => {
+                state.question = None;
+                state.selected.clear();
+                state.mode = Mode::Password;
+            }
+            Err(message) => return UiEvent::Failed { message },
+        }
+        // A code works once, so a network error below must not lose what it gave.
+        *lock(&core.attempt) = state.clone();
+    }
+
     let response = match state.mode {
+        Mode::TwoStep => unreachable!("the code was checked above"),
         Mode::Password => {
             api.login_password(
                 &device,
@@ -3118,6 +3185,28 @@ async fn handle_response(
     }
 
     if let Some(data) = response.data.as_ref() {
+        if let Some(url) = mobile::two_step_url(data) {
+            let choices = match api.two_step_ways(&device.user_agent, &url).await {
+                Ok(ways) => ways,
+                Err(message) => return UiEvent::Failed { message },
+            };
+            log::info!("Two-step check requested ({} ways)", choices.len());
+            let title = "Two-step verification".to_string();
+            let message = "Select where Zalo should send the code.".to_string();
+            state.mode = Mode::TwoStep;
+            state.h5 = None;
+            state.two_step = Some(url);
+            state.selected = vec![false; choices.len()];
+            state.question = Some(Question {
+                content: title.clone(),
+                note: message.clone(),
+                question_type: String::new(),
+                answer_type: 1,
+                choices: choices.clone(),
+            });
+            return UiEvent::AskQuestion { title, message, choices, required: 1, rejection: None };
+        }
+
         if let Some((secure_url, session_token)) = mobile::h5_challenge(data) {
             if let Some(token) = mobile::extract_text(data, &["pwd_token", "password_token", "token"])
             {
@@ -3193,6 +3282,8 @@ async fn handle_response(
         }
     }
 
+    // No challenge that zrust knows. Without the shape of the answer nobody can tell what Zalo wants.
+    log_question_shape("Sign-in", response.data.as_ref().unwrap_or(&Value::Null));
     if response.code == 0 {
         return UiEvent::Failed {
             message: "Zalo accepted the password but did not finish the sign-in. Try again."
@@ -4104,11 +4195,19 @@ mod tests {
         assert_eq!(attempt.toggle(0), Some(vec![true, false]));
         // The accepted answer no longer counts.
         assert!(attempt.mode == Mode::H5 && attempt.verification_token.is_empty());
+        attempt.mode = Mode::VerifyAccount;
+        attempt.two_step = Some("https://example.com/2fa".parse().unwrap());
         assert_eq!(attempt.toggle(1), Some(vec![false, true]));
+        assert!(attempt.mode == Mode::TwoStep);
         assert_eq!(attempt.toggle(1), Some(vec![false, false]));
         attempt.question.as_mut().unwrap().answer_type = 2;
         attempt.toggle(0);
         attempt.toggle(1);
         assert_eq!(attempt.answer_value(), "a,b");
+
+        for (code, good) in [("123456", true), ("12345", false), ("1234567", false), ("12345a", false)] {
+            attempt.code = code.to_string();
+            assert_eq!(validate_input("0", "x", &attempt, Step::Code).is_ok(), good, "{code}");
+        }
     }
 }
