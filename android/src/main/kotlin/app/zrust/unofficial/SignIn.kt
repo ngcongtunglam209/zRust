@@ -1,9 +1,13 @@
 package app.zrust.unofficial
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,21 +20,29 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,8 +53,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -53,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.time.Duration.Companion.minutes
@@ -163,22 +179,50 @@ fun SignInScreen(state: AppState) {
 private fun SignInForm(state: AppState) {
     val signIn = state.signIn
     val submit = { state.core.signIn(signIn.phone, signIn.password) }
+    val colors = MaterialTheme.colorScheme
+    val fieldShape = RoundedCornerShape(14.dp)
     Page {
-        Text(
-            stringResource(R.string.app_name),
-            Modifier.semantics { heading() },
-            fontSize = 40.sp,
-            lineHeight = 48.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(stringResource(R.string.unofficial_client), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HorizontalDivider()
-        Text(stringResource(R.string.no_trackers))
+        Column(
+            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier.size(72.dp).clip(CircleShape).background(colors.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Symbols.send, contentDescription = null, Modifier.size(36.dp), tint = Color.White)
+            }
+            Text(
+                stringResource(R.string.app_name),
+                Modifier.semantics { heading() },
+                fontSize = 28.sp,
+                lineHeight = 34.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                stringResource(R.string.unofficial_client),
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = colors.surfaceContainer,
+        ) {
+            Text(
+                stringResource(R.string.no_trackers),
+                Modifier.padding(12.dp),
+                fontSize = 14.sp,
+                color = colors.onSurfaceVariant,
+            )
+        }
         OutlinedTextField(
             value = signIn.phone,
             onValueChange = { signIn.phone = it },
             modifier = Modifier.fillMaxWidth(),
             enabled = !state.busy,
+            shape = fieldShape,
             label = { Text(stringResource(R.string.phone_number)) },
             supportingText = { Text(stringResource(R.string.phone_abroad)) },
             singleLine = true,
@@ -189,13 +233,14 @@ private fun SignInForm(state: AppState) {
             onValueChange = { signIn.password = it },
             modifier = Modifier.fillMaxWidth(),
             enabled = !state.busy,
+            shape = fieldShape,
             label = { Text(stringResource(R.string.password)) },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { submit() }),
         )
-        Text(stringResource(R.string.account_warning), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.account_warning), color = colors.onSurfaceVariant, fontSize = 13.sp)
         SignInStatus(state)
         WideButton(
             stringResource(if (state.busy) R.string.signing_in else R.string.sign_in),
@@ -287,28 +332,43 @@ private fun ChoiceRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val choose = if (single) {
         Modifier.selectable(selected, enabled, Role.RadioButton, onClick = onClick)
     } else {
         Modifier.toggleable(selected, enabled, Role.Checkbox) { onClick() }
     }
-    Column(choose) {
+    Surface(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).then(choose),
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) colors.primary.copy(alpha = 0.08f) else colors.surfaceContainer,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant),
+    ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Avatar(choice.label, picture = picture)
-            Text(choice.label, Modifier.weight(1f), fontSize = 17.sp)
+            if (single && choice.avatarUrl.isEmpty()) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(colors.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Symbols.lock, contentDescription = null, Modifier.size(20.dp), tint = colors.primary)
+                }
+            } else {
+                Avatar(choice.label, picture = picture)
+            }
+            Text(choice.label, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 20.sp)
             if (single) RadioButton(selected, null, enabled = enabled) else Checkbox(selected, null, enabled = enabled)
         }
-        HorizontalDivider()
     }
 }
 
 @Composable
 private fun Code(state: AppState, step: Event.AskCode) {
     val signIn = state.signIn
+    val colors = MaterialTheme.colorScheme
     val submit = { state.core.answerCode(signIn.phone, signIn.password, signIn.code) }
     var canResend by remember(step) { mutableStateOf(false) }
     LaunchedEffect(step) {
@@ -316,25 +376,75 @@ private fun Code(state: AppState, step: Event.AskCode) {
         canResend = true
     }
     Page {
-        Text(stringResource(R.string.security_check), color = MaterialTheme.colorScheme.primary)
-        Text(
-            stringResource(R.string.code_task),
-            Modifier.semantics { heading() },
-            fontSize = 22.sp,
-            lineHeight = 28.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(step.way, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(
-            value = signIn.code,
-            onValueChange = { text -> signIn.code = text.filter { it in '0'..'9' }.take(6) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !state.busy,
-            label = { Text(stringResource(R.string.code_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { submit() }),
-        )
+        Column(
+            Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier.size(64.dp).clip(CircleShape).background(colors.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Symbols.lock, contentDescription = null, Modifier.size(30.dp), tint = Color.White)
+            }
+            Text(
+                stringResource(R.string.code_task),
+                Modifier.semantics { heading() },
+                fontSize = 22.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                step.way,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                fontSize = 14.sp,
+            )
+        }
+        // Native 6-digit Telegram-style OTP boxes (no WebView).
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+            BasicTextField(
+                value = signIn.code,
+                onValueChange = { text -> signIn.code = text.filter { it in '0'..'9' }.take(6) },
+                enabled = !state.busy,
+                singleLine = true,
+                cursorBrush = SolidColor(Color.Transparent),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { if (signIn.code.length == 6) submit() }),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(Modifier.alpha(0f)) { inner() }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            repeat(6) { idx ->
+                                val char = signIn.code.getOrNull(idx)?.toString().orEmpty()
+                                val active = idx == signIn.code.length.coerceAtMost(5)
+                                Box(
+                                    Modifier
+                                        .width(44.dp)
+                                        .height(54.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.surfaceContainer)
+                                        .border(
+                                            if (active) 2.dp else 1.dp,
+                                            if (active) colors.primary else colors.outlineVariant,
+                                            RoundedCornerShape(12.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        char,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        }
         SignInStatus(state)
         WideButton(
             stringResource(if (state.busy) R.string.checking else R.string.submit_code),
@@ -347,12 +457,16 @@ private fun Code(state: AppState, step: Event.AskCode) {
             { state.core.answerQuestion(signIn.phone, signIn.password) },
             enabled = !state.busy && canResend,
         )
-        WideButton(stringResource(R.string.other_way), signIn::leaveCode, enabled = !state.busy)
-        WideButton(stringResource(R.string.start_over), state.core::cancelSignIn, enabled = !state.busy)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            TextButton(signIn::leaveCode, enabled = !state.busy) { Text(stringResource(R.string.other_way)) }
+            TextButton(state.core::cancelSignIn, enabled = !state.busy) { Text(stringResource(R.string.start_over)) }
+        }
         Text(
             stringResource(R.string.password_in_memory),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 14.sp,
+            color = colors.onSurfaceVariant,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

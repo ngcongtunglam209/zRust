@@ -415,10 +415,15 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
             if (message.picture.isNotEmpty()) ChatPicture(message, state.pictures, onHold)
             if (message.file != null) FileRow(message, message.file, state)
             val textColor = if (message.fromMe) tg.outText else tg.inText
-            if (message.card.parts.isNotEmpty()) {
-                CardParts(message.card.parts, state.pictures, textColor, onLink)
-            } else if (message.picture.isEmpty() && message.file == null || !onlyPicture) {
+            val hasCard = message.card.parts.isNotEmpty()
+            val showText = message.text.isNotBlank() &&
+                (message.picture.isEmpty() && message.file == null || !onlyPicture) &&
+                (!hasCard || (message.text != "[Attachment]" && message.text != "[Link]" && message.text != message.card.parts.first().title && message.text != message.card.parts.first().text))
+            if (showText) {
                 Text(message.text, color = textColor, fontSize = 16.sp, lineHeight = 21.sp)
+            }
+            if (hasCard) {
+                CardParts(message.card.parts, state.pictures, textColor, onLink)
             }
             if (message.link.isNotEmpty()) {
                 Text(stringResource(R.string.show_link), color = colors.primary, fontWeight = FontWeight.SemiBold)
