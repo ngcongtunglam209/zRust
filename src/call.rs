@@ -135,9 +135,9 @@ fn is_on(data: &Value, key: &str) -> bool {
 
 impl Relay {
     fn from_entry(entry: &Value) -> Option<Self> {
-        let address = |keys: [&str; 2]| keys.iter().map(|key| text(entry, key)).find(|text| !text.is_empty());
-        let rtp = address(["rtp", "rtpaddr"])?;
-        let rtcp = address(["rtcp", "rtcpaddr"]).unwrap_or(rtp);
+        let address = |keys: [&str; 3]| keys.iter().map(|key| text(entry, key)).find(|text| !text.is_empty());
+        let rtp = address(["rtp", "rtpaddr", "rtpIP"])?;
+        let rtcp = address(["rtcp", "rtcpaddr", "rtcpIP"]).unwrap_or(rtp);
         Some(Self { rtp: rtp.parse().ok()?, rtcp: rtcp.parse().ok()? })
     }
 }
@@ -169,7 +169,7 @@ impl Security {
 }
 
 impl Setup {
-    fn from_data(data: &Value) -> Result<Self, End> {
+    fn from_data(data: &Value, relays: Vec<Relay>) -> Result<Self, End> {
         let config = nested(data, "zrtc_config");
         log::info!(
             "Call setup: protocol={:?}, srtpMode={:?}, srtpNoSeq={:?}, directional={}, required={}, own key={}",
@@ -193,12 +193,6 @@ impl Setup {
         } else if !security.directional && security.key.len() != MASTER_LEN {
             return Err(End::Unusable("key"));
         }
-        let relays: Vec<_> = nested(data, "servers")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Relay::from_entry)
-            .collect();
         if relays.is_empty() {
             return Err(End::Unusable("relay"));
         }
@@ -289,18 +283,17 @@ impl Call {
     pub fn incoming(frame: &Frame, now: Instant) -> Result<Self, End> {
         let id = new_call_id(frame).ok_or(End::Unusable("call"))?;
         let data = &frame.body["data"];
-        let setup = Setup::from_data(data)?;
+        // Zalo sends no `servers` here, only the address the caller wrote. Zalo's app uses it unchecked
+        // too, so a changed app can make this phone connect to it and learn its IP address.
+        let relay = Relay::from_entry(data);
+        let setup = Setup::from_data(data, relay.into_iter().collect())?;
         let directional = setup.agree(data)?;
-        // The caller writes this address. Only Zalo's own list shows that it is a relay and not
-        // a computer that would learn this phone's IP address.
-        let address = text(data, "rtpIP").parse().ok();
-        let relay = setup.relays.iter().find(|relay| Some(relay.rtp) == address).copied();
         Ok(Self {
             state: State::SigningIn,
             peer: frame.from,
             id,
             is_outgoing: false,
-            relay: Some(relay.ok_or(End::Unusable("relay"))?),
+            relay,
             setup: Some(setup),
             directional,
             deadline: Some(now + STEP_LIMIT),
@@ -494,7 +487,8 @@ impl Call {
         if i64_field(data, &["id"]) != Some(self.id.into()) || i64_field(data, &["toId"]) != Some(self.peer) {
             return Err(End::Unusable("answer for another call"));
         }
-        Setup::from_data(data)
+        let servers = nested(data, "servers");
+        Setup::from_data(data, servers.as_array().into_iter().flatten().filter_map(Relay::from_entry).collect())
     }
 
     /// `cancel` holds Zalo's codes for a call whose phone did not ring yet, and for one that did.
@@ -598,6 +592,7 @@ mod tests {
     /// The push Bob gets for Alice's offer.
     fn push(config: Value, terms: &str) -> Value {
         let mut data = setup(config);
+        data.as_object_mut().unwrap().remove("servers");
         data["rtpIP"] = RELAY.into();
         data["codec"] = CODECS.into();
         data["extendData"] = terms.into();
@@ -754,11 +749,11 @@ mod tests {
     }
 
     #[test]
-    fn a_caller_cannot_choose_where_this_phone_connects() {
+    fn a_pushed_call_needs_an_address_and_gets_no_direct_connection() {
         let now = Instant::now();
         let terms = offered(now).setup.unwrap().terms();
         let mut data = push(config(), &terms);
-        data["rtpIP"] = "203.0.113.9:3478".into();
+        data["rtpIP"] = "".into();
         assert!(Call::incoming(&frame(402, ALICE, data), now).err() == Some(End::Unusable("relay")));
         assert!(!terms.contains("p2p") && terms.contains(r#""sP2P":0"#));
     }

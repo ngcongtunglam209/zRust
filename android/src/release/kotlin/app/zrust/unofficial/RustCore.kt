@@ -4,7 +4,7 @@ import android.content.Context
 
 fun createCore(): Core = RustCore
 
-/** Off until incoming calls work on a real account. */
+/** Incoming calls worked on a real account (2027-01-01). Off until the user wants them in a release. */
 const val HAS_CALLS = false
 
 @Suppress("UNUSED_PARAMETER") // the debug build needs it
@@ -42,6 +42,8 @@ object RustCore : Core {
     external override fun hangUp()
     external override fun loadSenderPictures(groupId: Long)
     external override fun setHidesStrangers(on: Boolean)
+    external override fun registerPush(token: String)
+    external override fun takePush(content: String)
     external override fun setTakesCalls(on: Boolean)
     external override fun speak(frame: ShortArray): Boolean
     external override fun listen(frame: ShortArray): Boolean

@@ -65,7 +65,11 @@ jobs:
 
       # No Gradle cache: a full download on every run also proves that the list of checksums is complete.
       - name: Test and build the app
-        run: ./android/gradlew -p android --no-daemon testDebugUnitTest assembleRelease
+        env:
+          FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
+        run: |
+          [ -n "$FIREBASE_KEY" ] || echo "::warning::There is no FIREBASE_KEY here, so this APK gets no notifications."
+          ./android/gradlew -p android --no-daemon testDebugUnitTest assembleRelease
 
       - name: Check the APK
         run: |

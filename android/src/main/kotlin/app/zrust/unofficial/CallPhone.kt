@@ -100,6 +100,8 @@ class AndroidPhone(private val context: Context, private val core: Core, private
         if (!isAnnounced) startRingtone()
         isAnnounced = true
         if (onScreen) notifier.stopRinging() else notifier.ringing(caller)
+        // A push keeps the phone connected for ten seconds only, and the call ends with the connection.
+        if (!onScreen) notifier.connectFor(65_000)
     }
 
     /** As the phone's own calls do, in its ringer mode and with Do Not Disturb. */

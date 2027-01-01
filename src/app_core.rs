@@ -54,6 +54,8 @@ enum ToSocket {
     Message(Outgoing),
     Request(Option<Recipient>, OutgoingBody, oneshot::Sender<Frame>),
     Call(CallCommand),
+    /// Came through Firebase, and is handled as if this socket had brought it.
+    Pushed(Frame),
 }
 
 /// What the user does with a call.
@@ -85,8 +87,9 @@ struct Outgoing {
     reply: oneshot::Sender<Result<(), String>>,
 }
 
-/// Most often that the inbox reloads while the app is not on screen, to spare the battery.
-const HIDDEN_RELOAD_GAP: Duration = Duration::from_secs(15);
+/// Most often that the inbox reloads while the app is not on screen, to spare the battery. Far less than
+/// the ten seconds after a push: the new message can come after the first load.
+const HIDDEN_RELOAD_GAP: Duration = Duration::from_secs(2);
 /// The app was away for so long that the chat socket may be dead without a sign of it.
 const LONG_AWAY: Duration = Duration::from_secs(60);
 
@@ -1179,6 +1182,38 @@ impl Core {
         })
     }
 
+    /// Tells Zalo where Firebase reaches this phone.
+    pub fn register_push(self: &Arc<Self>, token: &str) {
+        let (core, token) = (self.clone(), token.to_string());
+        RUNTIME.get().expect("runtime is initialized").spawn(async move {
+            let result = async {
+                let chat = read_chat_session(&core.env)?;
+                let sign = mobile::extract_text(&read_saved_session(&core.env)?.data, &["sign"]).unwrap_or_default();
+                log::info!("Sending the push token, with sign={}", !sign.is_empty());
+                MobileClient::new()?.submit_push_token(&chat, &token, &sign).await
+            };
+            match result.await {
+                Ok(()) => log::info!("Zalo took the push token"),
+                Err(error) => log::warn!("Zalo did not take the push token: {error}"),
+            }
+        });
+    }
+
+    /// What Zalo pushed through Firebase. Only a new call is read: messages come with the chat socket,
+    /// which Android's side opens for every push.
+    pub fn take_push(self: &Arc<Self>, content: &str) {
+        let frame = read_chat_session(&self.env).ok().and_then(|chat| socket::frame_from_push(content, chat.uid));
+        log::info!("Firebase push: command={:?}", frame.as_ref().map(|frame| frame.cmd));
+        let Some(frame) = frame.filter(|frame| call::new_call_id(frame).is_some()) else { return };
+        RUNTIME.get().expect("runtime is initialized").spawn(async move {
+            if wait_connected().await.is_ok()
+                && let Some(outbox) = lock(&OUTBOX).as_ref()
+            {
+                let _ = outbox.send(ToSocket::Pushed(frame));
+            }
+        });
+    }
+
     pub fn set_takes_calls(&self, on: bool) {
         lock(&self.flags).takes_calls = on;
     }
@@ -1998,6 +2033,7 @@ async fn run_live(
         };
         let event = match socket.next(wake).await? {
             Event::Woken(Wake::Send(ToSocket::Call(command))) => Event::Woken(Wake::Call(line.on_command(command))),
+            Event::Woken(Wake::Send(ToSocket::Pushed(frame))) => Event::Frame(frame),
             event => event,
         };
         if let Event::Woken(Wake::Call(message)) = event {
@@ -3868,7 +3904,7 @@ mod tests {
         let body = serde_json::json!({ "data": {
             "id": id, "ts": mobile::unix_ms() as i64 - age_ms, "checkExpire": 30_000,
             "protocol": 3, "sessId": "an-invented-session-with-more-than-thirty-characters",
-            "servers": [{ "rtp": relay.to_string() }], "rtpIP": relay.to_string(),
+            "rtpIP": relay.to_string(),
             "zrtc_config": { "srtpMode": 1 }, "codec": [{ "name": "opus/16000/1" }],
             "extendData": { "srtpMode": 1 },
         }});

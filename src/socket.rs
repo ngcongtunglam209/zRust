@@ -15,7 +15,7 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
-use crate::mobile::{ANDROID_MODEL, CLIENT_TYPE, ZALO_APP_VERSION, value_from_bytes};
+use crate::mobile::{ANDROID_MODEL, CLIENT_TYPE, ZALO_APP_VERSION, i64_field, value_from_bytes};
 
 const BODY_KEY: &[u8; 32] = b"P1BL2G5I7NJD2H3JAUD554G7645PH54F";
 const CHECKSUM_MAGIC: u32 = 0x6CE7_DAA0;
@@ -514,6 +514,31 @@ fn open_frame(wire_type: u8, body: Vec<u8>, key: &[u8]) -> Result<Frame, String>
     })
 }
 
+/// Reads the frame that Zalo sent through Firebase because no chat socket was open.
+pub fn frame_from_push(content: &str, own_id: i64) -> Option<Frame> {
+    let push: Value = serde_json::from_str(content).ok()?;
+    let number = |key: &str| i64_field(&push, &[key]);
+    if number("userId")? != own_id {
+        return None;
+    }
+    let from = u32::try_from(number("sourceId")?).ok()?;
+    let body = base64::engine::general_purpose::STANDARD
+        .decode(push["data"].as_str()?.split_whitespace().collect::<String>())
+        .ok()?;
+    Some(Frame {
+        cmd: number("cmd")?.try_into().ok()?,
+        sub_cmd: 0,
+        seq: 0,
+        code: 0,
+        is_answer: false,
+        is_receipt: false,
+        from: from.into(),
+        to: number("destId").unwrap_or(0),
+        id: 0,
+        body: value_from_bytes(&mask_body(&body, number("sizeFrame")?.try_into().ok()?, from))?,
+    })
+}
+
 /// Commands that mean a conversation changed; typing, seen and delivery updates are not here.
 pub fn is_message_command(cmd: u16) -> bool {
     matches!(
@@ -581,6 +606,20 @@ mod tests {
             hex::encode(build_frame(2, 2, 1, None, 7, UID, &body)),
             "1d00000002ab4a6e77010107000000fb8f891b03020002b7bccba687ad"
         );
+    }
+
+    #[test]
+    fn reads_a_push_only_for_its_own_account() {
+        let masked = mask_body(br#"{"data":{"id":5}}"#, 40, 77);
+        let push = |user: &str| {
+            let data = base64::engine::general_purpose::STANDARD.encode(&masked);
+            json!({"cmd": 402, "sourceId": 77, "destId": UID, "sizeFrame": 40, "userId": user, "data": data}).to_string()
+        };
+        let frame = frame_from_push(&push(&UID.to_string()), UID.into()).unwrap();
+        assert_eq!((frame.cmd, frame.from, frame.to), (402, 77, UID.into()));
+        assert_eq!(frame.body["data"]["id"], 5);
+        assert!(frame_from_push(&push("1"), UID.into()).is_none());
+        assert!(frame_from_push("{}", UID.into()).is_none());
     }
 
     #[test]

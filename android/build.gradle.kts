@@ -12,7 +12,13 @@ plugins {
 // The one place for the version; the release's tag must match it.
 val version = Regex("""(?m)^version = "(.+)"""").find(file("../Cargo.toml").readText())!!.groupValues[1]
 
+// The key of Zalo's Firebase project, which wakes the app. It stays out of the repository; without it there
+// are no notifications.
+val firebaseKey = System.getenv("FIREBASE_KEY").orEmpty()
+    .ifEmpty { file("../signing/firebase.key").takeIf { it.exists() }?.readText().orEmpty() }.trim()
+
 android {
+    buildFeatures.buildConfig = true
     namespace = "app.zrust.unofficial"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
@@ -35,6 +41,7 @@ android {
     }
     buildTypes.named("release") {
         ndk.abiFilters += "arm64-v8a"
+        buildConfigField("String", "FIREBASE_KEY", "\"$firebaseKey\"")
         isMinifyEnabled = true
         isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

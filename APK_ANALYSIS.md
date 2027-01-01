@@ -193,6 +193,24 @@ socket. Command 121 with the newest known message ID (8 bytes) and a page size
 `lastMsgId` and `msg[]{text,ts}`. The first answer ignores the given ID: it repeats
 every message that was never confirmed as delivered, and zrust confirms none.
 
+### Pushes through Firebase (2027-01-01)
+
+Read in the APK (`mjv.d`, `sej`, `oxv.S2`, `ijv.b`, `kos.p`, `RequestBase`), and seen on a real account where noted:
+
+- Registering: `GET https://talk-m.zaloapp.com/api/fcm`, not encrypted, signed with `sig`: `method=submitToken`,
+  `type=1`, `token`, `extType=fcm`, `source` (1 no earlier token, 2 changed, 3 the same after 7 days), and the
+  session's `sign`. `type=2` unregisters. Zalo answers 0 even to a token that is not one (seen), so its answer
+  proves nothing.
+- The old broadcast `com.google.iid.TOKEN_REQUEST` gave only 9 characters, no token (seen). Play services give
+  one through their service `com.google.android.c2dm.intent.REGISTER`.
+- A push has the extras `cmd`, `content` and `ack_data`. Command 1635 only wakes the app; it came about once a
+  second while a call rang (seen). Command 101 came with 718 characters of content (seen), not read by zrust.
+- `content` is JSON; its `data` is masked with a fixed key, the frame size and the sender, as on the socket, so
+  it hides nothing from Google.
+- The app reports `ack_data` to `outapp-notifack.zaloapp.com`. zrust never does.
+- Once zrust's token was registered, no push for Zalo's own app on the same phone was seen. That Zalo keeps one
+  token per account is a guess that fits.
+
 ### When Zalo ends the session (2026-12-31)
 
 Seen once on the phone, after the account signed in to Zalo's own phone app: every
@@ -777,7 +795,7 @@ Later calls with sound, the same day:
 - 403 with status 3 came when the other person declined. 407 came between 0.4 and 4 seconds after 415, and
   once not within 17 seconds.
 
-Incoming calls and longer calls are untried. In the rest of this section, "Read" means it was followed in the
+An incoming call worked the same day, for a few seconds; longer calls are untried. In the rest of this section, "Read" means it was followed in the
 code of version 261202911 (jadx output, and the disassembly of `libzrtc.so`, which has symbols).
 
 The desktop calls in `vendor/zalo-proto` use HTTP (`/api/voicecall/*`). The phone app does not: every
@@ -836,6 +854,9 @@ Relay (read: `ZRTPPacket`, `ZRTPConnector`; not the ZRTP of RFC 6189):
 - Command 3, sub-command 0, with the token and `u32` call, leaves the relay.
 - Sound goes out as `u8` 3, `u32` token, SRTP, and comes in as `u8` 4, SRTP.
 - An entry of `servers` has `rtp` or `rtpaddr`, and `rtcp` or `rtcpaddr`, each `ip:port`.
+- Push 402 has no `servers` (seen on a real account, 2027-01-01), only `rtpIP`, `rtcpIP` and `rtpSerIp`. The
+  app checks only that the first two are not empty (`uot`) and gives them to its native library. Whether that
+  or Zalo's server checks them further is not known.
 - Command 2 is a ping. Both callers found (`Peer::onResetSocket`, `updateAddressSocketWithCurServer`) send
   it after the socket or its server changed. zrust keeps one socket and sends none. `pingInterval` in the
   answer to 401 is stored by the app (`uot.M`), and no code was found that reads it.

@@ -30,6 +30,7 @@ const HOST_CHAT_FEMC: &str = "https://fe-mc.chat.zalo.me";
 const HOST_CHAT_PRELOAD: &str = "https://fe-gr-chat.zalo.me";
 const HOST_GROUP_API: &str = "https://group.api.zaloapp.com";
 const HOST_FRIEND: &str = "https://friend.api.zaloapp.com";
+const HOST_TALK: &str = "https://talk-m.zaloapp.com";
 const HOST_TAPI: &str = "https://tapi.api.zaloapp.com";
 const HOST_BACKUP: &str = "https://bkmsg-talk.zaloapp.com";
 const HOST_CLOUD: &str = "https://zcld.chat.zalo.me";
@@ -922,6 +923,47 @@ impl MobileClient {
         params.insert("avatarSize".into(), json!(avatar_size));
         params.insert("method".into(), json!("getProfile"));
         self.chat_plain_get(chat, HOST_TAPI, "/api/contact/getProfile", params, None).await
+    }
+
+    /// Lets Zalo wake this phone through its own Firebase project while no chat socket is open.
+    /// Not `chat_plain_get`: the app builds this request differently.
+    pub async fn submit_push_token(&self, chat: &ChatSession, token: &str, sign: &str) -> Result<(), String> {
+        let mut params = Map::new();
+        for (key, value) in [
+            ("method", "submitToken"),
+            ("api_key", ZALO_API_KEY),
+            ("session_key", &chat.session_key),
+            ("sign", sign),
+            ("type", "1"),
+            ("token", token),
+            ("extType", "fcm"),
+            ("source", "1"),
+            ("ts", &(unix_ms() / 1000).to_string()),
+            ("clientType", &CLIENT_TYPE.to_string()),
+            ("clientVersion", &ZALO_APP_VERSION.to_string()),
+        ] {
+            params.insert(key.into(), json!(value));
+        }
+        let signature = generate_sig(&params);
+        params.insert("sig".into(), json!(signature));
+        let request = self
+            .client
+            .get(format!("{HOST_TALK}/api/fcm"))
+            .query(&params)
+            .header("User-Agent", &chat.user_agent)
+            .header("zcid", zcid_without_prefix(&chat.zcid))
+            .header("nretry", "0")
+            .header("platform", "1")
+            .header("clientVersion", ZALO_APP_VERSION)
+            // Fixed, not read from the phone: Wi-Fi, no SIM.
+            .header("networktype", "0")
+            .header("operator", "-1");
+        let response = read_response("push token", request).await?;
+        log::info!("Push token answer: code {}, has data={}", response.code, response.data.is_some());
+        if response.code != 0 {
+            return Err(refused("push token", &response));
+        }
+        Ok(())
     }
 
     /// Describes the message backup the official app last uploaded. Read-only.

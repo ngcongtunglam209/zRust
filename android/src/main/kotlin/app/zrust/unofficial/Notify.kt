@@ -16,7 +16,10 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.Arrangement
@@ -81,11 +84,20 @@ class NotifyState(private val notifier: Notifier?) {
         if (value) notifier?.clear() // they show what is to be hidden
     }
 
-    /** Starts or ends the service. Android allows the start only while the app is on screen. */
+    /**
+     * A push can start the process, and then the first load brings the news. Ten seconds are left for
+     * the way through Zalo and Google.
+     */
+    fun pushed(sentAtMs: Long) {
+        if (known != null) return
+        known = emptyMap()
+        knownUpTo = sentAtMs - 10_000
+    }
+
     fun refresh(signedIn: Boolean) {
         val allowed = notifier?.allowed() == true
         blocked = on && !allowed
-        notifier?.keepWaiting(on && allowed && signedIn)
+        notifier?.takePushes(on && allowed && signedIn)
     }
 
     fun onEvent(event: Event, isOnScreen: (Long) -> Boolean) {
@@ -124,7 +136,7 @@ class NotifyState(private val notifier: Notifier?) {
 
     /** A reply can come in a new process. That has to stay, because the draft is only in memory. */
     fun stayForReply() {
-        if (notifier?.isWaiting == false) refresh(true)
+        notifier?.connectFor(30_000)
     }
 
     fun replying(id: Long, title: String) {
@@ -175,6 +187,7 @@ private const val INCOMING_ID = 6
 private const val REPLY = "reply"
 private const val IS_GROUP = "is_group"
 private const val TITLE = "title"
+private const val WAIT_MS = "wait_ms"
 
 /** Android's side of `NotifyState`. */
 class Notifier(private val context: Context) {
@@ -182,8 +195,8 @@ class Notifier(private val context: Context) {
     private val settings = context.getSharedPreferences("notifications", Context.MODE_PRIVATE)
     private val main = Handler(context.mainLooper)
     private var isConnected = true
-    var isWaiting = false
-        private set
+    private var isWaiting = false
+    private var takesPushes = false
 
     /** Conversations whose notification only says how the reply ended, and goes in a moment. */
     private val leaving = HashSet<Long>()
@@ -197,12 +210,23 @@ class Notifier(private val context: Context) {
 
     fun allowed() = manager.areNotificationsEnabled()
 
-    fun keepWaiting(wait: Boolean) {
-        val service = Intent(context, WaitService::class.java)
+    /** Asks once for each process and account. The next time the app is opened tries again after a failure. */
+    fun takePushes(on: Boolean) {
+        if (!on) context.stopService(Intent(context, WaitService::class.java))
+        if (on && !takesPushes) {
+            askForPushes(context) { token ->
+                main.post { if (token == null) takesPushes = false else (context as ZrustApp).state.core.registerPush(token) }
+            }
+        }
+        takesPushes = on
+    }
+
+    /** Keeps the phone awake and connected for that long. Throws nothing if Android does not allow it now. */
+    fun connectFor(ms: Long) {
         try {
-            if (wait) context.startService(service) else context.stopService(service)
-        } catch (_: IllegalStateException) {
-            // The app left the screen again. The next time it is opened comes here too.
+            context.startForegroundService(Intent(context, WaitService::class.java).putExtra(WAIT_MS, ms))
+        } catch (error: IllegalStateException) {
+            Log.w("zrust", "Android does not let zrust connect now", error)
         }
     }
 
@@ -416,13 +440,18 @@ class Notifier(private val context: Context) {
 }
 
 /**
- * Keeps the process, and in it the chat connection, while the app is not on screen. Android demands
- * the permanent notice in return. After ending the process it starts the service again, but may stop
- * it at once, and then there are no notifications until the app is opened.
+ * Keeps the phone awake and the chat connection open for a moment after a push or for a reply. Android
+ * demands a notice in return, and shows it only when this takes longer than ten seconds.
  */
 class WaitService : Service() {
     private val app get() = application as ZrustApp
     private var core: Core? = null
+    private val main by lazy { Handler(mainLooper) }
+    private val awake by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zrust:push")
+            .apply { setReferenceCounted(false) }
+    }
+    private var until = 0L
 
     override fun onBind(intent: Intent?) = null
 
@@ -439,10 +468,17 @@ class WaitService : Service() {
             return START_NOT_STICKY
         }
         core = app.state.core.also { it.setStayConnected(true) }
-        return START_STICKY
+        val now = SystemClock.elapsedRealtime()
+        until = maxOf(until, now + (intent?.getLongExtra(WAIT_MS, 0) ?: 0))
+        awake.acquire(until - now)
+        main.removeCallbacksAndMessages(null)
+        main.postDelayed(::stopSelf, until - now)
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        awake.release()
         app.notifier.stoppedWaiting()
         core?.setStayConnected(false)
     }

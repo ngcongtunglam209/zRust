@@ -12,7 +12,7 @@ zrust is an early build. It can replace the official app for reading and sending
 ## No trackers
 
 - No ads, analytics, crash reporting or telemetry, and no calls to Zalo's logging hosts.
-- zrust connects only to the Zalo servers used for sign-in and chat. The one exception is GitHub, and only when you tap "Check for updates" under [Updates](#updates) in the settings: GitHub then sees your IP address and that you use zrust.
+- zrust connects only to the Zalo servers used for sign-in and chat. There are two exceptions. With [notifications](#notifications) on, Google passes on what Zalo sends to wake zrust. The other is GitHub, and only when you tap "Check for updates" under [Updates](#updates) in the settings: GitHub then sees your IP address and that you use zrust.
 - Zalo requires a device ID at sign-in. zrust sends a random one, not your phone's advertising ID or IMEI. The other device details it sends are random or fixed.
 - No "received" or "seen" receipts are sent.
 
@@ -33,7 +33,7 @@ This comes from reading the decompiled Zalo for Android 26.12.02 (build 26120291
 | Location | Code that sends the position, cell tower and Wi-Fi access point without asking, every 6 hours by default, if the location permission is granted | No location permission |
 | Wi-Fi | Code that records the network's name and the names of nearby networks when the network changes | Not read |
 | Contacts | Uploads names and phone numbers | No contacts permission |
-| Permissions | 76 | Internet access, three for notifications, one for the app lock, one to install its own updates, and six for voice calls, which the app does not offer yet: the microphone, using it while the app is not on screen, changing the sound settings, vibrating, lighting up a locked phone for a call, and turning the screen off at the ear |
+| Permissions | 76 | Internet access, four for notifications, one for the app lock, one to install its own updates, and six for voice calls, which the app does not offer yet: the microphone, using it while the app is not on screen, changing the sound settings, vibrating, lighting up a locked phone for a call, and turning the screen off at the ear |
 
 Not found in Zalo's app: the Facebook SDK, AppsFlyer, Adjust and Sentry. Whether message text enters any of these logs was not checked.
 
@@ -73,7 +73,7 @@ Display:
 
 ## What does not work
 
-- [Notifications](#notifications): the switch is there, but they have not been tried with Zalo. Without them, nothing happens while the app is in the background.
+- [Notifications](#notifications) without Google Play services. Nothing then happens while the app is in the background.
 - Sending voice.
 - Sending photos, videos, files and stickers: the buttons are there, but only a file under 1 MB to My Cloud has been tried with Zalo. It arrived.
 - Replying to a message: hold it and choose Reply. A reply can only be text, and links, locations and other special messages cannot be replied to yet. Replies from others show who and what they answer.
@@ -106,11 +106,14 @@ Known limits:
 
 ## Notifications
 
-zrust can notify you of new messages. This is off until you turn it on under Notifications in the settings, because zrust then stays connected to Zalo all the time:
+zrust can notify you of new messages. This is off until you turn it on under Notifications in the settings, because Google then takes part:
 
-- It uses more battery, and Android shows a permanent notice. Friends may see you as online all day.
+- Zalo wakes zrust through its own Firebase project, and zrust connects for a moment to get what is new. This needs Google Play services. Google sees when something comes and what Zalo puts in it, which can include messages. zrust uses none of Google's libraries for this.
+- It was tried on one phone, for one evening (2027-01-01). A phone that lay idle for hours and the use of the battery were not tried.
+- Turning notifications off makes zrust ignore what comes, but does not yet tell Zalo to stop sending it.
+- Zalo may send to one app only, so its own app on the same phone may stop notifying you.
 - A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
-- There is no Google push service. After a restart of the phone or an update of zrust, notifications start when you open zrust. If Android ends zrust, its permanent notice disappears and notifications may stay off until you open it again.
+- After "Force stop" in the phone's settings, nothing comes until you open zrust again.
 - Conversations muted in Zalo stay silent, even when someone mentions you there. zrust reads the list each time it connects, so a change made elsewhere can take until the next connection. If the list cannot be read, muted conversations notify too.
 - Signing in to zrust signs Zalo's own phone app out, so zrust is then the only app that can notify you on the phone.
 - You can reply in the notification, unless the sender is hidden. If the reply is not sent, a notification says so and the text is in the draft of that conversation; zrust never sends it again by itself. A draft is lost when zrust ends.
@@ -155,7 +158,7 @@ The first build also downloads Gradle and the Android libraries and checks each 
 - `dist\zrust.apk` is zrust.
 - `dist\zrust-test.apk` shows made-up conversations. It has no Rust core and no internet permission, and installs beside zrust.
 
-The script creates a debug keystore in `signing\` if there is none, so both APKs are signed with a debug key. Use your own keystore before giving an APK to anyone.
+The script creates a debug keystore in `signing\` if there is none, so both APKs are signed with a debug key. Notifications need the API key of Zalo's Firebase project in `signing\firebase.key`, or in `FIREBASE_KEY` among the repository's secrets; it is in the resources of Zalo's APK as `google_api_key`, and not in this repository. Use your own keystore before giving an APK to anyone.
 
 Install it on a phone with USB debugging turned on:
 

@@ -66,6 +66,12 @@ interface Core {
     /** Call it before `restoreSession`. While on, no picture of a person who is not a friend is looked up or shown. */
     fun setHidesStrangers(on: Boolean)
 
+    /** The address where Firebase reaches this phone. Never log it. */
+    fun registerPush(token: String)
+
+    /** `content` comes from Firebase, and can hold messages: never log it. */
+    fun takePush(content: String)
+
     /** Off until this turns it on. A phone that takes calls rings for the caller. */
     fun setTakesCalls(on: Boolean)
 

@@ -23,6 +23,10 @@ private var updateFailed = false
  * Plays GitHub: version 9.9.9 is this same APK, so Android really installs it. The first download is
  * cut off.
  */
+/** Made-up data needs no pushes. */
+@Suppress("UNUSED_PARAMETER")
+fun askForPushes(context: Context, onEnd: (String?) -> Unit) {}
+
 fun openUpdate(context: Context, address: String): InputStream {
     val apk = File(context.applicationInfo.sourceDir)
     Thread.sleep(700)
@@ -245,6 +249,9 @@ class FakeCore : Core {
         }
         if (visible) loadMessages()
     }
+
+    override fun registerPush(token: String) {}
+    override fun takePush(content: String) {}
 
     override fun setTakesCalls(on: Boolean) {
         takesCalls = on

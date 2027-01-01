@@ -44,7 +44,7 @@ Works today:
 
 Written, but not tried with Zalo: replying to a message with a quote; reactions, to see and to send; recalling one's own message, after a question; removing what others recall; downloading files and videos, to save them or open them with another app; starting a chat from the friends list; pictures of people who are not friends, which can be turned off; and read-only profiles. Another person's phone number is never shown.
 
-Not available today: background notifications (written, off by default, but not tried with Zalo), sending anything other than text (there are buttons for photos, videos, files and stickers, but only a small file to My Cloud has been proven), older one-to-one history from the server, QR or SMS sign-in, registration, password reset, voice calls (being built, incoming ones not tried with Zalo, and not in the released app). Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
+Not available today: background notifications without Google Play services, sending anything other than text (there are buttons for photos, videos, files and stickers, but only a small file to My Cloud has been proven), older one-to-one history from the server, QR or SMS sign-in, registration, password reset, voice calls (being built, both ways worked with Zalo, but not in the released app). Reading the official app's message backup is in progress in `src/backup.rs` and not yet connected to the app.
 
 Constraints:
 - Android 8.0 or later, arm64 only. A Rust core with a Kotlin (Jetpack Compose) interface.

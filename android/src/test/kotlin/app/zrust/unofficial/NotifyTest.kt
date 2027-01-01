@@ -33,6 +33,15 @@ class NotifyTest {
     }
 
     @Test
+    fun theFirstLoadAfterAPushBringsNews() {
+        val notify = NotifyState(null)
+        notify.pushed(100_000)
+        assertEquals(listOf(1L), notify.news(listOf(chat(1, 99_000), chat(2, 50_000))).map { it.id })
+        notify.pushed(10_000) // the app is running by now
+        assertEquals(emptyList<Conversation>(), notify.news(listOf(chat(2, 50_000))))
+    }
+
+    @Test
     fun aReplyEndsInItsOwnNotification() {
         val notify = NotifyState(null)
         val sent = Event.SendDone(1, "Chào", null)
