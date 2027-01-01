@@ -1,5 +1,6 @@
 package app.zrust.unofficial
 
+import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -7,10 +8,56 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
 import kotlin.math.abs
+
+enum class ThemeMode(val key: String, val label: String) {
+    SYSTEM("system", "Theo hệ thống"),
+    LIGHT("light", "Sáng (iOS Day)"),
+    DARK("dark", "Tối (iOS Night)"),
+}
+
+data class ChatWallpaper(val name: String, val light: Color, val dark: Color)
+
+val CHAT_WALLPAPERS = listOf(
+    ChatWallpaper("Mặc định", Color(0xFFDCE6F0), Color(0xFF000000)),
+    ChatWallpaper("Xanh bạc hà", Color(0xFFD7ECD9), Color(0xFF0B1914)),
+    ChatWallpaper("Cát ấm", Color(0xFFF3E9D7), Color(0xFF1A1611)),
+    ChatWallpaper("Oải hương", Color(0xFFE6E0F5), Color(0xFF14111E)),
+    ChatWallpaper("Hồng phấn", Color(0xFFF5E1E8), Color(0xFF1C1116)),
+    ChatWallpaper("Xanh đêm", Color(0xFFCFE0EE), Color(0xFF0E1621)),
+)
+
+class AppearanceState(context: Context? = null) {
+    private val prefs = context?.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+    var themeMode by mutableStateOf(
+        ThemeMode.entries.find { it.key == prefs?.getString("theme", "system") } ?: ThemeMode.SYSTEM,
+    )
+        private set
+    var wallpaper by mutableIntStateOf(
+        (prefs?.getInt("wallpaper", 0) ?: 0).coerceIn(0, CHAT_WALLPAPERS.lastIndex),
+    )
+        private set
+
+    fun setTheme(mode: ThemeMode) {
+        themeMode = mode
+        prefs?.edit { putString("theme", mode.key) }
+    }
+
+    fun setChatWallpaper(index: Int) {
+        wallpaper = index.coerceIn(0, CHAT_WALLPAPERS.lastIndex)
+        prefs?.edit { putInt("wallpaper", wallpaper) }
+    }
+}
+
+val LocalAppearance = staticCompositionLocalOf { AppearanceState() }
 
 /** Telegram iOS (iPhone) palette for Day and Night modes. */
 data class TelegramPalette(
@@ -93,12 +140,17 @@ fun telegramAvatarColor(name: String): Color {
 }
 
 /**
- * The colours of zrust, styled after Telegram for iPhone (iOS Day & Night).
+ * The colours of zrust, styled after Telegram for iPhone (iOS Day & Night) with user theme & wallpaper preferences.
  */
 @Composable
-fun ZrustTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val tg = if (dark) TelegramIosDark else TelegramIosLight
+fun ZrustTheme(appearance: AppearanceState = LocalAppearance.current, content: @Composable () -> Unit) {
+    val dark = when (appearance.themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val wp = CHAT_WALLPAPERS[appearance.wallpaper.coerceIn(0, CHAT_WALLPAPERS.lastIndex)]
+    val tg = (if (dark) TelegramIosDark else TelegramIosLight).copy(chatBg = if (dark) wp.dark else wp.light)
     val scheme = if (dark) {
         darkColorScheme(
             primary = Color(0xFF0A84FF),
@@ -128,7 +180,7 @@ fun ZrustTheme(content: @Composable () -> Unit) {
             error = Color(0xFFFF3B30),
         )
     }
-    CompositionLocalProvider(LocalTelegram provides tg) {
+    CompositionLocalProvider(LocalAppearance provides appearance, LocalTelegram provides tg) {
         MaterialTheme(
             colorScheme = scheme,
             typography = Typography().run { copy(bodyLarge = bodyLarge.copy(letterSpacing = 0.sp)) },

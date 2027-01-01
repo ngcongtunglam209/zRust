@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -104,6 +108,7 @@ fun settingsState(context: Context): SettingsState {
 
 /** The rows of the settings, in their order. Each opens a page. A switch for "seen" receipts is not decided. */
 enum class SettingsPage(@StringRes val title: Int, val icon: ImageVector) {
+    APPEARANCE(R.string.settings, Symbols.sticker),
     NOTIFICATIONS(R.string.notifications, Symbols.bell),
     LOCK(R.string.app_lock, Symbols.lock),
     CALLS(R.string.calls, Symbols.call),
@@ -136,7 +141,7 @@ fun SettingsScreen(state: AppState) {
                     BackButton(back)
                 }
                 Text(
-                    stringResource(page?.title ?: R.string.settings),
+                    if (page == SettingsPage.APPEARANCE) "Giao diện & Hình nền" else stringResource(page?.title ?: R.string.settings),
                     Modifier.align(Alignment.Center).semantics { heading() },
                     color = tg.headerFg,
                     fontSize = 18.sp,
@@ -169,12 +174,13 @@ fun SettingsScreen(state: AppState) {
                                 PageRow(
                                     row.icon,
                                     settingsIconColor(row),
-                                    stringResource(if (loggingOut) R.string.logging_out else row.title),
+                                    if (row == SettingsPage.APPEARANCE) "Giao diện & Hình nền" else stringResource(if (loggingOut) R.string.logging_out else row.title),
                                     !loggingOut,
                                 ) { page = row }
                             }
                         }
                     }
+                    SettingsPage.APPEARANCE -> AppearanceSettings()
                     SettingsPage.NOTIFICATIONS -> NotifySettings(state)
                     SettingsPage.LOCK -> LockSettings(state.lock)
                     SettingsPage.CALLS -> CallSettings(state)
@@ -216,6 +222,7 @@ fun SettingsScreen(state: AppState) {
 }
 
 private fun settingsIconColor(page: SettingsPage) = when (page) {
+    SettingsPage.APPEARANCE -> Color(0xFF007AFF)
     SettingsPage.NOTIFICATIONS -> Color(0xFFFF3B30)
     SettingsPage.LOCK -> Color(0xFF8E8E93)
     SettingsPage.CALLS -> Color(0xFF34C759)
@@ -224,6 +231,69 @@ private fun settingsIconColor(page: SettingsPage) = when (page) {
     SettingsPage.UPDATES -> Color(0xFF5AC8FA)
     SettingsPage.ABOUT -> Color(0xFFFF9500)
     SettingsPage.LOG_OUT -> Color(0xFFFF3B30)
+}
+
+@Composable
+private fun AppearanceSettings() {
+    val appearance = LocalAppearance.current
+    val colors = MaterialTheme.colorScheme
+    val tg = LocalTelegram.current
+    val dark = appearance.themeMode == ThemeMode.DARK ||
+        (appearance.themeMode == ThemeMode.SYSTEM && androidx.compose.foundation.isSystemInDarkTheme())
+
+    Text("CHẾ ĐỘ SÁNG / TỐI", color = colors.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = colors.surface) {
+        Column {
+            ThemeMode.entries.forEachIndexed { idx, mode ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { appearance.setTheme(mode) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(mode.label, Modifier.weight(1f), fontSize = 16.sp)
+                    RadioButton(appearance.themeMode == mode, onClick = null)
+                }
+                if (idx < ThemeMode.entries.lastIndex) {
+                    HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = tg.divider)
+                }
+            }
+        }
+    }
+
+    Text("HÌNH NỀN TRÒ CHUYỆN", color = colors.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = colors.surface) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            CHAT_WALLPAPERS.forEachIndexed { idx, wp ->
+                val selected = appearance.wallpaper == idx
+                val swatch = if (dark) wp.dark else wp.light
+                Column(
+                    Modifier.clickable { appearance.setChatWallpaper(idx) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(swatch)
+                            .border(if (selected) 3.dp else 1.dp, if (selected) colors.primary else tg.divider, CircleShape),
+                    )
+                    Text(
+                        wp.name,
+                        fontSize = 12.sp,
+                        color = if (selected) colors.primary else colors.onSurfaceVariant,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

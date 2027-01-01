@@ -3,14 +3,21 @@ package app.zrust.unofficial
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +48,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,7 +81,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -98,6 +111,9 @@ fun ChatScreen(state: AppState) {
     val thread = chat.open ?: return
     val photo = state.pictures.photo
     var link by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var forwardText by remember { mutableStateOf("") }
 
     LaunchedEffect(thread.id, thread.unread) {
         if (thread.unread) state.markOpened(thread.id)
@@ -114,7 +130,25 @@ fun ChatScreen(state: AppState) {
             // TalkBack must not reach the messages behind a photo.
             .then(if (photo != null) Modifier.clearAndSetSemantics {} else Modifier),
     ) {
-        ChatTitle(state, thread)
+        ChatTitle(state, thread, onSearch = {
+            searching = !searching
+            if (!searching) query = ""
+        })
+        if (searching) {
+            Row(
+                Modifier.fillMaxWidth().background(tg.headerBg).padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    SearchField(query, "Tìm trong đoạn chat...") { query = it }
+                }
+                TextButton({ searching = false; query = "" }) {
+                    Text(stringResource(R.string.cancel), color = tg.headerAccent)
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = tg.divider)
+        }
         if (state.inbox.liveDown || state.inbox.loadFailed) {
             Text(
                 stringResource(if (state.inbox.liveDown) R.string.live_down else R.string.load_failed),
@@ -124,7 +158,7 @@ fun ChatScreen(state: AppState) {
                 textAlign = TextAlign.Center,
             )
         }
-        Messages(state, thread, Modifier.weight(1f)) { link = it }
+        Messages(state, thread, query, Modifier.weight(1f), onLink = { link = it }, onForward = { forwardText = it })
         Column(
             Modifier
                 .fillMaxWidth()
@@ -141,11 +175,12 @@ fun ChatScreen(state: AppState) {
         }
     }
     if (link.isNotEmpty()) LinkDialog(link) { link = "" }
+    if (forwardText.isNotEmpty()) ForwardDialog(state, forwardText) { forwardText = "" }
     if (photo != null) PhotoView(photo, state.pictures::closePhoto)
 }
 
 @Composable
-private fun ChatTitle(state: AppState, thread: Conversation) {
+private fun ChatTitle(state: AppState, thread: Conversation, onSearch: () -> Unit) {
     val focus = LocalFocusManager.current
     val tg = LocalTelegram.current
     Column(Modifier.fillMaxWidth().background(tg.headerBg)) {
@@ -205,8 +240,11 @@ private fun ChatTitle(state: AppState, thread: Conversation) {
                         fontSize = 12.sp,
                     )
                 }
+                IconButton(onSearch, Modifier.size(38.dp)) {
+                    Icon(Symbols.search, stringResource(R.string.search), tint = tg.headerAccent)
+                }
                 if (!thread.isGroup && thread.title != UNKNOWN_CONTACT) {
-                    IconButton(askMicrophone { state.calls.start(thread.id, allowed = it) }, Modifier.size(40.dp)) {
+                    IconButton(askMicrophone { state.calls.start(thread.id, allowed = it) }, Modifier.size(38.dp)) {
                         Icon(Symbols.call, stringResource(R.string.call_start), tint = tg.headerAccent)
                     }
                 }
@@ -218,13 +256,21 @@ private fun ChatTitle(state: AppState, thread: Conversation) {
 }
 
 @Composable
-private fun Messages(state: AppState, thread: Conversation, modifier: Modifier, onLink: (String) -> Unit) {
+private fun Messages(
+    state: AppState,
+    thread: Conversation,
+    query: String,
+    modifier: Modifier,
+    onLink: (String) -> Unit,
+    onForward: (String) -> Unit,
+) {
     val list = rememberLazyListState()
     val today = stringResource(R.string.today)
     val yesterday = stringResource(R.string.yesterday)
-    val rows = remember(thread.messages, today) {
+    val rows = remember(thread.messages, today, query) {
         val now = ZonedDateTime.now()
-        chatRows(thread.messages) { dayLabel(it, now, today, yesterday) }.asReversed()
+        val filtered = if (query.isBlank()) thread.messages else thread.messages.filter { titleMatches(it.text, query) }
+        chatRows(filtered) { dayLabel(it, now, today, yesterday) }.asReversed()
     }
     // The list starts at the bottom, so the newest message is its first item.
     val atNewest by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
@@ -253,7 +299,7 @@ private fun Messages(state: AppState, thread: Conversation, modifier: Modifier, 
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Top), // few messages start at the top
         ) {
-            items(rows, key = { it.key }) { row -> MessageRow(row, state, onLink) }
+            items(rows, key = { it.key }) { row -> MessageRow(row, state, onLink, onForward) }
             item(key = "older") { OlderNote(state.chat, thread) }
         }
         if (unseen) {
@@ -303,7 +349,7 @@ private fun OlderNote(chat: ChatState, thread: Conversation) {
 }
 
 @Composable
-private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) {
+private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit, onForward: (String) -> Unit) {
     val fromMe = row.message.fromMe
     Column(Modifier.fillMaxWidth().padding(top = if (row.first) 6.dp else 0.dp)) {
         if (row.day.isNotEmpty()) {
@@ -330,6 +376,7 @@ private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) 
                 row.first,
                 state,
                 onLink,
+                onForward,
                 Modifier
                     .fillMaxWidth()
                     // Beside the avatar a photo needs more of the width.
@@ -341,7 +388,14 @@ private fun MessageRow(row: ChatRow, state: AppState, onLink: (String) -> Unit) 
 }
 
 @Composable
-private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (String) -> Unit, modifier: Modifier) {
+private fun Bubble(
+    message: Message,
+    first: Boolean,
+    state: AppState,
+    onLink: (String) -> Unit,
+    onForward: (String) -> Unit,
+    modifier: Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
@@ -467,6 +521,10 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
                 DropdownMenuItem({ Text(stringResource(R.string.copy)) }, {
                     menu = false
                     copyText()
+                })
+                DropdownMenuItem({ Text("Chuyển tiếp") }, {
+                    menu = false
+                    onForward(message.text)
                 })
             }
             if (message.canRecall) {
@@ -733,16 +791,110 @@ private fun LinkDialog(link: String, onClose: () -> Unit) {
 }
 
 @Composable
+private fun ForwardDialog(state: AppState, text: String, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Chuyển tiếp tin nhắn") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                items(state.inbox.conversations, key = { "${it.isGroup} ${it.id}" }) { conv ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                state.chat.draft(conv.id).setTextAndPlaceCursorAtEnd(text)
+                                state.openThread(conv)
+                                onClose()
+                            }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ConversationAvatar(state, conv, 36.dp)
+                        Text(conv.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
 private fun PhotoView(photo: Photo, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    var scale by remember(photo) { mutableFloatStateOf(1f) }
+    var offset by remember(photo) { mutableStateOf(Offset.Zero) }
+    var saved by remember(photo) { mutableStateOf(false) }
+
     // The empty click keeps touches from the messages behind it.
     Box(Modifier.fillMaxSize().background(Color.Black).clickable(interactionSource = null, indication = null) {}) {
         if (photo.image != null) {
-            Image(photo.image, stringResource(R.string.photo), Modifier.fillMaxSize())
+            Image(
+                photo.image,
+                stringResource(R.string.photo),
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(photo) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val next = (scale * zoom).coerceIn(1f, 5f)
+                            scale = next
+                            offset = if (next > 1f) offset + pan else Offset.Zero
+                        }
+                    }
+                    .pointerInput(photo) {
+                        detectTapGestures(onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                            }
+                        })
+                    }
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y,
+                    ),
+            )
         }
         CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Box(Modifier.screenPadding().padding(12.dp)) { BackButton(onClose) }
+            Row(
+                Modifier.fillMaxWidth().screenPadding().padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BackButton(onClose)
+                if (photo.image != null) {
+                    TextButton({
+                        if (savePhotoToGallery(context, photo.image.asAndroidBitmap())) saved = true
+                    }) {
+                        Text(if (saved) "Đã lưu ảnh ✓" else "Lưu ảnh", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
+    }
+}
+
+private fun savePhotoToGallery(context: Context, bitmap: Bitmap): Boolean {
+    return try {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "zrust_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/zrust")
+            }
+        }
+        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        context.contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        true
+    } catch (_: Exception) {
+        false
     }
 }
 

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 
 class ZrustApp : Application() {
     val notifier by lazy { Notifier(this) }
+    val appearance by lazy { AppearanceState(this) }
     val state by lazy {
         val main = Handler(mainLooper)
         attachFolder(this).deleteRecursively() // left if the process ended while sending
@@ -43,11 +44,12 @@ class ZrustApp : Application() {
 
 class MainActivity : ComponentActivity() {
     private val state get() = (application as ZrustApp).state
+    private val appearance get() = (application as ZrustApp).appearance
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { ZrustTheme { Locked(state.lock) { App(state) } } }
+        setContent { ZrustTheme(appearance) { Locked(state.lock) { App(state) } } }
     }
 
     override fun onStart() {
