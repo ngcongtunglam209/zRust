@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.ZonedDateTime
 
-private val AVATAR = 54.dp
+private val AVATAR = 58.dp
 
 class InboxState {
     /** Newest first. */
@@ -100,44 +100,45 @@ fun InboxScreen(state: AppState) {
     val now = remember(inbox.conversations) { ZonedDateTime.now() }
 
     Column {
+        // Telegram iOS navigation bar: frosted light/dark surface with centered bold title & compact search bar
         Column(
             Modifier
                 .fillMaxWidth()
                 .background(tg.headerBg)
                 .screenPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Text(
-                stringResource(R.string.messages),
-                color = tg.headerFg,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    stringResource(R.string.messages),
+                    color = tg.headerFg,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
             SearchField(search, stringResource(R.string.search)) {
                 search = it
                 list.requestScrollToItem(0)
             }
-            val canRefresh = inbox.liveDown || inbox.loadFailed
-            if (state.status.isNotEmpty() || canRefresh) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    StatusText(state, Modifier.weight(1f))
-                    if (canRefresh) {
-                        OutlinedButton(state.core::loadMessages, enabled = !state.busy) {
-                            Text(stringResource(if (state.busy) R.string.refreshing else R.string.refresh))
-                        }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = tg.divider)
+        val canRefresh = inbox.liveDown || inbox.loadFailed
+        if (state.status.isNotEmpty() || canRefresh) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusText(state, Modifier.weight(1f))
+                if (canRefresh) {
+                    OutlinedButton(state.core::loadMessages, enabled = !state.busy) {
+                        Text(stringResource(if (state.busy) R.string.refreshing else R.string.refresh))
                     }
                 }
             }
-            SendFailureText(state)
         }
+        SendFailureText(state)
         if (state.busy && inbox.conversations.isEmpty()) {
             LoadingRows()
             return@Column

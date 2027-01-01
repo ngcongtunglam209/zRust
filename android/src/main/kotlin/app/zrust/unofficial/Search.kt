@@ -4,7 +4,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,11 +36,12 @@ fun titleMatches(title: String, search: String): Boolean {
 @Composable
 fun SearchField(text: String, hint: String, onChange: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val tg = LocalTelegram.current
     val interaction = remember { MutableInteractionSource() }
     BasicTextField(
         text,
         onChange,
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        Modifier.fillMaxWidth().heightIn(min = 38.dp),
         textStyle = LocalTextStyle.current.copy(color = colors.onSurface),
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -54,11 +55,16 @@ fun SearchField(text: String, hint: String, onChange: (String) -> Unit) {
             singleLine = true,
             visualTransformation = VisualTransformation.None,
             interactionSource = interaction,
-            placeholder = { Text(hint) },
-            leadingIcon = { Icon(Symbols.search, contentDescription = null) },
-            shape = CircleShape,
-            colors = filledFieldColors(),
-            contentPadding = PaddingValues(vertical = 12.dp),
+            placeholder = { Text(hint, color = colors.onSurfaceVariant) },
+            leadingIcon = { Icon(Symbols.search, contentDescription = null, tint = colors.onSurfaceVariant) },
+            shape = RoundedCornerShape(10.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = tg.searchBg,
+                unfocusedContainerColor = tg.searchBg,
+                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+            ),
+            contentPadding = PaddingValues(vertical = 8.dp),
         )
     }
 }

@@ -148,62 +148,72 @@ fun ChatScreen(state: AppState) {
 private fun ChatTitle(state: AppState, thread: Conversation) {
     val focus = LocalFocusManager.current
     val tg = LocalTelegram.current
-    CompositionLocalProvider(LocalContentColor provides tg.headerFg) {
+    Column(Modifier.fillMaxWidth().background(tg.headerBg)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(tg.headerBg)
                 .screenPadding()
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BackButton(state::back)
-            if (!thread.isGroup && thread.loadsOlder) { // My Cloud, which is no person
-                ConversationAvatar(state, thread, 40.dp)
-                Title(thread.title, Modifier.weight(1f).padding(start = 8.dp))
-                return@Row
+            CompositionLocalProvider(LocalContentColor provides tg.headerAccent) {
+                BackButton(state::back)
             }
-            Row(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(!thread.isGroup || !state.busy, role = Role.Button) {
-                        focus.clearFocus()
-                        if (!thread.isGroup) {
-                            state.openProfile(thread.id, thread.title)
-                        } else if (state.core.loadMembers(thread.id)) {
-                            state.members.loading()
-                            state.open(Screen.MEMBERS)
-                        }
-                    }
-                    .heightIn(min = 48.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ConversationAvatar(state, thread, 40.dp)
-                Column {
+            if (!thread.isGroup && thread.loadsOlder) { // My Cloud
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         thread.title,
-                        fontSize = 18.sp,
-                        lineHeight = 22.sp,
+                        color = tg.headerFg,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(Modifier.padding(end = 8.dp)) { ConversationAvatar(state, thread, 36.dp) }
+            } else {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(!thread.isGroup || !state.busy, role = Role.Button) {
+                            focus.clearFocus()
+                            if (!thread.isGroup) {
+                                state.openProfile(thread.id, thread.title)
+                            } else if (state.core.loadMembers(thread.id)) {
+                                state.members.loading()
+                                state.open(Screen.MEMBERS)
+                            }
+                        }
+                        .heightIn(min = 44.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        thread.title,
+                        color = tg.headerFg,
+                        fontSize = 17.sp,
+                        lineHeight = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         stringResource(if (thread.isGroup) R.string.see_members else R.string.see_profile),
-                        color = tg.headerFg.copy(alpha = 0.78f),
-                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
                     )
                 }
-            }
-            if (!thread.isGroup && thread.title != UNKNOWN_CONTACT) {
-                IconButton(askMicrophone { state.calls.start(thread.id, allowed = it) }, Modifier.size(48.dp)) {
-                    Icon(Symbols.call, stringResource(R.string.call_start))
+                if (!thread.isGroup && thread.title != UNKNOWN_CONTACT) {
+                    IconButton(askMicrophone { state.calls.start(thread.id, allowed = it) }, Modifier.size(40.dp)) {
+                        Icon(Symbols.call, stringResource(R.string.call_start), tint = tg.headerAccent)
+                    }
                 }
+                Box(Modifier.padding(end = 8.dp)) { ConversationAvatar(state, thread, 36.dp) }
             }
         }
+        HorizontalDivider(thickness = 0.5.dp, color = tg.divider)
     }
 }
 
@@ -378,10 +388,10 @@ private fun Bubble(message: Message, first: Boolean, state: AppState, onLink: (S
     val asOne = if (message.picture.isEmpty() && message.file == null && message.card == Card()) Modifier.clearAndSetSemantics { contentDescription = spoken } else Modifier
     val tg = LocalTelegram.current
     val bubbleShape = RoundedCornerShape(
-        topStart = 16.dp,
-        topEnd = 16.dp,
-        bottomStart = if (message.fromMe) 16.dp else 4.dp,
-        bottomEnd = if (message.fromMe) 4.dp else 16.dp,
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (message.fromMe) 18.dp else 4.dp,
+        bottomEnd = if (message.fromMe) 4.dp else 18.dp,
     )
     Box(modifier) {
         Column(
