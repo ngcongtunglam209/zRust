@@ -114,7 +114,7 @@
     <!-- Calls, only in the test build until their sound was heard -->
     <string name="calls">Cuộc gọi</string>
     <string name="call_take">Nhận cuộc gọi</string>
-    <string name="call_take_note">Khi bật, người gọi sẽ nghe máy bạn đổ chuông.</string>
+    <string name="call_take_note">Khi bật, người gọi sẽ nghe máy bạn đổ chuông. Người gọi dùng ứng dụng đã bị chỉnh sửa có thể biết địa chỉ IP của bạn, kể cả khi bạn không nghe máy.</string>
     <string name="call_only_on_screen">Thông báo tin nhắn mới đang tắt, nên cuộc gọi chỉ đến khi bạn đang mở zrust. Hãy bật thông báo để nhận cuộc gọi cả lúc khác.</string>
     <string name="call_start">Gọi</string>
     <string name="calling">Đang gọi…</string>

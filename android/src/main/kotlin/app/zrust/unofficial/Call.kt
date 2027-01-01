@@ -65,7 +65,7 @@ enum class CallStep(@StringRes val outgoing: Int, @StringRes val incoming: Int =
     val isOver get() = this > ACTIVE
 }
 
-/** The one voice call there can be. Only the debug build uses it: see `HAS_CALLS`. */
+/** The one voice call there can be. */
 class CallState(
     private val core: Core,
     private val phone: CallPhone?,
@@ -77,7 +77,7 @@ class CallState(
         private set
 
     /** Whether this phone takes calls. Off until the user turns it on. */
-    var takesCalls by mutableStateOf(HAS_CALLS && phone?.takesCalls == true)
+    var takesCalls by mutableStateOf(phone?.takesCalls == true)
         private set
 
     var muted by mutableStateOf(false)

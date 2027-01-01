@@ -4,9 +4,6 @@ import android.content.Context
 
 fun createCore(): Core = RustCore
 
-/** Incoming calls worked on a real account (2027-01-01). Off until the user wants them in a release. */
-const val HAS_CALLS = false
-
 @Suppress("UNUSED_PARAMETER") // the debug build needs it
 fun openUpdate(context: Context, address: String) = openGitHub(address)
 

@@ -33,7 +33,7 @@ This comes from reading the decompiled Zalo for Android 26.12.02 (build 26120291
 | Location | Code that sends the position, cell tower and Wi-Fi access point without asking, every 6 hours by default, if the location permission is granted | No location permission |
 | Wi-Fi | Code that records the network's name and the names of nearby networks when the network changes | Not read |
 | Contacts | Uploads names and phone numbers | No contacts permission |
-| Permissions | 76 | Internet access, four for notifications, one for the app lock, one to install its own updates, and six for voice calls, which the app does not offer yet: the microphone, using it while the app is not on screen, changing the sound settings, vibrating, lighting up a locked phone for a call, and turning the screen off at the ear |
+| Permissions | 76 | Internet access, four for notifications, one for the app lock, one to install its own updates, and six for voice calls: the microphone, using it while the app is not on screen, changing the sound settings, vibrating, lighting up a locked phone for a call, and turning the screen off at the ear |
 
 Not found in Zalo's app: the Facebook SDK, AppsFlyer, Adjust and Sentry. Whether message text enters any of these logs was not checked.
 
@@ -70,6 +70,13 @@ Display:
 
 - A bar at the bottom leads to the conversations, your contacts, and your own tab, which has your profile, My Cloud once it has a message, and the button for the settings. The number on it counts unread conversations that are not muted.
 - Light or dark theme, accent colour (from Android 12), text size and language follow the phone's settings. The interface is in Vietnamese and English.
+
+Calling:
+
+- Voice calls with one person, both ways. Both people heard each other on one phone with a real account, in short calls (2027-01-01). Longer calls, the ringtone and vibration, mute and the loudspeaker have not been tried.
+- Taking calls is off until you turn it on under Calls in the settings. While zrust is in the background, a call reaches you only with [notifications](#notifications) on.
+- The caller's app names the server that carries the sound, and zrust, like Zalo's app, connects to it before your phone rings. Someone with a changed app could learn your IP address this way.
+- Zalo hands out the key of a call, so calls are not end-to-end encrypted. Video and group calls do not work.
 
 ## What does not work
 
@@ -198,7 +205,7 @@ zrust is a Rust library with a Kotlin interface, written with Jetpack Compose, o
 |---|---|
 | `src/mobile.rs` | Zalo's mobile protocol: device registration, request signing and encryption, sign-in and its checks, the chat requests |
 | `src/socket.rs` | The chat socket used for live updates and sending |
-| `src/call.rs`, `src/relay.rs`, `src/sound.rs` | Voice calls, which are being built: outgoing ones have worked, incoming ones were not tried with Zalo, and the app does not offer them |
+| `src/call.rs`, `src/relay.rs`, `src/sound.rs` | Voice calls |
 | `src/history.rs` | Messages kept on the phone |
 | `src/app_core.rs` | The state machine on top of the protocol code |
 | `src/bridge.rs`, `src/events.rs` | What the Kotlin interface calls, and the events it gets back |

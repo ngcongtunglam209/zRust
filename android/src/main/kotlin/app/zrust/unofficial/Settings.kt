@@ -132,14 +132,13 @@ fun SettingsScreen(state: AppState) {
             ) {
                 when (page) {
                     null -> for (row in SettingsPage.entries) {
-                        if (row == SettingsPage.CALLS && !HAS_CALLS) continue
                         val loggingOut = row == SettingsPage.LOG_OUT && settings.loggingOut
                         if (row.ordinal > 0) HorizontalDivider(Modifier.padding(start = 40.dp)) // from where the names start
                         PageRow(row.icon, stringResource(if (loggingOut) R.string.logging_out else row.title), !loggingOut) { page = row }
                     }
                     SettingsPage.NOTIFICATIONS -> NotifySettings(state)
                     SettingsPage.LOCK -> LockSettings(state.lock)
-                    SettingsPage.CALLS -> if (HAS_CALLS) CallSettings(state)
+                    SettingsPage.CALLS -> CallSettings(state)
                     SettingsPage.PICTURES -> Setting(
                         stringResource(R.string.stranger_pictures),
                         stringResource(R.string.stranger_pictures_note),

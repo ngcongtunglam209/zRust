@@ -14,9 +14,6 @@ import org.json.JSONObject
 
 fun createCore(): Core = FakeCore()
 
-/** Only made-up calls here, and silent ones. The release build has none until their sound was heard. */
-const val HAS_CALLS = true
-
 private var updateFailed = false
 
 /**
