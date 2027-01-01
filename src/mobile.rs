@@ -701,9 +701,22 @@ impl MobileClient {
     }
 
     /// Makes Zalo send a real code, and Zalo limits how often.
+    /// For hotline/call methods (6..=8), also loads `/otp-input` with `method=<way>` so Zalo activates the call session.
     pub async fn send_two_step_code(&self, user_agent: &str, url: &Url, way: &str) -> Result<(), String> {
         let body = json!({ "method": value_to_i64(&json!(way)) });
         self.two_step_post("/api/v1/2fa/methods", user_agent, url.clone(), body).await?;
+        if matches!(way, "6" | "7" | "8") {
+            let mut otp_url = url.clone();
+            let referer = url.to_string();
+            otp_url.set_path("/otp-input");
+            otp_url.query_pairs_mut().append_pair("method", way);
+            let request = self
+                .client
+                .get(otp_url)
+                .header("User-Agent", user_agent)
+                .header("Referer", referer);
+            let _ = read_body("two-step otp-input", request).await;
+        }
         Ok(())
     }
 
