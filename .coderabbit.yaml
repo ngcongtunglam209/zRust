@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v3.json
+version: 3
+reviews:
+  behavior:
+    path_filters:
+      - "!vendor/**" # old code kept for reference, not built
+      - "!android/gradle/verification-metadata.xml" # generated checksums
