@@ -35,6 +35,12 @@ val CHAT_WALLPAPERS = listOf(
     ChatWallpaper("Xanh đêm", Color(0xFFCFE0EE), Color(0xFF0E1621)),
 )
 
+enum class MessageFontSize(val key: String, val label: String, val sp: Int) {
+    SMALL("small", "Nhỏ", 14),
+    MEDIUM("medium", "Vừa", 16),
+    LARGE("large", "Lớn", 18),
+}
+
 class AppearanceState(context: Context? = null) {
     private val prefs = context?.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     var themeMode by mutableStateOf(
@@ -43,6 +49,14 @@ class AppearanceState(context: Context? = null) {
         private set
     var wallpaper by mutableIntStateOf(
         (prefs?.getInt("wallpaper", 0) ?: 0).coerceIn(0, CHAT_WALLPAPERS.lastIndex),
+    )
+        private set
+    var fontSize by mutableStateOf(
+        MessageFontSize.entries.find { it.key == prefs?.getString("font_size", "medium") } ?: MessageFontSize.MEDIUM,
+    )
+        private set
+    var pinnedIds by mutableStateOf(
+        prefs?.getStringSet("pinned_chats", emptySet())?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet(),
     )
         private set
 
@@ -54,6 +68,17 @@ class AppearanceState(context: Context? = null) {
     fun setChatWallpaper(index: Int) {
         wallpaper = index.coerceIn(0, CHAT_WALLPAPERS.lastIndex)
         prefs?.edit { putInt("wallpaper", wallpaper) }
+    }
+
+    fun setMessageFontSize(size: MessageFontSize) {
+        fontSize = size
+        prefs?.edit { putString("font_size", size.key) }
+    }
+
+    fun togglePin(id: Long) {
+        val next = if (id in pinnedIds) pinnedIds - id else pinnedIds + id
+        pinnedIds = next
+        prefs?.edit { putStringSet("pinned_chats", next.map { it.toString() }.toSet()) }
     }
 }
 

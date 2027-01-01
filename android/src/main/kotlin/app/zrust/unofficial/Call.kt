@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +34,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -202,6 +204,7 @@ fun CallScreen(state: AppState, call: Event.Call, showsWho: Boolean = true) {
     Column(
         Modifier
             .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1A2A3A), Color(0xFF0D1520), Color(0xFF080D14))))
             .screenPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(24.dp),
@@ -211,20 +214,21 @@ fun CallScreen(state: AppState, call: Event.Call, showsWho: Boolean = true) {
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Avatar(name, picture = loaded(state.pictures, if (showsWho) state.avatarOf(call.peer) else ""), size = 112.dp)
+            Avatar(name, picture = loaded(state.pictures, if (showsWho) state.avatarOf(call.peer) else ""), size = 120.dp)
             Text(
                 name,
                 Modifier.semantics { heading() },
-                fontSize = 24.sp,
-                lineHeight = 30.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
             Text(
                 stringResource(call.step.run { if (call.outgoing) outgoing else incoming }),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 17.sp,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 16.sp,
                 textAlign = TextAlign.Center,
             )
             calls.activeSince?.let { Elapsed(it) }
@@ -233,21 +237,22 @@ fun CallScreen(state: AppState, call: Event.Call, showsWho: Boolean = true) {
                 Text(
                     problem,
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.error,
+                    color = Color(0xFFFF6961),
                     textAlign = TextAlign.Center,
                 )
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            val red = MaterialTheme.colorScheme.error
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            val red = Color(0xFFFF3B30)
+            val green = Color(0xFF34C759)
             when {
                 call.step.isOver ->
-                    CallButton(Symbols.close, stringResource(R.string.close), MaterialTheme.colorScheme.outline, calls::close)
+                    CallButton(Symbols.close, stringResource(R.string.close), Color.White.copy(alpha = 0.22f), calls::close)
                 call.outgoing && call.step < CallStep.ACTIVE ->
                     CallButton(Symbols.close, stringResource(R.string.cancel), red, calls::hangUp)
                 call.step == CallStep.RINGING -> {
                     CallButton(Symbols.close, stringResource(R.string.call_decline), red, calls::hangUp)
-                    CallButton(Symbols.call, stringResource(R.string.call_accept), MaterialTheme.colorScheme.primary, askMicrophone(calls::accept))
+                    CallButton(Symbols.call, stringResource(R.string.call_accept), green, askMicrophone(calls::accept))
                 }
                 call.step < CallStep.ACTIVE -> CallButton(Symbols.close, stringResource(R.string.call_hang_up), red, calls::hangUp)
                 else -> {
@@ -271,21 +276,31 @@ private fun Elapsed(since: Long) {
             value = seconds()
         }
     }
-    Text(DateUtils.formatElapsedTime(seconds), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 17.sp)
+    Text(DateUtils.formatElapsedTime(seconds), color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
 }
 
 @Composable
 private fun CallButton(icon: ImageVector, name: String, color: Color, onClick: () -> Unit) = Named(name) {
     FilledIconButton(
         onClick,
-        Modifier.size(64.dp),
-        colors = IconButtonDefaults.filledIconButtonColors(color, MaterialTheme.colorScheme.surface),
+        Modifier.size(66.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(color, Color.White),
     ) { Icon(icon, name) }
 }
 
 @Composable
 private fun CallSwitch(icon: ImageVector, name: String, on: Boolean, onChange: (Boolean) -> Unit) = Named(name) {
-    FilledIconToggleButton(on, onChange, Modifier.size(64.dp)) { Icon(icon, name) }
+    FilledIconToggleButton(
+        on,
+        onChange,
+        Modifier.size(66.dp),
+        colors = IconButtonDefaults.filledIconToggleButtonColors(
+            containerColor = Color.White.copy(alpha = 0.16f),
+            contentColor = Color.White,
+            checkedContainerColor = Color.White,
+            checkedContentColor = Color(0xFF0D1520),
+        ),
+    ) { Icon(icon, name) }
 }
 
 /** The text below names the button, so TalkBack reads it only there. */
@@ -293,7 +308,7 @@ private fun CallSwitch(icon: ImageVector, name: String, on: Boolean, onChange: (
 private fun Named(name: String, button: @Composable () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         button()
-        Text(name, Modifier.clearAndSetSemantics {}, fontSize = 14.sp)
+        Text(name, Modifier.clearAndSetSemantics {}, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
     }
 }
 

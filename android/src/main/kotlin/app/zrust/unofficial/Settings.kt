@@ -294,6 +294,27 @@ private fun AppearanceSettings() {
             }
         }
     }
+
+    Text("CỠ CHỮ TIN NHẮN", color = colors.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = colors.surface) {
+        Column {
+            MessageFontSize.entries.forEachIndexed { idx, sz ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { appearance.setMessageFontSize(sz) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(sz.label, Modifier.weight(1f), fontSize = sz.sp.sp)
+                    RadioButton(appearance.fontSize == sz, onClick = null)
+                }
+                if (idx < MessageFontSize.entries.lastIndex) {
+                    HorizontalDivider(Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = tg.divider)
+                }
+            }
+        }
+    }
 }
 
 @Composable

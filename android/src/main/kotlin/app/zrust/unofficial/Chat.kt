@@ -306,6 +306,17 @@ private fun Messages(
             Button({ scope.launch { list.animateScrollToItem(0) } }, Modifier.padding(8.dp).heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.new_messages))
             }
+        } else if (!atNewest && rows.size > 3) {
+            FilledIconButton(
+                { scope.launch { list.animateScrollToItem(0) } },
+                Modifier.align(Alignment.BottomEnd).padding(12.dp).size(42.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = LocalTelegram.current.headerBg,
+                    contentColor = LocalTelegram.current.headerAccent,
+                ),
+            ) {
+                Text("↓", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -484,7 +495,8 @@ private fun Bubble(
                 (message.picture.isEmpty() && message.file == null || !onlyPicture) &&
                 (!hasCard || (message.text != "[Attachment]" && message.text != "[Link]" && message.text != message.card.parts.first().title && message.text != message.card.parts.first().text))
             if (showText) {
-                Text(message.text, color = textColor, fontSize = 16.sp, lineHeight = 21.sp)
+                val msgSp = LocalAppearance.current.fontSize.sp
+                Text(message.text, color = textColor, fontSize = msgSp.sp, lineHeight = (msgSp + 5).sp)
             }
             if (hasCard) {
                 CardParts(message.card.parts, state.pictures, textColor, onLink)
@@ -525,6 +537,14 @@ private fun Bubble(
                 DropdownMenuItem({ Text("Chuyển tiếp") }, {
                     menu = false
                     onForward(message.text)
+                })
+                DropdownMenuItem({ Text("Chia sẻ") }, {
+                    menu = false
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, message.text)
+                    }
+                    context.startActivity(Intent.createChooser(share, null))
                 })
             }
             if (message.canRecall) {
