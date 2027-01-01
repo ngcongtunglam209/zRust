@@ -232,130 +232,154 @@ private fun SignInForm(state: AppState) {
     val colors = MaterialTheme.colorScheme
     val fieldShape = RoundedCornerShape(14.dp)
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = colors.surfaceContainer,
-        unfocusedContainerColor = colors.surfaceContainer,
+        focusedContainerColor = colors.surface,
+        unfocusedContainerColor = colors.surface,
         focusedBorderColor = colors.primary,
         unfocusedBorderColor = colors.outlineVariant,
     )
     val country = remember(signIn.phone) { detectCountry(signIn.phone) }
     var showPassword by rememberSaveable { mutableStateOf(false) }
 
-    Page {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .bottomPadding(),
+    ) {
+        // Curved Telegram-blue hero banner with new zrust Z-bubble logo
         Column(
-            Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp),
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF2AABEE), Color(0xFF1B75D0))))
+                .screenPadding()
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 Modifier
-                    .size(88.dp)
+                    .size(84.dp)
                     .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(Color(0xFF37AEE2), Color(0xFF1E96C8)))),
+                    .background(Color.White.copy(alpha = 0.18f))
+                    .border(2.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
                     painterResource(R.drawable.ic_launcher_foreground),
                     contentDescription = null,
-                    Modifier.size(88.dp),
+                    Modifier.size(80.dp),
                 )
             }
             Text(
                 stringResource(R.string.app_name),
                 Modifier.semantics { heading() },
+                color = Color.White,
                 fontSize = 30.sp,
                 lineHeight = 36.sp,
                 fontWeight = FontWeight.Bold,
             )
             Text(
                 stringResource(R.string.unofficial_client),
-                color = colors.onSurfaceVariant,
+                color = Color.White.copy(alpha = 0.85f),
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
             )
         }
 
-        // Live auto-detected country strip
+        // Elevated login card
         Surface(
-            Modifier.fillMaxWidth(),
-            shape = fieldShape,
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
+            shape = RoundedCornerShape(22.dp),
             color = colors.surfaceContainer,
-            border = BorderStroke(1.dp, if (country != null) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant),
+            shadowElevation = 4.dp,
         ) {
-            Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    if (country != null) "${country.flag}  ${country.name}" else "🌐  Tự động nhận diện quốc gia",
-                    fontSize = 15.sp,
-                    fontWeight = if (country != null) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (country != null) colors.onSurface else colors.onSurfaceVariant,
-                )
-                if (country != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        "+${country.dial}",
-                        fontSize = 15.sp,
+                        stringResource(R.string.sign_in),
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = colors.primary,
+                        color = colors.onSurface,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (country != null) colors.primary.copy(alpha = 0.12f) else colors.surface,
+                        border = BorderStroke(1.dp, if (country != null) colors.primary.copy(alpha = 0.35f) else colors.outlineVariant),
+                    ) {
+                        Text(
+                            if (country != null) "${country.flag} ${country.name} (+${country.dial})" else "🌐 Quốc gia",
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (country != null) colors.primary else colors.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = signIn.phone,
+                    onValueChange = { signIn.phone = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.busy,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    label = { Text(stringResource(R.string.phone_number)) },
+                    placeholder = { Text("0912 345 678 hoặc +84...") },
+                    supportingText = { Text(stringResource(R.string.phone_abroad)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                )
+                OutlinedTextField(
+                    value = signIn.password,
+                    onValueChange = { signIn.password = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.busy,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    label = { Text(stringResource(R.string.password)) },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton({ showPassword = !showPassword }) {
+                            Text(if (showPassword) "Ẩn" else "Hiện", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { submit() }),
+                )
+                SignInStatus(state)
+                Button(
+                    onClick = submit,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    enabled = !state.busy && signIn.phone.isNotBlank() && signIn.password.isNotEmpty(),
+                    shape = fieldShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = Color.White,
+                        disabledContainerColor = colors.primary.copy(alpha = 0.35f),
+                        disabledContentColor = Color.White.copy(alpha = 0.85f),
+                    ),
+                ) {
+                    Text(
+                        stringResource(if (state.busy) R.string.signing_in else R.string.sign_in),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
         }
 
-        OutlinedTextField(
-            value = signIn.phone,
-            onValueChange = { signIn.phone = it },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !state.busy,
-            shape = fieldShape,
-            colors = fieldColors,
-            label = { Text(stringResource(R.string.phone_number)) },
-            placeholder = { Text("0912 345 678 hoặc +84...") },
-            supportingText = { Text(stringResource(R.string.phone_abroad)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
-        )
-        OutlinedTextField(
-            value = signIn.password,
-            onValueChange = { signIn.password = it },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !state.busy,
-            shape = fieldShape,
-            colors = fieldColors,
-            label = { Text(stringResource(R.string.password)) },
-            singleLine = true,
-            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                TextButton({ showPassword = !showPassword }) {
-                    Text(if (showPassword) "Ẩn" else "Hiện", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { submit() }),
-        )
-        SignInStatus(state)
-        Button(
-            onClick = submit,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            enabled = !state.busy && signIn.phone.isNotBlank() && signIn.password.isNotEmpty(),
-            shape = fieldShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = colors.primary,
-                contentColor = Color.White,
-                disabledContainerColor = colors.primary.copy(alpha = 0.35f),
-                disabledContentColor = Color.White.copy(alpha = 0.85f),
-            ),
-        ) {
-            Text(
-                stringResource(if (state.busy) R.string.signing_in else R.string.sign_in),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
         Text(
             "${stringResource(R.string.no_trackers)}\n${stringResource(R.string.account_warning)}",
-            Modifier.fillMaxWidth().padding(top = 6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             fontSize = 12.sp,
             lineHeight = 17.sp,
             color = colors.onSurfaceVariant,
