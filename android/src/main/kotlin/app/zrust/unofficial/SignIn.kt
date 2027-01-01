@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -175,23 +176,70 @@ fun SignInScreen(state: AppState) {
     }
 }
 
+private data class CountryInfo(val dial: String, val flag: String, val name: String)
+
+private val COUNTRIES = listOf(
+    CountryInfo("886", "🇹🇼", "Đài Loan"),
+    CountryInfo("855", "🇰🇭", "Campuchia"),
+    CountryInfo("856", "🇱🇦", "Lào"),
+    CountryInfo("852", "🇭🇰", "Hồng Kông"),
+    CountryInfo("84", "🇻🇳", "Việt Nam"),
+    CountryInfo("81", "🇯🇵", "Nhật Bản"),
+    CountryInfo("82", "🇰🇷", "Hàn Quốc"),
+    CountryInfo("86", "🇨🇳", "Trung Quốc"),
+    CountryInfo("65", "🇸🇬", "Singapore"),
+    CountryInfo("66", "🇹🇭", "Thái Lan"),
+    CountryInfo("60", "🇲🇾", "Malaysia"),
+    CountryInfo("62", "🇮🇩", "Indonesia"),
+    CountryInfo("63", "🇵🇭", "Philippines"),
+    CountryInfo("61", "🇦🇺", "Úc"),
+    CountryInfo("44", "🇬🇧", "Anh"),
+    CountryInfo("33", "🇫🇷", "Pháp"),
+    CountryInfo("49", "🇩🇪", "Đức"),
+    CountryInfo("91", "🇮🇳", "Ấn Độ"),
+    CountryInfo("1", "🇺🇸", "Mỹ / Canada"),
+    CountryInfo("7", "🇷🇺", "Nga"),
+)
+
+/** Auto-detects country from a phone number (+XX, 00XX, or local 0X for Vietnam). */
+private fun detectCountry(raw: String): CountryInfo? {
+    val clean = raw.filter { it in '0'..'9' || it == '+' }
+    if (clean.isEmpty()) return null
+    val intl = when {
+        clean.startsWith("+") -> clean.drop(1)
+        clean.startsWith("00") -> clean.drop(2)
+        clean.startsWith("0") -> return CountryInfo("84", "🇻🇳", "Việt Nam")
+        else -> clean
+    }
+    return COUNTRIES.firstOrNull { intl.startsWith(it.dial) }
+}
+
+/** Converts +XX to 00XX and strips spaces/dashes for the Rust core. */
+private fun normalizePhone(raw: String): String {
+    val clean = raw.filter { it in '0'..'9' || it == '+' }
+    return if (clean.startsWith("+")) "00" + clean.drop(1) else clean
+}
+
 @Composable
 private fun SignInForm(state: AppState) {
     val signIn = state.signIn
-    val submit = { state.core.signIn(signIn.phone, signIn.password) }
+    val submit = { state.core.signIn(normalizePhone(signIn.phone), signIn.password) }
     val colors = MaterialTheme.colorScheme
     val fieldShape = RoundedCornerShape(14.dp)
+    val country = remember(signIn.phone) { detectCountry(signIn.phone) }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
+
     Page {
         Column(
-            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
-                Modifier.size(72.dp).clip(CircleShape).background(colors.primary),
+                Modifier.size(76.dp).clip(CircleShape).background(colors.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Symbols.send, contentDescription = null, Modifier.size(36.dp), tint = Color.White)
+                Icon(Symbols.send, contentDescription = null, Modifier.size(38.dp), tint = Color.White)
             }
             Text(
                 stringResource(R.string.app_name),
@@ -203,20 +251,40 @@ private fun SignInForm(state: AppState) {
             Text(
                 stringResource(R.string.unofficial_client),
                 color = colors.onSurfaceVariant,
+                fontSize = 14.sp,
                 textAlign = TextAlign.Center,
             )
         }
+
+        // Live auto-detected country badge
         Surface(
+            Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             color = colors.surfaceContainer,
+            border = BorderStroke(1.dp, if (country != null) colors.primary.copy(alpha = 0.35f) else colors.outlineVariant),
         ) {
-            Text(
-                stringResource(R.string.no_trackers),
-                Modifier.padding(12.dp),
-                fontSize = 14.sp,
-                color = colors.onSurfaceVariant,
-            )
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (country != null) "${country.flag}  ${country.name}" else "🌐  Tự động nhận diện quốc gia",
+                    fontSize = 15.sp,
+                    fontWeight = if (country != null) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (country != null) colors.onSurface else colors.onSurfaceVariant,
+                )
+                if (country != null) {
+                    Text(
+                        "+${country.dial}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary,
+                    )
+                }
+            }
         }
+
         OutlinedTextField(
             value = signIn.phone,
             onValueChange = { signIn.phone = it },
@@ -224,6 +292,7 @@ private fun SignInForm(state: AppState) {
             enabled = !state.busy,
             shape = fieldShape,
             label = { Text(stringResource(R.string.phone_number)) },
+            placeholder = { Text("0912 345 678 hoặc +84...") },
             supportingText = { Text(stringResource(R.string.phone_abroad)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
@@ -236,44 +305,94 @@ private fun SignInForm(state: AppState) {
             shape = fieldShape,
             label = { Text(stringResource(R.string.password)) },
             singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                TextButton({ showPassword = !showPassword }) {
+                    Text(if (showPassword) "Ẩn" else "Hiện", fontSize = 13.sp)
+                }
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { submit() }),
         )
-        Text(stringResource(R.string.account_warning), color = colors.onSurfaceVariant, fontSize = 13.sp)
         SignInStatus(state)
         WideButton(
             stringResource(if (state.busy) R.string.signing_in else R.string.sign_in),
             submit,
             primary = true,
-            enabled = !state.busy,
+            enabled = !state.busy && signIn.phone.isNotBlank() && signIn.password.isNotEmpty(),
         )
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = colors.surfaceContainer,
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.no_trackers), fontSize = 13.sp, color = colors.onSurfaceVariant)
+                Text(stringResource(R.string.account_warning), fontSize = 12.sp, color = colors.onSurfaceVariant.copy(alpha = 0.85f))
+            }
+        }
     }
 }
 
 @Composable
 private fun Question(state: AppState, question: Event.AskQuestion) {
     val selected = state.signIn.selected
+    val isTwoStep = question.title == "Two-step verification"
+    val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.screenPadding()) {
         // The answer button stays in sight, unless it would leave no room for the list.
         val fixedButtons = maxHeight >= 480.dp
         Column {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 24.dp)) {
                 item {
-                    Column(
-                        Modifier.padding(top = 24.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(stringResource(R.string.security_question), color = MaterialTheme.colorScheme.primary)
-                        Text(
-                            question.title,
-                            Modifier.semantics { heading() },
-                            fontSize = 22.sp,
-                            lineHeight = 28.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (question.message.isNotEmpty()) {
-                            Text(question.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (isTwoStep) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier.size(64.dp).clip(CircleShape).background(colors.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Symbols.lock, contentDescription = null, Modifier.size(30.dp), tint = Color.White)
+                            }
+                            Text(
+                                "Xác minh 2 bước (1/2)",
+                                color = colors.primary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "Chọn phương thức nhận mã",
+                                Modifier.semantics { heading() },
+                                fontSize = 22.sp,
+                                lineHeight = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                "Chọn nơi Zalo sẽ gửi mã xác minh 6 số cho tài khoản của bạn.",
+                                color = colors.onSurfaceVariant,
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    } else {
+                        Column(
+                            Modifier.padding(top = 24.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(stringResource(R.string.security_question), color = colors.primary)
+                            Text(
+                                question.title,
+                                Modifier.semantics { heading() },
+                                fontSize = 22.sp,
+                                lineHeight = 28.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (question.message.isNotEmpty()) {
+                                Text(question.message, color = colors.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -286,15 +405,15 @@ private fun Question(state: AppState, question: Event.AskQuestion) {
                     Text(
                         stringResource(R.string.password_in_memory),
                         Modifier.padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
+                        color = colors.onSurfaceVariant,
+                        fontSize = 13.sp,
                     )
-                    if (!fixedButtons) AnswerButtons(state, question)
+                    if (!fixedButtons) AnswerButtons(state, question, isTwoStep)
                 }
             }
             if (fixedButtons) {
-                Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 24.dp)) {
-                    AnswerButtons(state, question)
+                Column(Modifier.background(colors.surfaceContainer).padding(horizontal = 24.dp)) {
+                    AnswerButtons(state, question, isTwoStep)
                 }
             }
         }
@@ -302,7 +421,7 @@ private fun Question(state: AppState, question: Event.AskQuestion) {
 }
 
 @Composable
-private fun AnswerButtons(state: AppState, question: Event.AskQuestion) {
+private fun AnswerButtons(state: AppState, question: Event.AskQuestion, isTwoStep: Boolean = false) {
     val count = state.signIn.selected.count { it }
     Column(
         Modifier.bottomPadding().padding(vertical = 12.dp),
@@ -312,10 +431,11 @@ private fun AnswerButtons(state: AppState, question: Event.AskQuestion) {
         WideButton(
             when {
                 state.busy -> stringResource(R.string.checking)
+                isTwoStep -> "Gửi mã xác minh"
                 question.required > 0 -> stringResource(R.string.submit_answer_of, count, question.required)
                 else -> stringResource(R.string.submit_answer, count)
             },
-            { state.core.answerQuestion(state.signIn.phone, state.signIn.password) },
+            { state.core.answerQuestion(normalizePhone(state.signIn.phone), state.signIn.password) },
             primary = true,
             enabled = !state.busy && count >= maxOf(1, question.required),
         )
@@ -369,7 +489,7 @@ private fun ChoiceRow(
 private fun Code(state: AppState, step: Event.AskCode) {
     val signIn = state.signIn
     val colors = MaterialTheme.colorScheme
-    val submit = { state.core.answerCode(signIn.phone, signIn.password, signIn.code) }
+    val submit = { state.core.answerCode(normalizePhone(signIn.phone), signIn.password, signIn.code) }
     var canResend by remember(step) { mutableStateOf(false) }
     LaunchedEffect(step) {
         delay(step.waitMinutes.minutes)
@@ -454,7 +574,7 @@ private fun Code(state: AppState, step: Event.AskCode) {
         )
         WideButton(
             if (canResend) stringResource(R.string.resend_code) else stringResource(R.string.resend_wait, step.waitMinutes),
-            { state.core.answerQuestion(signIn.phone, signIn.password) },
+            { state.core.answerQuestion(normalizePhone(signIn.phone), signIn.password) },
             enabled = !state.busy && canResend,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -474,7 +594,7 @@ private fun Code(state: AppState, step: Event.AskCode) {
 @Composable
 private fun Captcha(state: AppState, captcha: Pixels) {
     val signIn = state.signIn
-    val submit = { state.core.answerCaptcha(signIn.phone, signIn.password, signIn.captchaAnswer) }
+    val submit = { state.core.answerCaptcha(normalizePhone(signIn.phone), signIn.password, signIn.captchaAnswer) }
     Page {
         Text(stringResource(R.string.security_check), color = MaterialTheme.colorScheme.primary)
         Text(
