@@ -234,6 +234,7 @@ commands! {
     Java_app_zrust_unofficial_RustCore_loadSenderPictures(group_id: long) { core => core.load_sender_pictures(group_id) }
     Java_app_zrust_unofficial_RustCore_setHidesStrangers(on: flag) { core => core.set_hides_strangers(on) }
     Java_app_zrust_unofficial_RustCore_registerPush(token: text) { core => core.register_push(&token) }
+    Java_app_zrust_unofficial_RustCore_unregisterPush() { core => core.unregister_push() }
     Java_app_zrust_unofficial_RustCore_takePush(content: text) { core => core.take_push(&content) }
     Java_app_zrust_unofficial_RustCore_setTakesCalls(on: flag) { core => core.set_takes_calls(on) }
     Java_app_zrust_unofficial_RustCore_loadOlder(thread_id: long, is_group: flag) -> jboolean {

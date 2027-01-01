@@ -118,7 +118,7 @@ zrust can notify you of new messages. This is off until you turn it on under Not
 
 - Zalo wakes zrust through its own Firebase project, and zrust connects for a moment to get what is new. This needs Google Play services. Google sees when something comes and what Zalo puts in it, which can include messages. zrust uses none of Google's libraries for this.
 - It was tried on one phone, for one evening (2027-01-01). A phone that lay idle for hours and the use of the battery were not tried.
-- Turning notifications off makes zrust ignore what comes, but does not yet tell Zalo to stop sending it.
+- Turning notifications off or logging out tells Zalo to stop sending and deletes the address at Google. This has not been tried on a real account yet.
 - Zalo may send to one app only, so its own app on the same phone may stop notifying you.
 - A notification shows the conversation, the sender in a group, and the text. Whether the lock screen shows them too is a setting of the phone; there is a switch to hide them everywhere.
 - After "Force stop" in the phone's settings, nothing comes until you open zrust again.

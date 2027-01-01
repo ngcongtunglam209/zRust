@@ -24,6 +24,8 @@ private var updateFailed = false
 @Suppress("UNUSED_PARAMETER")
 fun askForPushes(context: Context, onEnd: (String?) -> Unit) {}
 
+fun stopPushes(context: Context, tellZalo: () -> Unit) {}
+
 fun openUpdate(context: Context, address: String): InputStream {
     val apk = File(context.applicationInfo.sourceDir)
     Thread.sleep(700)
@@ -253,6 +255,7 @@ class FakeCore : Core {
     }
 
     override fun registerPush(token: String) {}
+    override fun unregisterPush() {}
     override fun takePush(content: String) {}
 
     override fun setTakesCalls(on: Boolean) {

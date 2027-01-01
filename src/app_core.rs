@@ -474,6 +474,8 @@ struct Flags {
     call: Option<CallInfo>,
     /// Off until the interface turns it on: a phone that takes a call rings for the caller.
     takes_calls: bool,
+    /// Zalo was told where to push, so it has to be told to stop before the session ends.
+    takes_pushes: bool,
     /// The person and the call ID of every call that was pushed while `takes_calls` was on.
     seen_calls: HashSet<(i64, i32)>,
     /// From `mobile::parse_mutes`. A failed request keeps the last list, and at first there is none.
@@ -746,10 +748,15 @@ impl Core {
         }
         LIVE.send_modify(|live| live.signed_in = false);
         let core = self.clone();
+        let takes_pushes = std::mem::take(&mut lock(&self.flags).takes_pushes);
         RUNTIME
             .get()
             .expect("runtime is initialized")
             .spawn(async move {
+                // Of its own time, so it cannot keep the session from being ended.
+                if takes_pushes && timeout(Duration::from_secs(5), submit_push_token(&core.env, None)).await.is_err() {
+                    log::warn!("Zalo did not answer the request to stop pushing");
+                }
                 let request = tokio::spawn(end_session(core.env.clone()));
                 let ended = match timeout(Duration::from_secs(15), request).await {
                     Ok(Ok(Ok(()))) => true,
@@ -843,6 +850,7 @@ impl Core {
         }
         self.set_call(&mut flags, None);
         flags.takes_calls = false;
+        flags.takes_pushes = false;
         flags.sticker_packs.clear();
         flags.mutes.clear();
         self.emit(UiEvent::SignedOut);
@@ -1208,19 +1216,27 @@ impl Core {
 
     /// Tells Zalo where Firebase reaches this phone.
     pub fn register_push(self: &Arc<Self>, token: &str) {
-        let (core, token) = (self.clone(), token.to_string());
-        RUNTIME.get().expect("runtime is initialized").spawn(async move {
-            let result = async {
-                let chat = read_chat_session(&core.env)?;
-                let sign = mobile::extract_text(&read_saved_session(&core.env)?.data, &["sign"]).unwrap_or_default();
-                log::info!("Sending the push token, with sign={}", !sign.is_empty());
-                MobileClient::new()?.submit_push_token(&chat, &token, &sign).await
-            };
-            match result.await {
-                Ok(()) => log::info!("Zalo took the push token"),
-                Err(error) => log::warn!("Zalo did not take the push token: {error}"),
+        self.set_push_token(Some(token.to_string()));
+    }
+
+    /// Tells Zalo to stop pushing. After a sign-out there is nothing to tell it with.
+    pub fn unregister_push(self: &Arc<Self>) {
+        self.set_push_token(None);
+    }
+
+    fn set_push_token(self: &Arc<Self>, token: Option<String>) {
+        {
+            let mut flags = lock(&self.flags);
+            if !flags.signed_in || flags.logging_out {
+                return;
             }
-        });
+            flags.takes_pushes = token.is_some();
+        }
+        let env = self.env.clone();
+        RUNTIME
+            .get()
+            .expect("runtime is initialized")
+            .spawn(async move { submit_push_token(&env, token.as_deref()).await });
     }
 
     /// What Zalo pushed through Firebase. Only a new call is read: messages come with the chat socket,
@@ -1733,6 +1749,21 @@ fn prepare_env(data_dir: &Path) -> Result<Env, String> {
         data_dir: data_dir.to_path_buf(),
         advertising_id,
     })
+}
+
+async fn submit_push_token(env: &Env, token: Option<&str>) {
+    // One at a time: a slow "stop" must not overtake the "start" after it.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = TURN.lock().await;
+    let result = async {
+        let chat = read_chat_session(env)?;
+        let sign = mobile::extract_text(&read_saved_session(env)?.data, &["sign"]).unwrap_or_default();
+        MobileClient::new()?.submit_push_token(&chat, token, &sign).await
+    };
+    match result.await {
+        Ok(()) => log::info!("Zalo answered yes to pushing={}", token.is_some()),
+        Err(error) => log::warn!("Zalo did not accept pushing={}: {error}", token.is_some()),
+    }
 }
 
 async fn end_session(env: Env) -> Result<(), String> {

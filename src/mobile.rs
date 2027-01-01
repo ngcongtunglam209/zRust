@@ -987,25 +987,14 @@ impl MobileClient {
 
     /// Lets Zalo wake this phone through its own Firebase project while no chat socket is open.
     /// Not `chat_plain_get`: the app builds this request differently.
-    pub async fn submit_push_token(&self, chat: &ChatSession, token: &str, sign: &str) -> Result<(), String> {
-        let mut params = Map::new();
-        for (key, value) in [
-            ("method", "submitToken"),
-            ("api_key", ZALO_API_KEY),
-            ("session_key", &chat.session_key),
-            ("sign", sign),
-            ("type", "1"),
-            ("token", token),
-            ("extType", "fcm"),
-            ("source", "1"),
-            ("ts", &(unix_ms() / 1000).to_string()),
-            ("clientType", &CLIENT_TYPE.to_string()),
-            ("clientVersion", &ZALO_APP_VERSION.to_string()),
-        ] {
-            params.insert(key.into(), json!(value));
-        }
-        let signature = generate_sig(&params);
-        params.insert("sig".into(), json!(signature));
+    /// Without a token, Zalo is to stop pushing. It answers 0 even to nonsense, so 0 proves nothing.
+    pub async fn submit_push_token(
+        &self,
+        chat: &ChatSession,
+        token: Option<&str>,
+        sign: &str,
+    ) -> Result<(), String> {
+        let params = push_params(chat, token, sign);
         let request = self
             .client
             .get(format!("{HOST_TALK}/api/fcm"))
@@ -1530,6 +1519,30 @@ pub fn h5_challenge(data: &Value) -> Option<(String, String)> {
         return None;
     }
     Some((secure_url, session_token))
+}
+
+fn push_params(chat: &ChatSession, token: Option<&str>, sign: &str) -> Map<String, Value> {
+    let mut params = Map::new();
+    for (key, value) in [
+        ("method", "submitToken"),
+        ("api_key", ZALO_API_KEY),
+        ("session_key", &chat.session_key),
+        ("sign", sign),
+        ("type", if token.is_some() { "1" } else { "2" }),
+        ("extType", "fcm"),
+        ("ts", &(unix_ms() / 1000).to_string()),
+        ("clientType", &CLIENT_TYPE.to_string()),
+        ("clientVersion", &ZALO_APP_VERSION.to_string()),
+    ] {
+        params.insert(key.into(), json!(value));
+    }
+    if let Some(token) = token {
+        params.insert("token".into(), json!(token));
+        params.insert("source".into(), json!("1"));
+    }
+    let signature = generate_sig(&params);
+    params.insert("sig".into(), json!(signature));
+    params
 }
 
 /// The page of the two-step check, which comes without a session token. Only from Zalo's own host,
@@ -3662,6 +3675,23 @@ mod tests {
         .unwrap();
         let urls: Vec<&str> = question.choices.iter().map(|c| c.avatar_url.as_str()).collect();
         assert_eq!(urls, ["https://cdn/a.jpg", "https://cdn/b.jpg", ""]);
+    }
+
+    #[test]
+    fn stopping_pushes_names_no_token() {
+        let chat = ChatSession {
+            uid: 1,
+            session_key: "key".to_string(),
+            zcid: String::new(),
+            crypt_key: Vec::new(),
+            user_agent: String::new(),
+            socket: None,
+        };
+        let start = push_params(&chat, Some("t"), "s");
+        assert_eq!((&start["type"], &start["token"], &start["source"]), (&json!("1"), &json!("t"), &json!("1")));
+        let stop = push_params(&chat, None, "s");
+        assert_eq!(stop["type"], "2");
+        assert!(!stop.contains_key("token") && !stop.contains_key("source"));
     }
 
     #[test]

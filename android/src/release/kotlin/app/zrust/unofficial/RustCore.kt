@@ -41,6 +41,7 @@ object RustCore : Core {
     external override fun loadSenderPictures(groupId: Long)
     external override fun setHidesStrangers(on: Boolean)
     external override fun registerPush(token: String)
+    external override fun unregisterPush()
     external override fun takePush(content: String)
     external override fun setTakesCalls(on: Boolean)
     external override fun speak(frame: ShortArray): Boolean

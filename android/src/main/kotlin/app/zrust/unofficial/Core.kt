@@ -69,6 +69,7 @@ interface Core {
 
     /** The address where Firebase reaches this phone. Never log it. */
     fun registerPush(token: String)
+    fun unregisterPush()
 
     /** `content` comes from Firebase, and can hold messages: never log it. */
     fun takePush(content: String)

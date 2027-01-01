@@ -217,8 +217,11 @@ Read in the APK (`mjv.d`, `sej`, `oxv.S2`, `ijv.b`, `kos.p`, `RequestBase`), and
 
 - Registering: `GET https://talk-m.zaloapp.com/api/fcm`, not encrypted, signed with `sig`: `method=submitToken`,
   `type=1`, `token`, `extType=fcm`, `source` (1 no earlier token, 2 changed, 3 the same after 7 days), and the
-  session's `sign`. `type=2` unregisters. Zalo answers 0 even to a token that is not one (seen), so its answer
-  proves nothing.
+  session's `sign`. `type=2` unregisters, with `extType` but no `token` and no `source` (untried). Zalo answers 0 even to
+  a token that is not one (seen), so its answer proves nothing.
+- Google's library deletes a token with the same request to Play services plus `delete=1`. Its proof lasts a
+  limited time; `POST .../installations/<fid>/authTokens:generate` with `Authorization: FIS_v2 <refreshToken>`
+  gives a new one, and 401 or 404 means that Google no longer knows the installation.
 - The old broadcast `com.google.iid.TOKEN_REQUEST` gave only 9 characters, no token (seen). Play services give
   one through their service `com.google.android.c2dm.intent.REGISTER`.
 - A push has the extras `cmd`, `content` and `ack_data`. Command 1635 only wakes the app; it came about once a
